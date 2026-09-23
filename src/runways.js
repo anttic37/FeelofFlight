@@ -1,3 +1,4 @@
+import {groundPad,commitGround} from './asset-ground.js';
 import * as THREE from 'three';
 import { noise2 } from './noise.js';
 import { RUNWAYS, heightAt } from './heightcore.js';
@@ -10,7 +11,7 @@ import { tintUnlit } from './atmosphere.js';
 // unchanged. The old world.js<->runways.js circular import is gone — both now
 // depend one-way on heightcore.js, and heightAt is safe to call anywhere.
 export {
-  HILLS_C, DESERT_C, FOREST_C, MTN_A, MTN_B, PEAK, CANYON_PATH, RUNWAYS,
+  HILLS_C, DESERT_C, FOREST_C, MTN_A, MTN_B, PEAK, RUNWAYS,
   onRunway, runwayInfluence, applyRunwayFlattening,
 } from './heightcore.js';
 
@@ -353,6 +354,8 @@ export function createRunways(scene) {
   yard.position.set(hx, heightAt(hx, hz), hz);
   yard.rotation.y = r0.heading;
   group.add(yard);
+  groundPad(hx,hz,39,26,r0.heading,.56);
+  commitGround();
 
   const panel = new THREE.MeshStandardMaterial({ color: 0xb9bcb4, ...flat });   // corrugated metal
   const roofMet = new THREE.MeshStandardMaterial({ color: 0x53585c, ...flat });

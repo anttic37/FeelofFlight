@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { EffectComposer, RenderPass, EffectPass, ToneMappingEffect, ToneMappingMode, BloomEffect } from 'postprocessing';
 import { createGodRays } from './godrays.js';
 import { CloudsEffect, CloudShape, CloudShapeDetail, LocalWeather, Turbulence } from '@takram/three-clouds';
@@ -395,7 +395,7 @@ function applyIslandCap(renderer, weather, repeat) {
       // the mask goes there rather than wherever fract(0.5 * repeat) happened to land.
       uOrigin: { value: new THREE.Vector2().setScalar(CAP_UV) },
       // TUCKED IN OVER THE ISLAND. The shore reaches RM_BASE * shapeS() + coast warp,
-      // at most ~8 km on any seed (7200 * 1.0 classic, 5400 * 1.3 seeded). Full cover
+      // at most ~8 km on any seed (5400 * 1.32 plus coastal warp). Full cover
       // deliberately stops SHORT of that at 5.5 km, so the outer coast sits in the
       // fade and the cloud thins as it reaches the water — which is what actually
       // happens, since the thermals come off the warm interior and die over the sea.
@@ -1086,6 +1086,9 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   if (overlayScene) {
     const overlayPass = new RenderPass(overlayScene, camera);
     overlayPass.clear = false;       // composite onto the cloud result, do not wipe it
+    // Trails don't write scene depth. Copying this post-effect buffer's depth
+    // would replace the valid scene snapshot with its cleared MSAA depth.
+    overlayPass.needsDepthBlit = false;
     composer.addPass(overlayPass);
   }
 
@@ -1123,29 +1126,20 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   composer.addPass(new EffectPass(camera, rays.effect, bloom,
     new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC })));
 
-  // A FAILED GL CALL ON EVERY SINGLE FRAME, and the console was the reason nobody saw it.
-  // postprocessing 6.39.1's RenderPass declares needsDepthBlit, so after it runs the composer
-  // blits that depth into its own depthRenderTarget. On this renderer that blit is invalid —
-  // GL_INVALID_OPERATION, "Read and write depth stencil attachments cannot be the same image"
-  // — and it fired once per rendered frame forever. It looked like three startup warnings
-  // because Chrome deduplicates identical WebGL messages; counting with gl.getError instead
-  // gives 60 errors in 60 frames, 20 in 20, 40 in 40.
-  //
-  // Nothing consumes the result. Neither EffectPass sets needsDepthTexture, and render()
-  // assigns inputBuffer.depthTexture = this.depthTexture before every pass, so the clouds
-  // read scene depth from the input buffer and never from depthRenderTarget. Skipping it is
-  // measurably free: sim frozen and the temporal clouds converged, the frame differs from the
-  // blitting version in 0.07% of pixels — which is exactly the noise floor of the same
-  // configuration rendered twice (0.07%).
-  //
-  // Guarded rather than deleted: if a pass is ever added that genuinely needs the depth
-  // texture, the blit comes back and the underlying attachment conflict has to be solved
-  // properly instead.
-  const _blitDepth = composer.blitDepthBuffer.bind(composer);
-  composer.blitDepthBuffer = (rt) => {
-    if (composer.passes.some(p => p.enabled && p.needsDepthTexture)) _blitDepth(rt);
-  };
-
+  // postprocessing 6.39 clones the scene depth texture for its stable copy.
+  // Three r164 clones share Texture.source (and therefore GPU storage), making
+  // the source and destination depth attachments alias. Allocate independent
+  // storage and keep the depth blit: god rays actually consume the stable copy.
+  // Use D24 on both targets, matching r164's MSAA renderbuffers even when a
+  // ping-pong buffer was first allocated without its scene depth attachment.
+  const oldStableDepth = composer.depthRenderTarget.depthTexture;
+  composer.depthTexture.type = THREE.UnsignedIntType;
+  const stableDepth = new THREE.DepthTexture(
+    composer.inputBuffer.width, composer.inputBuffer.height, THREE.UnsignedIntType);
+  stableDepth.name = 'flighfeel independent stable depth';
+  composer.depthRenderTarget.depthTexture = stableDepth;
+  for (const pass of composer.passes) pass.setDepthTexture(stableDepth);
+  oldStableDepth.dispose();
   // CLOUD WIDTH, made adjustable without a reload. This is the control that has been
   // out of reach all along: nothing in the layer settings sets how WIDE a cloud is.
   // Height is a layer field, but width comes from the size of the blobs in the weather

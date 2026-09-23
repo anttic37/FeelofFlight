@@ -3,18 +3,16 @@ import { noise2 } from './noise.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   heightAt, surfaceAt, runwayInfluence, nearCorridor,
-  canyonLocate, _cd, _cs, cWf, cWr, TRIBS, tribLocate, _td,
-  pathPoint, _ppx, _ppz, _ppux, _ppuz, CANYON_PATH,
   HILLS_C, DESERT_C, FOREST_C, MTN_A, MTN_B,
 } from './heightcore.js';
 import { createTerrain } from './terrain.js';
-import { uGroundTime, setCoastCenter } from './groundfx.js';
+import { uGroundTime } from './groundfx.js';
 import { createScatter } from './scatter.js';
 import { SUN_DIR, SKY, createSkyMaterial } from './atmosphere.js';
 import { createRunways } from './runways.js';
 import { createWater } from './water.js';
 import { createLandmarks } from './landmarks.js';
-import { createShoreRibbon } from './shoreribbon.js';
+import { createForest } from './forest.js';
 import { createBirds } from './birds.js';
 import { groundHitAlongSun } from './planeblob.js';
 
@@ -60,7 +58,7 @@ export const SHADOW_FAR_CAP = 3200;
 export const SHADOW_DEPTH_USE = 0.78;
 const _sunHit = new THREE.Vector3();   // scratch for the per-frame landing-point march
 
-export function createWorld(scene) {
+export function createWorld(scene, renderer) {
   // fogColor is now only a fallback: the patched fog chunk computes the haze
   // per pixel from the view direction (see atmosphere.js), so distance tints
   // warm toward the sun and cool away from it instead of one flat grey
@@ -131,23 +129,17 @@ export function createWorld(scene) {
   sun.shadow.bias = -0.0006;
   scene.add(sun, sun.target);
 
-  // terrain — static single mesh or streamed ring-LOD tiles (see terrain.js);
-  // either way heightAt stays the ground truth for physics/camera/vegetation
-  const terrain = createTerrain(scene);
-  // ...plus a strip re-tessellated ALONG the coast on top of them, so the waterline is a mesh
-  // edge rather than wherever the square lattice happens to cross zero. See shoreribbon.js.
-  const shoreRibbon = createShoreRibbon(scene);
+  // One streamed hierarchy owns terrain and coastal cells.
+  const terrain = createTerrain(scene, renderer);
 
   function slopeAt(x, z) {
     const gx = heightAt(x + 7, z) - heightAt(x - 7, z);
     const gz = heightAt(x, z + 7) - heightAt(x, z - 7);
     return Math.hypot(gx, gz) / 14;
   }
-  // shared vegetation rejection: strips, short final, the gorge and its gullies
+  // Shared vegetation rejection: keep strips and short final clear.
   function vetoed(x, z) {
     if (runwayInfluence(x, z) > 0.02) return true;
-    if (canyonLocate(x, z) && _cd < cWf(_cs) + cWr(_cs) + 60) return true;
-    for (let k = 0; k < TRIBS.length; k++) if (tribLocate(TRIBS[k], x, z) && _td < 230) return true;
     return nearCorridor(x, z);
   }
 
@@ -258,24 +250,15 @@ export function createWorld(scene) {
   cacti1.count = nC1;
   cacti2.count = nC2;
 
-  // boulders: canyon walls/floor edges, mountain scree, shorelines
+  // Boulders: mountain scree and shorelines.
   const MAXR = 900;
   const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), whiteFlat(), MAXR);
   let nR = 0, rt = 0;
-  const hasGorge = CANYON_PATH.length > 1; // v6 islands only carve one on some archetypes
   while (SHOW_PROPS && nR < MAXR && rt < MAXR * 22) {
     rt++;
-    const pick = hasGorge ? rt % 10 : 4 + (rt % 6); // no gorge: split between scree + shoreline
-    let x, z, red = false;
-    if (pick < 4) { // canyon (low-discrepancy param along the path)
-      const sN = 0.06 + ((rt * 0.618034) % 1) * 0.86;
-      pathPoint(sN);
-      const wfv = cWf(sN);
-      const mag = (wfv - 45 + noise2(rt * 2.3, 3.1) * 430) * (noise2(rt * 0.77, 9.9) > 0.5 ? 1 : -1);
-      x = _ppx - _ppuz * mag;
-      z = _ppz + _ppux * mag;
-      red = true;
-    } else if (pick < 7) { // mountain scree
+    const pick = rt % 6; // half scree, half shoreline; preserve placement sequence
+    let x, z;
+    if (pick < 3) { // mountain scree
       const t = noise2(rt * 3.37 + 1.1, 7.7);
       x = MTN_A.x + (MTN_B.x - MTN_A.x) * t + (noise2(rt * 2.417 + 11.7, 5.3) - 0.5) * 3400;
       z = MTN_A.z + (MTN_B.z - MTN_A.z) * t + (noise2(7.9, rt * 3.331 + 2.2) - 0.5) * 3400;
@@ -285,20 +268,18 @@ export function createWorld(scene) {
       z = Math.sin(a) * rad;
     }
     const h = heightAt(x, z);
-    if (pick < 4) { if (h < -1) continue; }
     // scree stops at the paint snowline (same jitter as colorcore): dark grey
     // dodecahedra above it read as pepper specks all over the white caps
-    else if (pick < 7) { if (h < 40 || h > 406 + (noise2(x * 0.006 + 3.7, z * 0.006) - 0.5) * 76 || slopeAt(x, z) < 0.3) continue; }
+    if (pick < 3) { if (h < 40 || h > 406 + (noise2(x * 0.006 + 3.7, z * 0.006) - 0.5) * 76 || slopeAt(x, z) < 0.3) continue; }
     else if (h < -1.5 || h > 4.5) continue;
     if (runwayInfluence(x, z) > 0.02 || nearCorridor(x, z)) continue;
-    const s = red ? 1.1 + noise2(x * 0.9 + 3, z * 0.9) * 2.5 : 0.6 + noise2(x * 0.9 + 3, z * 0.9) * 1.9;
+    const s = 0.6 + noise2(x * 0.9 + 3, z * 0.9) * 1.9;
     pos.set(x, h + s * 0.35, z);
     eul.set(noise2(rt, 1.2) * 0.9, noise2(rt, 9.4) * 6.28, noise2(rt, 4.4) * 0.9);
     quat.setFromEuler(eul);
     scl.set(s * (0.8 + noise2(x, 5.5) * 0.5), s * (0.55 + noise2(6.1, z) * 0.4), s);
     rocks.setMatrixAt(nR, mtx.compose(pos, quat, scl));
-    if (red) tint.setHSL(0.05, 0.32, 0.3 + noise2(x * 1.1, z * 1.3) * 0.12);
-    else tint.setHSL(0.09, 0.05, 0.36 + noise2(x * 1.1, z * 1.3) * 0.2);
+    tint.setHSL(0.09, 0.05, 0.36 + noise2(x * 1.1, z * 1.3) * 0.2);
     rocks.setColorAt(nR++, tint);
   }
   rocks.count = nR;
@@ -344,6 +325,7 @@ export function createWorld(scene) {
   // ...and the OTHER empty band. The near-field props above fill the ground rush;
   // birds fill the 300 m to 1 km middle distance, which had nothing in it at all.
   const birds = createBirds(scene);
+  const forest = createForest(scene,renderer);
 
   // keep the sun (and its shadow box) and sky centered on the plane
   function update(planePos, time = 0) {
@@ -352,8 +334,6 @@ export function createWorld(scene) {
     uGroundTime.value = time;
     // sunDir is SUN_DIR, which daynight.js rewrites in place, so the light and the disc
     // both follow the time of day without being told about it separately.
-    // the coarse LOD layers stop drawing at the waterline inside this disc (groundfx COAST)
-    setCoastCenter(planePos.x, planePos.z);
     sun.position.copy(planePos).addScaledVector(sunDir, SHADOW_LIGHT_DIST);
     sun.target.position.copy(planePos);
     // FAR PLANE FOLLOWS THE SHADOW'S LANDING POINT (see SHADOW_FAR_CAP). One flat-ground step
@@ -373,6 +353,7 @@ export function createWorld(scene) {
     }
     sky.position.set(planePos.x, 0, planePos.z);
     terrain.update(planePos);
+    forest.update(planePos);
     scatter.update(planePos, time);
     birds.update(planePos, time);
     runways.update(time);
@@ -383,7 +364,7 @@ export function createWorld(scene) {
   // the atmosphere handles go out so daynight.js can drive them; everything else here is
   // internal
   return {
-    update, terrain, scatter, water, shoreRibbon, birds,
+    update, terrain, scatter, water, birds, forest,
     skyMat: sky.material, sun, hemi, sunSpr,
     // getter, not a value: landmarks is built a couple of frames after this object is
     // returned, so a by-value field would freeze the no-op stub in place

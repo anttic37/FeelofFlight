@@ -1,8 +1,9 @@
+import {assetFooting,groundPad,serviceRoute,addSiteDetails,assetGroundStats} from './asset-ground.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightAt, runwayInfluence, RUNWAYS } from './heightcore.js';
 import { tintUnlit, ATMO } from './atmosphere.js';
-import { noise2 } from './noise.js';
+
 
 // Radio masts on the high ground and a wind farm along a ridge. Both exist for the same
 // reason: an island of bare hills gives you nothing to judge SIZE or DISTANCE against, and a
@@ -138,75 +139,8 @@ function walkRidge(seed, perSide, spacing, minH, maxSlope, avoid = []) {
   return line;
 }
 
-// ── CONTACT PATCHES ───────────────────────────────────────────────────────────────────────
-// A soft darkening on the ground at the foot of each structure, and the reason it exists is
-// that the shadow map cannot do it: the sun's shadow camera is 160 m either side of the
-// AEROPLANE, so a turbine is only ever in it if you are almost on top of one. Everywhere else
-// a 90 m tower meets the hillside with no shadow, no occlusion, nothing — and an object with
-// no contact darkening does not look like it is standing on the ground, it looks like it is
-// in front of it. That single cue is most of what "pasted on" means.
-//
-// Deliberately SYMMETRIC rather than a cast shadow stretched along the sun. This is baked once
-// and the sun here moves through a whole day; a real cast shadow would have to be rebuilt as
-// it swings, and would be wrong the rest of the time. A radial patch reads as ambient
-// occlusion and the disturbed ground that is genuinely there at the base of one of these, and
-// it is right at every hour.
-//
-// MULTIPLY blending, so it is a darkening rather than a colour: white at the rim changes
-// nothing, dark at the centre takes the ground down, and it tracks whatever the terrain is
-// doing underneath at any time of day without being told. It conforms to the slope because
-// every vertex takes its own heightAt — a flat disc would cut into a ridge, and ridges are
-// exactly where these things are put.
-function contactPatches(sites, radius, strength) {
-  const RINGS = 3, SPOKES = 16;
-  const per = 1 + RINGS * SPOKES;
-  const pos = new Float32Array(sites.length * per * 3);
-  const col = new Float32Array(sites.length * per * 3);
-  const idx = [];
-  let v = 0;
-  for (const s of sites) {
-    const base = v;
-    // centre
-    pos[v * 3] = s.x; pos[v * 3 + 1] = heightAt(s.x, s.z) + 0.25; pos[v * 3 + 2] = s.z;
-    col[v * 3] = col[v * 3 + 1] = col[v * 3 + 2] = 1 - strength;
-    v++;
-    for (let r = 1; r <= RINGS; r++) {
-      const t = r / RINGS, rad = radius * t;
-      // squared falloff: tight and dark against the tower, gone well before the rim, which
-      // is what stops it reading as a painted disc
-      const k = 1 - strength * (1 - t) * (1 - t);
-      for (let a = 0; a < SPOKES; a++) {
-        const th = a / SPOKES * Math.PI * 2;
-        const x = s.x + Math.cos(th) * rad, z = s.z + Math.sin(th) * rad;
-        pos[v * 3] = x; pos[v * 3 + 1] = heightAt(x, z) + 0.25; pos[v * 3 + 2] = z;
-        col[v * 3] = col[v * 3 + 1] = col[v * 3 + 2] = r === RINGS ? 1 : k;
-        v++;
-      }
-    }
-    for (let a = 0; a < SPOKES; a++) {
-      const n = (a + 1) % SPOKES;
-      idx.push(base, base + 1 + a, base + 1 + n);                 // inner fan
-      for (let r = 0; r < RINGS - 1; r++) {
-        const i0 = base + 1 + r * SPOKES, i1 = i0 + SPOKES;
-        idx.push(i0 + a, i1 + a, i0 + n, i0 + n, i1 + a, i1 + n);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.setIndex(idx);
-  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
-    vertexColors: true, blending: THREE.MultiplyBlending, transparent: true,
-    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
-    fog: false,   // it is a multiplier on ground that is already fogged; fogging it twice greys it out
-  }));
-  m.renderOrder = 1;
-  m.frustumCulled = false;
-  return m;
-}
-
 export function createLandmarks(scene) {
+  const buildStart=performance.now();
   const group = new THREE.Group();
   scene.add(group);
 
@@ -251,7 +185,7 @@ export function createLandmarks(scene) {
   // the island. Everything below scales with it rather than being re-typed.
   const MAST_H = 118;
   // a mast has a much smaller footprint than a turbine, so a smaller, softer patch
-  group.add(contactPatches(masts, 10, 0.28));
+  for (const site of masts) assetFooting(group,site,5.2,dark);
   place(new THREE.CylinderGeometry(0.8, 2.4, MAST_H, 6), steel, masts, MAST_H / 2);
   place(new THREE.CylinderGeometry(4.2, 5.0, 2.0, 6), dark, masts, 1.0);          // footing
   // four collars now, not three: they are the only thing giving a needle a sense of height
@@ -315,8 +249,8 @@ export function createLandmarks(scene) {
   turbines.forEach((t) => { t.yaw = 0.63; });
 
   const TOW_H = 46, BLADE = 21;
-  // the ground goes down before the tower goes up — see contactPatches
-  group.add(contactPatches(turbines, 13, 0.34));
+  // Embedded foundations and terrain-material footprints anchor the tower.
+  for (const site of turbines) assetFooting(group,site,3.8,dark);
   place(new THREE.CylinderGeometry(0.85, 1.9, TOW_H, 8), white, turbines, TOW_H / 2);
   place(new THREE.CylinderGeometry(2.9, 3.4, 1.2, 8), dark, turbines, 0.6);
   place(new THREE.BoxGeometry(2.1, 2.2, 6.4), white, turbines, TOW_H + 0.9);
@@ -483,6 +417,8 @@ export function createLandmarks(scene) {
   const concrete = new THREE.MeshStandardMaterial({ color: 0x9b988d, ...flat });
   const brick = new THREE.MeshStandardMaterial({ color: 0x84594a, ...flat });
   function buildSubstation(sN, yaw) {
+    groundPad(sN.x,sN.z,13,10,yaw);
+    assetFooting(group,sN,4.8,concrete);
     const hut = new THREE.Group();
     hut.position.set(sN.x, sN.h, sN.z);
     hut.rotation.y = yaw;
@@ -532,7 +468,7 @@ export function createLandmarks(scene) {
       new THREE.BoxGeometry(5.0, 0.30, 0.30).translate(0, PYL_H * 0.90, 0),
       new THREE.CylinderGeometry(1.5, 1.9, 0.8, 4).translate(0, 0.4, 0),
     ]);
-    group.add(contactPatches(pylons, 6, 0.22));
+    for (const site of pylons) groundPad(site.x,site.z,6);
     // PYLONS GET THEIR OWN STEEL, because they get their own atmosphere. A tower is a thin
     // bright vertical against dark ground — fog alone leaves a picket fence on every far
     // ridge (same story as the conductors, one step behind). Their steel fades out between
@@ -549,86 +485,6 @@ export function createLandmarks(scene) {
     };
     place(pylonGeo, pylonSteel, pylons, 0);
 
-    // ── THE GROUND REMEMBERS THE GRID ────────────────────────────────────────────────────
-    // A tower standing on pristine hillside reads as placed by software. Real transmission
-    // towers sit in DISTURBED ground: a worn pad of bare dirt at each base, and a service
-    // track threading tower to tower, because every one of them was built and is maintained
-    // by something with wheels. Both are multiply-blend meshes draped on the terrain — the
-    // same machinery as the contact patches — tinted rather than darkened, so grass goes
-    // dry-tan and desert goes a shade warmer instead of everything going grey.
-    //
-    // THE TRACK WHITENS OUT BY 2.6 km (multiply-by-white = invisible; this material's
-    // blending ignores alpha) — a worn path at range is exactly the kind of crisp drawn
-    // line the conductors were just cured of, and the cure must not reintroduce the
-    // disease. The wear discs ride the same material: sub-pixel by then anyway.
-    const wearGeo = (() => {
-      const posA = [], colA = [], idxA = [];
-      const TINT = [1.0, 0.84, 0.64];      // multiply: grass -> dry dirt, desert -> warmer
-      // discs, rim-jittered so no two are the same stamped circle
-      for (const p of pylons) {
-        const SP = 12, base = posA.length / 3;
-        posA.push(p.x, heightAt(p.x, p.z) + 0.18, p.z);
-        colA.push(TINT[0], TINT[1], TINT[2]);
-        for (let a = 0; a < SP; a++) {
-          const th = a / SP * Math.PI * 2;
-          const rad = 4.6 * (0.75 + 0.5 * noise2(p.x * 0.13 + a * 0.71, p.z * 0.13));
-          const x = p.x + Math.cos(th) * rad, z = p.z + Math.sin(th) * rad;
-          posA.push(x, heightAt(x, z) + 0.18, z);
-          colA.push(1, 1, 1);              // multiply by 1 at the rim = fades to nothing
-          idxA.push(base, base + 1 + a, base + 1 + ((a + 1) % SP));
-        }
-      }
-      // the service track: a 2 m ribbon that wanders a little, as worn tracks do
-      for (const run of trackRuns) {
-        for (let s = 0; s < run.length - 1; s++) {
-          const A = run[s], B = run[s + 1];
-          const L = Math.hypot(B.x - A.x, B.z - A.z);
-          const n = Math.max(2, Math.round(L / 11));
-          const ux = (B.x - A.x) / L, uz = (B.z - A.z) / L;
-          const px = -uz, pz = ux;
-          let prev = -1;
-          for (let i = 0; i <= n; i++) {
-            const t = i / n;
-            const wob = (noise2(A.x * 0.05 + t * L * 0.055, A.z * 0.05) - 0.5) * 2.4;
-            const cx = A.x + (B.x - A.x) * t + px * wob;
-            const cz = A.z + (B.z - A.z) * t + pz * wob;
-            const y = heightAt(cx, cz) + 0.14;
-            const base = posA.length / 3;
-            posA.push(cx + px * 1.0, y, cz + pz * 1.0, cx - px * 1.0, y, cz - pz * 1.0);
-            const w = 0.55 + 0.45 * noise2(cx * 0.09, cz * 0.09);   // patchy wear, not paint
-            colA.push(
-              1 - (1 - TINT[0]) * w, 1 - (1 - TINT[1]) * w, 1 - (1 - TINT[2]) * w,
-              1 - (1 - TINT[0]) * w, 1 - (1 - TINT[1]) * w, 1 - (1 - TINT[2]) * w);
-            if (prev >= 0) idxA.push(prev, base, prev + 1, prev + 1, base, base + 1);
-            prev = base;
-          }
-        }
-      }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(posA, 3));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(colA, 3));
-      g.setIndex(idxA);
-      return g;
-    })();
-    const wearMat = new THREE.MeshBasicMaterial({
-      vertexColors: true, blending: THREE.MultiplyBlending, transparent: true,
-      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
-      fog: false,   // a multiplier on ground that is already fogged — same rule as the patches
-    });
-    wearMat.onBeforeCompile = (shader) => {
-      // own varying, own fade: with fog off there is no vFogDepth here, so carry the view
-      // distance ourselves and multiply toward WHITE with range (= invisible under this
-      // blending, since it ignores alpha entirely)
-      shader.vertexShader = 'varying float vWearD;\n' + shader.vertexShader
-        .replace('#include <project_vertex>', '#include <project_vertex>\n  vWearD = -mvPosition.z;');
-      shader.fragmentShader = 'varying float vWearD;\n' + shader.fragmentShader
-        .replace('#include <color_fragment>',
-          '#include <color_fragment>\n  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), smoothstep(1500.0, 2600.0, vWearD));');
-    };
-    const wear = new THREE.Mesh(wearGeo, wearMat);
-    wear.renderOrder = 1;
-    wear.frustumCulled = false;
-    group.add(wear);
   }
   if (wireVerts.length) {
     const wireGeo = new THREE.BufferGeometry();
@@ -664,6 +520,16 @@ export function createLandmarks(scene) {
     group.add(wires);
   }
 
+  // Connect each turbine to its closest already connected neighbour. Ridge-walk
+  // insertion order is not geographic order (it walks both sides of the seed).
+  for (const farm of farms) for(let i=1;i<farm.length;i++) {
+    const target=byDist(farm[i],farm.slice(0,i))[0];serviceRoute(farm[i],target);
+  }
+  // Reuse the existing infrastructure network, checking each ground leg separately.
+  for(const run of trackRuns) for(let i=1;i<run.length;i++) serviceRoute(run[i-1],run[i]);
+  addSiteDetails(group,[...turbines,...masts]);
+  assetGroundStats.buildMs=performance.now()-buildStart;
+  group.userData.assetGround=assetGroundStats;
   function update(time) {
     for (let i = 0; i < rotorAt.length; i++) {
       const t = rotorAt[i];
@@ -691,6 +557,7 @@ export function createLandmarks(scene) {
   // frame rendered before the sim starts.
   update(0);
 
-  return { update, mastCount: masts.length, turbineCount: turbines.length,
+  return { update, assetGround:assetGroundStats, mastCount: masts.length, turbineCount: turbines.length,
     pylonCount: pylons.length, gridLegs: legs, farmCount: farms.length };
 }
+

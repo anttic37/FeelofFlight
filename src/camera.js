@@ -489,7 +489,7 @@ export class ChaseCam {
     // Cinematic acceleration/G tugs are useful from afar, not at inspection range.
     const cinematic = clamp((this.zoomSm + 12) / 12, 0, 1);
     const dist = crashed
-      ? Math.max(7, this._crashDist + this.zoomSm - this._crashZoom)
+      ? Math.max(7, this._crashDist + this.zoomSm - this._crashZoom + 7 * (1-Math.exp(-(phys.wreckAge || 0)*.7)))
       : Math.max(6.5, 17 + distSpeed * 0.04 + this.zoomSm + cinematic * (this.gLagSm * 0.9 + this.accLagSm));
     const wide = clamp((dist - 6.5) / 12, 0, 1);
     // a crashed airframe's forward vector is meaningless, so hold the bearing

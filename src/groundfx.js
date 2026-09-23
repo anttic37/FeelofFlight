@@ -1,6 +1,10 @@
+import {assetGroundUniform} from './asset-ground.js';
+import {woodlandUniform} from './woodland-coverage.js';
+import {getTerrainSeed} from './heightcore.js';
 import * as THREE from 'three';
 import { getDetailTexture } from './grounddetail.js';
 import { ATMO } from './atmosphere.js';
+import { COAST_PALETTE } from './colorcore.js';
 
 // Shared per-pixel ground detail for standard materials, injected via
 // onBeforeCompile (same technique as the water shader): value-noise albedo
@@ -18,38 +22,15 @@ export const uGroundTime = { value: 0 };
 const uDetailTex = { value: null };
 // live-tunable so the bump can be A/B'd from the console without a reload —
 // window.__ff exposes it as groundBump
-// 1.1, down from 2.4: the terrain is smooth-shaded now, and the flat facet
-// normals had been masking half of this. On a smooth base the same bump reads
-// roughly twice as strong.
-export const uBumpScale = { value: 1.1 };
-
-// THE ONE RULE THAT OWNS THE SHORELINE. The terrain is several overlapping layers — three LOD
-// rings and a far shell — held apart vertically so they never z-fight. That works for opaque
-// land and fails at the coast, twice over: a coarse chord crossing the waterline rises above
-// the fine surface as a flat tongue over the sea, and everything sunk beneath the sea to hide
-// it is visible anyway, because the water is clear in the shallows. The history here is ten
-// coast commits and one full revert, each softening how much of a coarse layer shows at the
-// waterline. None asked the PS2-era question: why is a coarse layer drawn there at all?
-//
-// Now it is not. Within uCoastR of the plane — inside the disc where the finest ring is
-// guaranteed to be tiled — a coarse layer discards every fragment below its coast height:
-// 0.6 m for ring 1 (15 m chords, kept as the safety net if a fine tile is still streaming),
-// 2.5 m for ring 2 and the shell, whose 40 m and 162 m chords bridge shallow lagoons well
-// ABOVE the water — measured by ray census over a tidal pool, the shell sat at +1.25 m over
-// a bed at -0.47 m and drew the pool as a hexagon of sand. The finest ring and the shore
-// ribbon own everything in the beach band; the coarse chords that made the ledges are simply
-// never rasterised where you can see them. Failure is benign by construction: if the fine tile has not streamed in yet, the
-// hole is under the water surface, which covers it. Beyond the disc nothing changes — there
-// the coarse ring IS the finest present and must keep drawing. ?coastcut=0 is the A/B.
-export const COAST = {
-  uCoastCenter: { value: new THREE.Vector2(1e9, 1e9) },
-  uCoastR: { value: (typeof location !== 'undefined' && new URLSearchParams(location.search).get('coastcut') === '0') ? 0 : 1100 },
-};
-const COAST_Y = 0.6;   // metres above sea level; the beach's last 0.6 m and everything under water
-export function setCoastCenter(x, z) { COAST.uCoastCenter.value.set(x, z); }
+// Restrained relief avoids a pebbled surface on grass in low, grazing flight.
+// Rock keeps stronger relief through the per-material multiplier below.
+export const uBumpScale = { value: 0.65 };
 
 const NOISE_GLSL = `
 uniform float uGroundTime;
+uniform sampler2D uWoodlandCoverage;
+uniform sampler2D uAssetGround;
+uniform float uLandscapeSeed;
 uniform sampler2D uDetailTex;
 uniform float uBumpScale;
 varying vec3 vGWPos;
@@ -112,6 +93,54 @@ vec2 gcp = vGWPos.xz * 0.0014 + uGroundTime * vec2(-0.0053, -0.0008);
 float gcl = gnoise(gcp) * 0.62 + gnoise(gcp * 2.6 + 19.7) * 0.38;
 diffuseColor.rgb *= 1.0 - 0.20 * smoothstep(0.58, 0.80, gcl);`;
 
+// Fake decals are evaluated in the existing ground pass. They have no geometry,
+// no depth offset, and stay fixed while quadtree cells stream and morph.
+const STAMPS_GLSL = `
+float gStampCover=0.0;
+{
+  vec2 p=vGWPos.xz/113.;
+  vec2 cell=floor(p),local=fract(p)-.5;
+  vec3 r=gCellRand(cell+uLandscapeSeed*.013);
+  local+=(vec2(gnoise(vGWPos.xz*.045),gnoise(vGWPos.xz*.045+61.))-.5)*.12;
+  float angle=r.z*6.283185;
+  local=mat2(cos(angle),-sin(angle),sin(angle),cos(angle))*local;
+  vec2 radius=vec2(.16+r.x*.15,.09+r.y*.10);
+  float edgeNoise=gnoise(vGWPos.xz*.12+cell*.7);
+  float edge=length(local/radius)+(edgeNoise-.5)*.85;
+  float aa=max(fwidth(edge),.09);
+  float stamp=1.-smoothstep(.85-aa,1.+aa,edge);
+  float slope=1.-clamp(vGWNrm.y,0.,1.);
+  float eligible=smoothstep(10.,22.,vGWPos.y)*(1.-smoothstep(350.,420.,vGWPos.y));
+  eligible*=1.-smoothstep(.28,.45,slope);
+  eligible*=1.-smoothstep(.5,.75,diffuseColor.b);
+  float rock=smoothstep(.06,.22,slope);
+  // Most cells remain untouched. Broad mineral patches and broken soil have
+  // irregular edges, with fine grain filtered away when it is subpixel.
+  stamp*=smoothstep(.40,.64,r.x)*eligible;
+  float grain=gnoise(vGWPos.xz*.7+37.);
+  grain=mix(grain,.5,smoothstep(1.,4.,length(fwidth(vGWPos.xz))));
+  vec3 soil=vec3(.235,.185,.116),stone=vec3(.285,.277,.247);
+  vec3 pigment=mix(soil,stone,rock)*(.85+grain*.3);
+  gStampCover=stamp*.36;
+  diffuseColor.rgb=mix(diffuseColor.rgb,pigment,gStampCover);
+}
+`;
+
+const WOODLAND_GLSL = `
+{
+  vec2 uv=(vGWPos.xz+8192.)/16384.;
+  vec2 woodland=texture2D(uWoodlandCoverage,uv).rg;
+  float inside=step(0.,uv.x)*step(uv.x,1.)*step(0.,uv.y)*step(uv.y,1.);
+  float floorCover=smoothstep(.025,.78,woodland.r)*inside*smoothstep(5.,11.,vGWPos.y);
+  // Sparse crowns leave grass between them; overlapping crowns connect the
+  // litter patches into a forest floor. No second biome-based forest tint.
+  float litter=gnoise(vGWPos.xz*.17+8.);
+  vec3 forestFloor=mix(vec3(.092,.104,.061),vec3(.145,.117,.076),litter);
+  diffuseColor.rgb=mix(diffuseColor.rgb,forestFloor,floorCover*.78);
+  diffuseColor.rgb*=1.-woodland.g*.15*inside*(1.-smoothstep(350.,1100.,length(vViewPosition)));
+}
+`;
+
 const DETAIL_GLSL = `
 {
   vec2 ggp = vGWPos.xz;
@@ -120,7 +149,14 @@ const DETAIL_GLSL = `
   float g3 = gnoise(ggp * 0.019 + 3.1); // ~50 m patchwork
   float f2 = 1.0 - smoothstep(300.0, 2200.0, gdist);
   float f3 = 1.0 - smoothstep(1500.0, 9000.0, gdist);
-  float gm = (g2 - 0.5) * 0.11 * f2 + (g3 - 0.5) * 0.065 * f3;
+  // Mid-scale ground cover survives from flying height, between the vertex
+  // palette's broad regions and the close surface grain. Filter it by footprint.
+  float footprint = max(length(dFdx(ggp)), length(dFdy(ggp)));
+  float cover = gnoise(ggp * 0.046 + vec2(g3 * 2.5, g2 * 1.5));
+  float coverFade = 1.0 - smoothstep(12.0, 45.0, footprint);
+  float land = smoothstep(4.0, 14.0, vGWPos.y);
+  float gm = (g2 - 0.5) * 0.16 * f2 + (g3 - 0.5) * 0.19 * f3
+    + (cover - 0.5) * 0.30 * coverFade * f3 * land;
   // faint warm/cool lean only — stronger asymmetry read as moss blotches on sand
   diffuseColor.rgb *= 1.0 + vec3(gm * 1.07, gm, gm * 0.93);
 }`;
@@ -156,6 +192,7 @@ const SPLAT_GLSL = `
 float gDet = 0.5;
 float gDetFade = 0.0;
 float gBumpFade = 0.0;
+float gBumpMaterial = 1.0;
 {
   float gsl = 1.0 - clamp(vGWNrm.y, 0.0, 1.0);
   float gdist = length(vViewPosition);
@@ -187,6 +224,19 @@ float gBumpFade = 0.0;
     vec2 guv = (gwp + gwarp * 46.0) * 0.062;           // ~16 m per repeat
     vec2 gddx = dFdx(guv), gddy = dFdy(guv);
     vec4 gFine = gNoTile(guv, gddx, gddy);
+    // Side projections keep cliff faces from stretching a top-down texture.
+    // World-space blending keeps the texture fixed while terrain tiles stream.
+    vec2 uvSideX = vGWPos.zy * 0.062, uvSideZ = vGWPos.xy * 0.062;
+    vec2 dxSideX = dFdx(uvSideX), dySideX = dFdy(uvSideX);
+    vec2 dxSideZ = dFdx(uvSideZ), dySideZ = dFdy(uvSideZ);
+    float cliffMix = smoothstep(0.12, 0.40, gsl);
+    if (cliffMix > 0.002) {
+      vec3 axis = pow(abs(normalize(vGWNrm)), vec3(4.0));
+      axis /= max(dot(axis, vec3(1.0)), 0.0001);
+      vec4 sideX = gNoTile(uvSideX, dxSideX, dySideX);
+      vec4 sideZ = gNoTile(uvSideZ, dxSideZ, dySideZ);
+      gFine = mix(gFine, sideX * axis.x + gFine * axis.y + sideZ * axis.z, cliffMix);
+    }
     // The macro tap MODULATES the grain rather than multiplying into it. A
     // product of two noise fields is just noisier noise — it was reading as
     // static. Using the far coarser tap as an amplitude instead gives the grain
@@ -207,10 +257,11 @@ float gBumpFade = 0.0;
     float wDry   = smoothstep(0.02, 0.15, gsl) * (1.0 - wRock - wScree);
     float wGrass = max(0.0, 1.0 - wRock - wScree - wDry);
     vec4 gw = vec4(wGrass, wDry, wScree, wRock);
+    gBumpMaterial = 0.65 + 0.70 * (wScree + wRock);
     gw /= max(0.0001, gw.x + gw.y + gw.z + gw.w);
     gDet = clamp(dot(gt, gw), 0.0, 1.0);
     // rock and scree hold their contrast; turf stays gentler or it reads as dirt
-    float gAmp = 0.34 + 0.36 * (wScree + wRock);
+    float gAmp = 0.22 + 0.32 * (wScree + wRock);
     diffuseColor.rgb *= 1.0 + (gDet - 0.5) * gAmp * gDetFade * 2.0;
   }
 }`;
@@ -233,7 +284,7 @@ if (gBumpFade > 0.002) {
   if (abs(gDen) > 1e-8) {
     vec3 gGrad = (gR1 * dFdx(gDet) + gR2 * dFdy(gDet)) / gDen;
     vec3 gGradV = (viewMatrix * vec4(gGrad, 0.0)).xyz;
-    normal = normalize(normal - gGradV * (uBumpScale * gBumpFade));
+    normal = normalize(normal - gGradV * (uBumpScale * gBumpFade * gBumpMaterial));
   }
 }
 // SNOW LIGHTING RELAXATION — the shader half of the facet fix. Deep snow is a diffuser:
@@ -256,8 +307,9 @@ if (gBumpFade > 0.002) {
 // is the detail or the paint underneath it
 const SPLAT_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('splat') !== '0';
 
-export function injectGroundFX(material, { detail = true, clouds = true, splat = detail, coastCut = false, coastY = COAST_Y } = {}) {
+export function injectGroundFX(material, { detail = true, clouds = true, splat = detail, coast = false } = {}) {
   splat = splat && SPLAT_ON;
+  material.customProgramCacheKey = () => `ground-assets1-${detail}-${clouds}-${splat}-${coast}`;
   if (splat && !uDetailTex.value) uDetailTex.value = getDetailTexture(null); // initGroundFX normally wins the race
   material.onBeforeCompile = (shader) => {
     // Assigning onBeforeCompile on the INSTANCE shadows the Material.prototype hook that
@@ -267,19 +319,19 @@ export function injectGroundFX(material, { detail = true, clouds = true, splat =
     // the time of day while everything around it moves.
     Object.assign(shader.uniforms, ATMO);
     shader.uniforms.uGroundTime = uGroundTime;
+    shader.uniforms.uWoodlandCoverage = woodlandUniform;
+    shader.uniforms.uAssetGround = assetGroundUniform;
+    shader.uniforms.uLandscapeSeed = {value:getTerrainSeed()%65536};
     shader.uniforms.uDetailTex = uDetailTex;
     shader.uniforms.uBumpScale = uBumpScale;
-    if (coastCut) {
-      // see COAST above: this material is a coarse layer, and near the plane it does not
-      // exist at or below the waterline. The discard sits first thing in main(), before any
-      // lighting is paid for on a fragment that is about to be thrown away.
-      shader.uniforms.uCoastCenter = COAST.uCoastCenter;
-      shader.uniforms.uCoastR = COAST.uCoastR;
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <clipping_planes_fragment>',
-          `#include <clipping_planes_fragment>
-  if (vGWPos.y < ${coastY.toFixed(2)} && distance(vGWPos.xz, uCoastCenter) < uCoastR) discard;`);
-      shader.fragmentShader = 'uniform vec2 uCoastCenter;\nuniform float uCoastR;\n' + shader.fragmentShader;
+    if (coast) {
+      for (const [name, key] of [['uCoastWet', 'wet'], ['uCoastDry', 'dry'], ['uCoastDeep', 'deep']]) {
+        const c = COAST_PALETTE[key];
+        shader.uniforms[name] = { value: new THREE.Color().setRGB(c.r, c.g, c.b) };
+      }
+      shader.vertexShader = 'attribute float coastShade;\nvarying float vCoastShade;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCoastShade = coastShade;');
+      shader.fragmentShader = 'uniform vec3 uCoastWet, uCoastDry, uCoastDeep;\nvarying float vCoastShade;\n' + shader.fragmentShader;
     }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGWPos;\nvarying vec3 vGWNrm;')
@@ -290,14 +342,41 @@ export function injectGroundFX(material, { detail = true, clouds = true, splat =
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>' + NOISE_GLSL)
       .replace('#include <color_fragment>',
-        '#include <color_fragment>' + (detail ? DETAIL_GLSL : '') + (splat ? SPLAT_GLSL : '')
-        + (clouds ? CLOUD_GLSL : ''));
+        '#include <color_fragment>' + (coast ? COAST_GLSL + STAMPS_GLSL + WOODLAND_GLSL : '') + (detail ? DETAIL_GLSL : '') + (splat ? SPLAT_GLSL : '')
+        + (coast ? ASSET_GLSL : '') + (clouds ? CLOUD_GLSL : ''));
+    if (coast) shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+      '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.92,gStampCover);');
     if (splat) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + BUMP_GLSL);
     }
   };
 }
+
+// Paint the continuous rendered surface, not a narrow band sampled on the LOD
+// lattice. This stays in the existing terrain material; no extra coastal mesh.
+const COAST_GLSL = `
+{
+  float h = vGWPos.y;
+  vec3 sand = mix(uCoastWet, uCoastDry, smoothstep(-.6,.7,h));
+  sand = mix(sand,uCoastDeep,smoothstep(2.5,13.,-h)*.75);
+  if (h < -.15) {
+    // Existing shelf geometry supplies shoals; patches reveal the seabed through transmission.
+    vec2 bedUV = vGWPos.xz*.035;
+    bedUV += vec2(gnoise(bedUV*.67+17.),gnoise(bedUV*.67-29.))*1.8;
+    float seabedPatch = gnoise(bedUV)*.65+gnoise(bedUV*2.7+8.)*.35;
+    float rock = smoothstep(.48,.76,seabedPatch)*smoothstep(.8,4.,-h);
+    vec3 seabed = mix(sand*1.13,vec3(.115,.14,.125),rock*.48);
+    float grain = gnoise(vGWPos.xz*.7);
+    float filterWidth = max(length(dFdx(vGWPos.xz)),length(dFdy(vGWPos.xz)));
+    seabed *= 1.+(grain-.5)*.16*(1.-smoothstep(.6,3.,filterWidth));
+    sand = mix(sand,seabed,smoothstep(.15,1.,-h));
+  }
+  float shade = mix(1.,vCoastShade,smoothstep(-2.,3.,h));
+  sand *= vec3(shade,shade*.985,shade*.955);
+  diffuseColor.rgb = mix(sand,diffuseColor.rgb,smoothstep(3.2,9.,h));
+}
+`;
 
 // The texture wants the renderer only for its anisotropy cap, and the materials
 // are built before anyone has a reason to pass one down — so let terrain.js hand
@@ -322,3 +401,21 @@ export function initGroundFX(renderer) {
     uDetailTex.value = getDetailTexture(renderer);
   }));
 }
+
+
+// Same ground pass and lighting as the landscape, with no decal geometry.
+const ASSET_GLSL = `
+{
+ vec2 assetUV=(vGWPos.xz+8192.)/16384.;
+ float inside=step(0.,assetUV.x)*step(assetUV.x,1.)*step(0.,assetUV.y)*step(assetUV.y,1.);
+ float wear=texture2D(uAssetGround,assetUV).r*inside*smoothstep(2.,5.,vGWPos.y);
+ if(wear>.001){
+ float grain=gnoise(vGWPos.xz*.8);
+ grain=mix(grain,.5,smoothstep(.7,3.,length(fwidth(vGWPos.xz))));
+ vec3 gravel=mix(vec3(.225,.208,.171),vec3(.32,.30,.258),grain);
+ float contact=smoothstep(.73,1.,wear);
+ diffuseColor.rgb=mix(diffuseColor.rgb,gravel,smoothstep(.05,.52,wear)*.86);
+ diffuseColor.rgb*=1.-contact*.24;
+ }
+}
+`;

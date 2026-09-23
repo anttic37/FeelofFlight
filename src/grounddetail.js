@@ -65,17 +65,20 @@ export function getDetailTexture(renderer) {
       // — clumps of scrub, patches of bare soil — and that is what these are
       // sized for.
       // R — TURF. Soft, low contrast: grass is shading variation, never blades.
-      const g = fbmP(u * 1.2, v * 1.2, 3, 10) * 0.75 + fbmP(u * 2.6, v * 2.6, 2, 21) * 0.25;
+      const g = fbmP(u * 1.25, v * 1.25, 3, 10) * 0.75 + fbmP(u * 2.625, v * 2.625, 2, 21) * 0.25;
       // G — DRY SCRUB. Bushes with bare ground between them, so the same kind of
       // field pushed through a harder curve to open the gaps.
-      const d = contrast(fbmP(u * 1.7 + 11.7, v * 1.7 + 5.2, 3, 14), 1.7);
+      const d = contrast(fbmP(u * 1.75 + 11.7, v * 1.75 + 5.2, 3, 14), 1.7);
       // B — SCREE. Loose stone: tighter and harder-edged than scrub, but still
       // stones you could see, not sand.
-      const s = contrast(fbmP(u * 3.1 + 21.1, v * 3.1 + 9.4, 3, 25), 2.0);
-      // A — ROCK. Bedding planes: stretched hard along one axis so it reads as
-      // strata and jointing rather than as more gravel.
-      const r = contrast(fbmP(u * 0.8 + 3.3, v * 5.2 + 17.6, 3, 7) * 0.7
-        + fbmP(u * 2.4 + 31.9, v * 2.4 + 2.8, 2, 19) * 0.3, 1.6);
+      const s = contrast(fbmP(u * 3.125 + 21.1, v * 3.125 + 9.4, 3, 25), 2.0);
+      // A — ROCK. Broad stone masses and finer joints. Strongly stretched noise
+      // becomes a woven pattern when the anti-tiling shader rotates each patch.
+      // Every axis advances an integer period across the eight-unit tile.
+      // Mismatched periods leave seams even when the texture uses RepeatWrapping.
+      const mass = fbmP(u * 1.5 + 3.3, v * 1.5 + 17.6, 3, 12);
+      const joints = 1 - Math.abs(vnoiseP(u * 2 + 31.9, v * 2 + 2.8, 16) - 0.5) * 2;
+      const r = contrast(mass * 0.75 + joints * 0.25, 1.5);
       const o = (j * N + i) * 4;
       data[o] = g * 255;
       data[o + 1] = d * 255;

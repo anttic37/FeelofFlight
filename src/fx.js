@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCrashFX } from './crashfx.js';
 import { SURFACE_TINT } from './atmosphere.js';
 
 // Pooled ground-contact puffs: touchdown bursts + rolling dust. Normal
@@ -32,6 +33,7 @@ function makePuffTexture() {
 }
 
 export function createFX(scene) {
+  const crashFX = createCrashFX(scene);
   const tex = makePuffTexture();
   const group = new THREE.Group();
   scene.add(group);
@@ -174,6 +176,7 @@ export function createFX(scene) {
   }
 
   function update(dt, phys) {
+    crashFX.update(dt, phys);
     // LOW PASS WASH: propwash and wingtip vortices scuff the surface when you
     // scream past a few metres up. Nothing sells "fast and low" like the ground
     // reacting to you — emitted behind and below, so it streams away astern.
@@ -323,5 +326,10 @@ export function createFX(scene) {
     }
   }
 
-  return { touchdown, update };
+  function impact(contact, severity) {
+    if (!contact || contact.gap > 1.5) return;
+    crashFX.impact(contact,severity);
+    touchdown(contact.point.clone().add(new THREE.Vector3(0,1.2,0)),contact.type,Math.min(8,severity*.3),.65);
+  }
+  return { touchdown, update, impact, crashStats: crashFX.stats, resetCrash: crashFX.reset };
 }

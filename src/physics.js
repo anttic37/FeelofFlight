@@ -1,3 +1,4 @@
+import { crashContact } from './crash-contact.js';
 import * as THREE from 'three';
 import { fbm1 } from './noise.js';
 
@@ -242,6 +243,10 @@ export class FlightModel {
     this.vel.set(this.wind.x + fx * SPAWN_SPEED, 0, this.wind.z + fz * SPAWN_SPEED);
     this.angVel.set(0, 0, 0);
     this.throttle = 0.65;
+    this.speed = this.vel.length();
+    this.airspeed = this.vel.distanceTo(this.wind);
+    this.aoa = 0;
+    this.overdrive = 0;
     this.crashed = false;
     this.stalled = false;
     this.stallMargin = 0;
@@ -259,6 +264,7 @@ export class FlightModel {
     this.flapBuffet = 0;
     this.overG = 0; this.stress = 0; this.overspeed = 0;
     this._wreck = false; this.justWreckHit = 0; this.wreckSettled = false;
+    this.crashImpact = null; this.wreckAge = 0; this._wreckHitCd = 0;
     this.wreckContacts = null;   // the aeroplane is whole again
     if (this.wreckDriver) this.wreckDriver.end();
   }
@@ -280,6 +286,10 @@ export class FlightModel {
     this.vel.copy(fwd).multiplyScalar(speed || 0);
     this.angVel.set(0, 0, 0);
     this.throttle = this.grounded ? 0 : 0.65;
+    this.speed = this.vel.length();
+    this.airspeed = this.vel.distanceTo(this.wind);
+    this.aoa = 0;
+    this.overdrive = 0;
     this.crashed = false;
     this.stalled = false;
     this.stallMargin = 0;
@@ -293,32 +303,34 @@ export class FlightModel {
     this.flapBuffet = 0;
     this.overG = 0; this.stress = 0; this.overspeed = 0;
     this._wreck = false; this.justWreckHit = 0; this.wreckSettled = false;
+    this.crashImpact = null; this.wreckAge = 0; this._wreckHitCd = 0;
     this.wreckContacts = null;   // the aeroplane is whole again
     if (this.wreckDriver) this.wreckDriver.end();
   }
 
   // ---- wreck: after a crash the airframe becomes a tumbling rigid body ----
   // It bounces, skids and settles where it fell instead of freezing/teleporting.
-  // R / T reset as usual. Deterministic: the tumble kick is seeded by location.
+  // R / T reset as usual. Incoming momentum and actual contact drive the motion.
   startWreck() {
     if (this._wreck) return;
     this._wreck = true;
-    const s = this.vel.length();
-    const r1 = fbm1(this.pos.x * 0.137 + this.pos.z * 0.071, 3.3);
-    const r2 = fbm1(this.pos.z * 0.113 - this.pos.x * 0.059, 7.7);
-    this.angVel.set(r1 * (2.5 + s * 0.06), r2 * (1.5 + s * 0.04), (r1 - r2) * (2.5 + s * 0.06));
-    // 0.86, not 0.7. Something arriving at 200 km/h does not lose a third of its speed to the
-    // first touch — it keeps most of it and spends the rest sliding.
-    this.vel.multiplyScalar(0.86);
-    this.justWreckHit = Math.min(9, 2 + s * 0.07);
-    // An optional external solver takes over from here (?physics=rapier). It is handed the
-    // state AFTER the tumble kick and the 0.86, so both paths start the crash identically and
-    // any difference downstream is the solver's, not the entry condition's.
+    this.crashImpact = crashContact(this);
+    this.wreckAge = 0; this._wreckHitCd = .15;
+    this.throttle = 0; this.overdrive = 0;
+    // Carry linear and angular momentum into the solver. Contact supplies torque.
+    this.justWreckHit = 0;
     if (this.wreckDriver) this.wreckDriver.begin(this);
   }
 
   wreckUpdate(dt) {
     if (this.wreckDriver && this.wreckDriver.step(this, dt)) return;
+    this.wreckAge += dt;
+    const steps = Math.max(1, Math.ceil(Math.min(dt,.1) * 120));
+    for (let i=0;i<steps;i++) this._wreckStep(Math.min(dt,.1)/steps);
+  }
+
+  _wreckStep(dt) {
+    this._wreckHitCd = Math.max(0,(this._wreckHitCd || 0)-dt);
     const t = this._tmp;
     this.vel.y -= G * dt;
     this.vel.multiplyScalar(Math.max(0, 1 - dt * 0.2)); // battered-airframe drag
@@ -347,17 +359,24 @@ export class FlightModel {
       const s = this.surfaceAt(this.pos.x + t.v.x, this.pos.z + t.v.z);
       const g = s.type === 'water' ? -0.5 : Math.max(s.h, 0);
       const pen = g - (this.pos.y + t.v.y);
-      if (pen > deepest) { deepest = pen; surf = s; t.v3.copy(t.v); }
+      if (pen > deepest) { deepest = pen; surf = { type: s.type, h: s.h }; t.v3.copy(t.v); }
     }
     const water = surf.type === 'water';
     if (deepest > 0) {
+      if (this._wreckHitCd === 0) {
+        const impact = crashContact(this);
+        if (impact.normalSpeed > 2) {
+          this.crashImpact = impact; this.justWreckHit = Math.min(8,impact.normalSpeed*.7);
+          this._wreckHitCd = .18;
+        }
+      }
       this.pos.y += deepest;
       // the contact pushes back on the airframe where it actually touched: a lever arm
       // crossed with the ground normal is the axis that lifts that point, so a dug-in tip
       // levers the wreck over instead of the whole body rising politely on the spot
       const lever = t.v3.lengthSq();
       if (lever > 1e-4 && !water) {
-        t.v2.set(t.v3.z, 0, -t.v3.x); // t.v3 x WORLD_UP, the axis that raises that point
+        t.v2.set(-t.v3.z, 0, t.v3.x); // t.v3 x WORLD_UP, the axis that raises that point
         const m = t.v2.length();
         if (m > 1e-4) {
           // Small, because this is a CORRECTION and not a motor. The position has already
@@ -373,13 +392,13 @@ export class FlightModel {
       this.grounded = !water;
       this.onRunwaySurface = surf.type === 'runway';
       if (water) { // splashdown: heavy drag, no bounce, settle afloat
-        if (this.vel.y < -2) this.justWreckHit = Math.min(8, -this.vel.y * 0.9);
         this.vel.y = 0;
         this.vel.multiplyScalar(Math.max(0, 1 - dt * 2.6));
         w.multiplyScalar(Math.max(0, 1 - dt * 3));
       } else {
-        if (this.vel.y < -1.5) this.justWreckHit = Math.min(8, -this.vel.y * 0.8);
-        this.vel.y = Math.abs(this.vel.y) * 0.34; // bounce with heavy loss
+        const impact = crashContact(this);
+        const vn = this.vel.dot(impact.normal);
+        if (vn < 0) this.vel.addScaledVector(impact.normal,-vn*1.12);
         // A SLIDE IS A DECELERATION, NOT A DECAY. Scaling the horizontal velocity by a
         // per-frame fraction is exponential, so it takes the same TIME to stop from any
         // speed: at the old 1 - dt*2.4 that is 8.6% of the speed left after one second, and
@@ -394,40 +413,14 @@ export class FlightModel {
           const k = Math.max(0, 1 - decel / hs);
           this.vel.x *= k; this.vel.z *= k;
         }
-        // A SLIDE IS NOT A TUMBLE, and there was no way for it to become one: the spin came
-        // entirely from the kick at the moment of impact and then decayed, so the airframe
-        // turned about 0.7 of a revolution across a 117 m slide and read as a sledge. What
-        // was missing is the coupling — friction acts at the GROUND, below the centre of
-        // mass, so it keeps torquing the wreck over its own nose for as long as it is still
-        // travelling. The linear motion is what pays for the tumble.
-        //
-        // Driven TOWARD a speed-dependent rate rather than added to, so it cannot wind up
-        // without limit and it falls away on its own as the wreck slows, which is also what
-        // ends the tumble without needing a separate rule for it.
-        const spin = w.length();
-        // Capped at 6 to match the ceiling the integrator already applies to the rotation
-        // itself — driving past that is spin the eye never sees. The rate has to be brisk
-        // against the damping below or the two settle well short: at dt*2.6 the balance sat
-        // around 0.6 of the target and a 200 km/h crash still only turned one and a half
-        // times, which is a roll rather than a tumble.
-        const spinTarget = Math.min(6.0, hs * 0.19);
-        if (spinTarget > spin && hs > 1e-4) {
-          const n1 = fbm1(this.pos.x * 0.021 + this.pos.z * 0.013, 3.3);
-          const n2 = fbm1(this.pos.z * 0.019 - this.pos.x * 0.011, 7.7);
-          // IT WAS ROLLING BACKWARDS, and the axis is why. This was being set in BODY axes
-          // with a positive X, and a positive body-X rotation carries the top toward +Z —
-          // which is AFT, since forward is -Z. So the wreck cartwheeled the wrong way up its
-          // own slide. The axis is not a body constant at all: it is the ground normal
-          // crossed into the direction of TRAVEL, WORLD_UP x velocity, which sends the top
-          // over in the direction the thing is actually going. Rotated into body axes at the
-          // end because that is the frame angVel is integrated in, and it has to be
-          // recomputed every frame — the body is tumbling, so any fixed body axis drifts
-          // away from the one the ground is really pushing on.
-          t.v2.set(this.vel.z, 0, -this.vel.x).divideScalar(hs);
-          // and a little noise, so it is not a clean somersault every single time
-          t.v2.x += 0.24 * n1; t.v2.y += 0.28 * n2; t.v2.z += 0.24 * (n1 - n2);
-          t.v2.normalize().applyQuaternion(t.q.copy(this.quat).invert());
-          w.addScaledVector(t.v2, (spinTarget - spin) * Math.min(1, dt * 5.0));
+        // Ground friction acts below/off-centre: r cross impulse turns the
+        // moving body. Its impulse is bounded by the linear momentum removed.
+        if (hs > .1) {
+          const removed = Math.min(hs,decel);
+          t.v2.set(-this.vel.x/hs*removed,0,-this.vel.z/hs*removed);
+          t.v2.crossVectors(t.v3,t.v2).applyQuaternion(t.q.copy(this.quat).invert());
+          t.v2.x *= .12; t.v2.y *= .10; t.v2.z *= .35;
+          w.add(t.v2);
         }
         w.multiplyScalar(Math.max(0, 1 - dt * 0.9));
       }

@@ -64,14 +64,14 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 45000);
 
 // a NEW island every launch: seed the terrain before anything samples it.
-// ?seed=N pins an island you liked (?seed=0 is the classic hand-tuned one).
+// ?seed=N pins a generated island; zero is an ordinary seed too.
 const seedParam = new URLSearchParams(location.search).get('seed');
 const terrainSeed = seedParam !== null ? (Number(seedParam) >>> 0) : (Date.now() >>> 0);
 setTerrainSeed(terrainSeed);
 const isle = islandInfo();
 console.log(`[flighfeel] island seed ${terrainSeed} (${isle.archetype}, ${isle.strips} strips) — revisit with ?seed=${terrainSeed}`);
 
-const world = createWorld(scene);
+const world = createWorld(scene, renderer);
 // the sky becomes the ambient light source (see atmosphere.js) — after
 // createWorld, because it needs the palette the dome was built with
 buildSkyEnvironment(renderer, scene);
@@ -214,10 +214,10 @@ function updateWingFlex(dt) {
 }
 
 function reset(message) {
+  fx.resetCrash();
   wreckage.restore(plane); // reattach any sheared-off parts before flying again
   phys.reset();
-  input.throttle = 0.65;
-  input.wingFlexSm = 0;
+  input.resetFlight(0.65);
   updatePlaneVisual(plane, input, phys, 0);
   syncPlaneToPhysics();
   chase.snap(phys);
@@ -266,6 +266,11 @@ const setPaused = (v) => {
   document.querySelector('#paused').style.display = v ? 'block' : 'none';
 };
 input.onPause = () => { setPaused(!paused); pausedByPanel = false; };
+// Returning to a backgrounded tab must not reveal an unattended crash.
+// Resume remains explicit so switching back cannot surprise the pilot.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { input.keys.clear(); setPaused(true); pausedByPanel = false; }
+});
 
 input.onTweak = () => {
   if (!tweak) { hud.msg('TUNING PANEL NEEDS THE CLOUDS — STILL LOADING', 1600); return; }
@@ -285,6 +290,7 @@ input.onFreeCam = () => {
              : 'FREE CAM OFF', on ? 4200 : 1200);
 };
 input.onRunwaySpawn = () => {
+  fx.resetCrash();
   wreckage.restore(plane);
   runwayCycle = (runwayCycle + 1) % RUNWAYS.length;
   const r = RUNWAYS[runwayCycle];
@@ -292,8 +298,7 @@ input.onRunwaySpawn = () => {
   const fx0 = -Math.sin(r.heading), fz0 = -Math.cos(r.heading);
   const back = r.length / 2 - 30;
   phys.resetTo({ x: r.x - fx0 * back, z: r.z - fz0 * back, yaw: r.heading, speed: 0, grounded: true, gearDown: true });
-  input.throttle = 0;
-  input.wingFlexSm = 0;
+  input.resetFlight(0);
   updatePlaneVisual(plane, input, phys, 0);
   syncPlaneToPhysics();
   chase.snap(phys);
@@ -370,6 +375,13 @@ if (new URLSearchParams(location.search).get('vclouds') !== '0') {
     .then(m => m.createVolumetricClouds({ renderer, scene, camera, sunDir: SUN_DIR, overlayScene: overlay }))
     .then(v => {
       volClouds = v;
+      // The cloud composer takes over permanently. Release the fallback bloom
+      // chain's full-resolution buffers instead of retaining/resizing both.
+      if (composer) {
+        for (const pass of composer.passes) pass.dispose?.();
+        composer.dispose();
+        composer = null;
+      }
       // one console handle for the cloud system, whatever it is
       window.__clouds = v;
       // The ground has been unshadowed until now — the weather map only exists once
@@ -398,8 +410,6 @@ const draw = () => {
   // rather than back with the rest of the per-frame bookkeeping.
   camera.updateMatrixWorld();
   setCloudShadowView(camera);
-  // integrate one frame of sea-foam accumulation before anything samples it (foamaccum.js)
-  world.water.stepFoam(renderer, camera);
   if (volClouds) volClouds.render();
   else if (composer) composer.render();
   else renderer.render(scene, camera);
@@ -424,6 +434,28 @@ window.addEventListener('resize', () => {
 });
 
 // debug / test hook — enough surface to step & render headlessly in tests
+function beginWreck() {
+  phys.wreckContacts = measureContacts(plane);
+  const speed = phys.vel.length();
+  phys.startWreck();
+  wreckage.breakUp(plane,phys,speed);
+  phys.wreckContacts = measureContacts(plane);
+  input.throttle = 0;
+  sound.crash();
+  fx.impact(phys.crashImpact,Math.max(phys.crashImpact.normalSpeed,speed*.15));
+}
+function wreckImpact() {
+  const thud = phys.justWreckHit;
+  if (!thud) return;
+  phys.justWreckHit = 0;
+  if (wreckage.breakUp(plane,phys,phys.vel.length())) {
+    phys.wreckContacts = measureContacts(plane);
+    phys.wreckDriver?.begin(phys); // rebuild colliders only when a part actually separates
+  }
+  sound.touchdown(Math.min(6,thud));
+  fx.impact(phys.crashImpact,thud*2);
+}
+
 window.__ff = {
   phys, input, chase, reset, fx, trails, hud, sound, scene, camera, renderer, plane, world, wreckage,
   heightAt, surfaceAt, RUNWAYS, seed: terrainSeed, planeBlob,
@@ -437,9 +469,9 @@ window.__ff = {
     if (chase.free || paused) { /* frozen */ }
     else if (!phys.crashed) phys.update(dt, controls);
     else {
-      if (!phys._wreck) { const sev = phys.vel.length(); phys.startWreck(); wreckage.breakUp(plane, phys, sev); phys.wreckContacts = measureContacts(plane); }
+      if (!phys._wreck) beginWreck();
       phys.wreckUpdate(dt);
-      phys.justWreckHit = 0;
+      wreckImpact();
     }
     syncPlaneToPhysics();
     if (!chase.free && !paused) {
@@ -449,7 +481,7 @@ window.__ff = {
     }
     chase.update(dt, phys, input);
     trails.update(dt, phys);
-    fx.update(dt, phys);
+    if (!chase.free && !paused) fx.update(dt, phys);
     world.update(chase.free ? chase.camera.position : phys.pos, simTime += dt);
     hud.update(phys, input, dayNight.state);
   },
@@ -516,34 +548,14 @@ renderer.setAnimationLoop(() => {
   } else if (phys.crashed && !phys._wreck) {
     // impact moment: the airframe becomes a tumbling wreck — no auto-reset,
     // the crash plays out where it happened (R / T to fly again)
-    const severity = phys.vel.length(); // before startWreck damps it
-    phys.startWreck();
-    wreckage.breakUp(plane, phys, severity);
-    // AFTER breakUp, never before: whatever is still bolted on is the wreck, and its contact
-    // points have to be that shape. Skip this and a fuselage whose wings are lying in a field
-    // is still held up on contacts 5.5 m out to either side, floating.
-    phys.wreckContacts = measureContacts(plane);
-    input.throttle = 0; // engine dies with the airframe
-    sound.crash();
+    beginWreck();
     // no screen flash: a full-screen white wash is the one thing that reads as a rendering
     // fault rather than an impact, and it hides the crash you actually want to watch
     const reason = typeof phys.crashed === 'string' ? phys.crashed.toUpperCase() : '';
     hud.msg(reason ? `CRASHED — ${reason} · R TO RESTART` : 'CRASHED · R TO RESTART', 8000);
-    const sc = surfaceAt(phys.pos.x, phys.pos.z);
-    // the wreck's OWN half-width, measured a line ago — with the wings sheared this is about
-    // 0.68 m, not the 5.35 m the intact aeroplane spans
-    fx.touchdown(phys.pos, sc.type === 'water' ? 'water' : sc.type === 'runway' ? 'runway' : 'grass', 9,
-      wreckRadius(phys.wreckContacts));
   } else if (phys.crashed) {
     phys.wreckUpdate(dt);
-    if (phys.justWreckHit) {
-      const thud = phys.justWreckHit;
-      phys.justWreckHit = 0;
-      sound.touchdown(Math.min(6, thud));
-      const sc = surfaceAt(phys.pos.x, phys.pos.z);
-      fx.touchdown(phys.pos, sc.type === 'water' ? 'water' : sc.type === 'runway' ? 'runway' : 'grass', thud,
-        wreckRadius(phys.wreckContacts));
-    }
+    wreckImpact();
   }
 
   sound.setBrake(input.brake);
@@ -584,5 +596,11 @@ renderer.setAnimationLoop(() => {
   // Lift the prep curtain once the clouds are up and we've actually drawn two frames with
   // them — the first cloud frame compiles the raymarch shader and stalls, so waiting one
   // extra frame means the world the player sees the instant it fades is already smooth.
-  if (cloudsUp && !readyFired && ++readyFrames >= 2) markReady();
+  if (cloudsUp && !readyFired && ++readyFrames >= 2) {
+    // The owned renderer is covered from its first frame, but its nearby detail
+    // streams in. Avoid revealing the coarse startup shape while that resolves.
+    // The existing nine-second backstop still releases on unavailable workers.
+    if (!world.terrain.ownsCoast || world.terrain.stats().nearReady) markReady();
+    else prepStatus('Refining nearby terrain');
+  }
 });

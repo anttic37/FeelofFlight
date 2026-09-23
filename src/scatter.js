@@ -102,7 +102,7 @@ export function createScatter(scene) {
   const _w = new Float64Array(N_KINDS);
 
   // ground colour under a prop, straight from the terrain palette, so a stone
-  // on red canyon rock is red and the same stone on a dune is sand-coloured.
+  // on red desert rock is red and the same stone on a dune is sand-coloured.
   // Deferred until the prop actually appears — dormant props that get evicted
   // before their distance comes up never pay for it.
   function tintFor(p) {

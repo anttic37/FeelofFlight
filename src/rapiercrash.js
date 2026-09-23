@@ -1,5 +1,7 @@
 import { heightAt } from './heightcore.js';
 import { measureParts } from './airframe.js';
+import * as THREE from 'three';
+import { crashContact } from './crash-contact.js';
 
 // A SPIKE: hand the crash to Rapier instead of our own wreck integrator, behind ?physics=rapier.
 // The flight model is untouched — this only takes over once the airframe is already broken,
@@ -19,17 +21,9 @@ import { measureParts } from './airframe.js';
 // own heightAt samples, where every vertex position is ours and there is nothing to get wrong.
 const CDN = 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js';
 
-// Ground patch: big enough that a fast wreck cannot slide off it, and no bigger, because
-// SAMPLING IT IS THE WHOLE COST OF A CRASH. Measured: the build takes 9.5 ms, of which 7.4 ms
-// (78%) is heightAt — 4225 calls at 65x65 — while the typed arrays are 0.2 ms and Rapier's own
-// collider construction 1.9 ms. That lands on one frame, the one right after impact, against a
-// 0.1 ms baseline, which is a dropped frame exactly when the screen is most interesting: the
-// "slight stop" on contact.
-// 1000 m at 44 cells keeps the CELL SIZE essentially unchanged (22.7 m against 21.9 m) and
-// cuts the sample count by 52%, to 2025. The span still covers +-500 m against a longest
-// measured slide of 345 m, so the wreck cannot reach the edge; there is no fidelity traded
-// here, only patch that was never driven over.
-const SPAN = 1000, CELLS = 44;
+// Fine, moving collision ground. The old 22.7m cells cut through hills,
+// and a fixed patch could be left behind by a fast sliding wreck.
+const SPAN = 160, CELLS = 64;
 
 // The airframe is measured off the model, not typed here — see airframe.js. This is the whole
 // point of the exercise: five sample points cannot catch a wing on a slope, a wing can, and it
@@ -134,6 +128,8 @@ export function preloadRapier() {
 
 export function createRapierCrash(plane) {
   let world = null, body = null, ready = false, pending = false, parts = null;
+  let hitCooldown = 0, ground = null, groundX = 0, groundZ = 0;
+  const spin = new THREE.Vector3(), inverse = new THREE.Quaternion();
 
   // ORDER MATTERS AND IT IS NOT THE OBVIOUS ONE. main.js runs startWreck() and only THEN
   // wreckage.breakUp(), so at begin() the wings are still on an aeroplane that is about to
@@ -141,10 +137,42 @@ export function createRapierCrash(plane) {
   // has and stand it up on wings that are not there — the exact float being fixed. So begin()
   // only arms; the body is built on the first step(), by which time breakUp() has run and the
   // scene graph is the truth.
-  const begin = () => {
+  const begin = (phys) => {
+    if (phys.surfaceAt(phys.pos.x,phys.pos.z).type === 'water') { end(); return false; }
     if (!RAPIER) return false;                 // not loaded yet: caller keeps the built-in path
     pending = true;
     return true;
+  };
+
+  const updateGround = (phys) => {
+    const R = RAPIER;
+    if (ground) world.removeRigidBody(ground);
+    const cell = SPAN / CELLS;
+    const cx = Math.round(phys.pos.x / cell) * cell, cz = Math.round(phys.pos.z / cell) * cell;
+    groundX = cx; groundZ = cz;
+    const n = CELLS + 1;
+    const verts = new Float32Array(n * n * 3);
+    for (let i = 0, o = 0; i < n; i++) {
+      const x = cx - SPAN / 2 + i * cell;
+      for (let j = 0; j < n; j++, o += 3) {
+        const z = cz - SPAN / 2 + j * cell;
+        verts[o] = x; verts[o + 1] = heightAt(x, z); verts[o + 2] = z;
+      }
+    }
+    const idx = new Uint32Array(CELLS * CELLS * 6);
+    for (let i = 0, k = 0; i < CELLS; i++) {
+      for (let j = 0; j < CELLS; j++) {
+        const a = i * n + j, b = a + n;
+        idx[k++] = a; idx[k++] = a + 1; idx[k++] = b;
+        idx[k++] = a + 1; idx[k++] = b + 1; idx[k++] = b;
+      }
+    }
+    ground = world.createRigidBody(R.RigidBodyDesc.fixed());
+    world.createCollider(
+      R.ColliderDesc.trimesh(verts, idx).setFriction(phys.surfaceAt(cx,cz).type === 'runway' ? .32 : tune.groundFriction).setRestitution(tune.restitution),
+      ground,
+    );
+
   };
 
   const build = (phys) => {
@@ -153,39 +181,17 @@ export function createRapierCrash(plane) {
     world = new R.World({ x: 0, y: -9.81, z: 0 });
     world.integrationParameters.dt = 1 / 60;
 
-    // ground, as our own samples
-    const cx = phys.pos.x, cz = phys.pos.z, cell = SPAN / CELLS;
-    const n = CELLS + 1;
-    const verts = new Float32Array(n * n * 3);
-    for (let i = 0, o = 0; i < n; i++) {
-      const x = cx - SPAN / 2 + i * cell;
-      for (let j = 0; j < n; j++, o += 3) {
-        const z = cz - SPAN / 2 + j * cell;
-        verts[o] = x; verts[o + 1] = Math.max(heightAt(x, z), -1.0); verts[o + 2] = z;
-      }
-    }
-    const idx = new Uint32Array(CELLS * CELLS * 6);
-    for (let i = 0, k = 0; i < CELLS; i++) {
-      for (let j = 0; j < CELLS; j++) {
-        const a = i * n + j, b = a + n;
-        idx[k++] = a; idx[k++] = b; idx[k++] = a + 1;
-        idx[k++] = a + 1; idx[k++] = b; idx[k++] = b + 1;
-      }
-    }
-    const ground = world.createRigidBody(R.RigidBodyDesc.fixed());
-    world.createCollider(
-      R.ColliderDesc.trimesh(verts, idx).setFriction(tune.groundFriction).setRestitution(tune.restitution),
-      ground,
-    );
+    updateGround(phys);
 
     // the airframe, carrying the state it broke with
     const q = phys.quat;
+    spin.copy(phys.angVel).applyQuaternion(q); // flight stores body-space angular velocity
     body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setTranslation(phys.pos.x, phys.pos.y, phys.pos.z)
         .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
         .setLinvel(phys.vel.x, phys.vel.y, phys.vel.z)
-        .setAngvel({ x: phys.angVel.x, y: phys.angVel.y, z: phys.angVel.z })
+        .setAngvel({ x: spin.x, y: spin.y, z: spin.z })
         // CONTINUOUS COLLISION, because a wreck arriving at 80 m/s covers 1.3 m a step and a
         // wing is 0.3 m thick — without it the first contact is simply missed and the airframe
         // is under the hill before anyone notices
@@ -245,18 +251,27 @@ export function createRapierCrash(plane) {
   const step = (phys, dt) => {
     if (pending) { pending = false; build(phys); }
     if (!ready) return false;
-    world.integrationParameters.dt = Math.min(dt, 1 / 30);
+    if (phys.surfaceAt(phys.pos.x,phys.pos.z).type === 'water' && phys.pos.y < 3) { end(); return false; }
+    if (Math.abs(phys.pos.x-groundX)>SPAN*.3 || Math.abs(phys.pos.z-groundZ)>SPAN*.3) updateGround(phys);
+    phys.wreckAge += dt;
+    hitCooldown = Math.max(0,hitCooldown-dt);
+    const impact = crashContact(phys);
+    const steps = Math.max(1,Math.ceil(Math.min(dt,.1)*120));
+    world.integrationParameters.dt = Math.min(dt,.1)/steps;
     const before = body.linvel();
-    world.step();
+    for (let i=0;i<steps;i++) world.step();
     const t = body.translation(), r = body.rotation(), v = body.linvel(), w = body.angvel();
     phys.pos.set(t.x, t.y, t.z);
     phys.quat.set(r.x, r.y, r.z, r.w);
     phys.vel.set(v.x, v.y, v.z);
-    phys.angVel.set(w.x, w.y, w.z);
+    phys.angVel.set(w.x, w.y, w.z).applyQuaternion(inverse.copy(phys.quat).invert());
     // a sharp loss of speed in one step IS the impact, which is what the dust and the thump
     // are keyed off — read it from the solver rather than guessing at contacts
     const hit = Math.hypot(before.x - v.x, before.y - v.y, before.z - v.z);
-    if (hit > 1.5) {
+    if (hit > 1.5 && hitCooldown === 0) {
+      phys.crashImpact = impact;
+      phys.crashImpact.normalSpeed = Math.max(impact.normalSpeed, hit);
+      hitCooldown = .18;
       phys.justWreckHit = Math.min(8, hit * 0.8);
       // CRUMPLE. A Rapier body is rigid by definition, so the energy a real airframe spends
       // folding itself has nowhere to go and comes back out as spin — the wreck picks up a
@@ -280,7 +295,8 @@ export function createRapierCrash(plane) {
 
   const end = () => {
     if (world) world.free();
-    world = null; body = null; ready = false; pending = false;
+    world = null; ground = null; body = null; ready = false; pending = false;
+    hitCooldown = 0;
   };
 
   return { begin, step, end, get active() { return ready; }, get parts() { return parts; } };

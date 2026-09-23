@@ -158,7 +158,7 @@ const _prGx = new Float64Array(9409);
 const _prGz = new Float64Array(9409);
 const _prRel = new Float64Array(9409);
 
-export function bakeTile(x0, z0, size, res, skirtDepth, posOut, colOut, minSpan, nrmOut) {
+export function bakeTile(x0, z0, size, res, skirtDepth, posOut, colOut, minSpan, nrmOut, coastShadeOut) {
   const cell = size / res;
   // AO lattice for this tile, one entry per AO_STEP vertices (at least 2 cells)
   const _aoN = Math.max(2, Math.ceil(res / AO_STEP));
@@ -242,14 +242,16 @@ export function bakeTile(x0, z0, size, res, skirtDepth, posOut, colOut, minSpan,
         const pgx = _prGx[b0] * w00 + _prGx[b0 + 1] * w10 + _prGx[b0 + w] * w01 + _prGx[b0 + w + 1] * w11;
         const pgz = _prGz[b0] * w00 + _prGz[b0 + 1] * w10 + _prGz[b0 + w] * w01 + _prGz[b0 + w + 1] * w11;
         const prl = _prRel[b0] * w00 + _prRel[b0 + 1] * w10 + _prRel[b0 + w] * w01 + _prRel[b0 + w + 1] * w11;
-        terrainColor(x, z, h, ny, _col, false, pgx, pgz, prl);
+        terrainColor(x, z, h, ny, _col, false, pgx, pgz, prl, !coastShadeOut);
       } else {
-        terrainColor(x, z, h, ny, _col);
+        terrainColor(x, z, h, ny, _col, false, undefined, undefined, undefined, !coastShadeOut);
       }
       // Underwater ground is excluded: the sea floor is lit through the water by its own
       // depth palette, and occluding it as well doubles up and turns the shallows muddy.
       if (h > 0.5) applyAO(_col, sampleAOGrid(ix / res, iz / res, _aoN), AO_STRENGTH,
         sampleAOGridB(ix / res, iz / res, _aoN));
+      if (coastShadeOut) coastShadeOut[iz * (res + 1) + ix] =
+        1 - AO_STRENGTH * (1 - sampleAOGrid(ix / res, iz / res, _aoN));
       colOut[o] = _col[0]; colOut[o + 1] = _col[1]; colOut[o + 2] = _col[2];
       if (nrmOut) {
         // analytic vertex normal, free here (gx/gz/ny already computed). Only

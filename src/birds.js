@@ -153,7 +153,7 @@ export function createBirds(scene) {
   }
 
   let last = -1;
-  let live = 0;
+  let live = 0, coloursReady = false;
 
   function update(planePos, time = 0) {
     const dt = last < 0 ? 0 : Math.min(0.1, Math.max(0, time - last));
@@ -178,11 +178,13 @@ export function createBirds(scene) {
       f.c.z += Math.cos(f.heading) * sp * dt;
       // Climb while soaring, dive while fleeing, and never below the ridge.
       f.c.y += (f.climb - f.startle * 9) * dt;
-      const floor = Math.max(0, heightAt(f.c.x, f.c.z)) + 18;
-      const ceil = Math.max(0, heightAt(f.c.x, f.c.z)) + 240;
+      const ground = Math.max(0, heightAt(f.c.x, f.c.z));
+      const floor = ground + 18, ceil = ground + 240;
       if (f.c.y < floor) f.c.y = floor;
       if (f.c.y > ceil) f.c.y = ceil;
 
+      eul.set(0, f.heading, -f.turn * 1.7 * (1 + f.startle));
+      quat.setFromEuler(eul);
       for (const b of f.birds) {
         if (n >= CAP) break;
         b.ph += dt * b.rate * (1 + f.startle * 1.9);
@@ -194,14 +196,11 @@ export function createBirds(scene) {
           f.c.z + b.o.z * push + Math.sin(f.orbitPh + b.bob) * f.orbit * 0.35);
         // Face the flock's heading, banked into the turn — a soaring bird is
         // always leaning, and a level one reads as a paper dart.
-        eul.set(0, f.heading, -f.turn * 1.7 * (1 + f.startle));
-        quat.setFromEuler(eul);
         const s = b.span * f.fade;
         scl.set(s, s, s * 1.15);
         mtx.compose(pos, quat, scl);
         mesh.setMatrixAt(n, mtx);
-        col.setRGB(b.col[0], b.col[1], b.col[2]);
-        mesh.setColorAt(n, col);
+        if (!coloursReady) { col.setRGB(b.col[0], b.col[1], b.col[2]); mesh.setColorAt(n, col); }
         // Wings go still and wide when soaring, hard and deep when fleeing.
         flap.array[n * 2] = b.ph;
         flap.array[n * 2 + 1] = b.amp * (0.45 + f.startle * 0.75);
@@ -212,7 +211,8 @@ export function createBirds(scene) {
     live = n;
     mesh.count = Math.max(n, 0);
     mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    if (!coloursReady && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    coloursReady = true;
     flap.needsUpdate = true;
   }
 

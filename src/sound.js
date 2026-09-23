@@ -132,7 +132,7 @@ export class SoundFX {
     }
     this.time += dt;
     const t = this.ctx.currentTime;
-    const thr = phys.throttle, spd = phys.speed;
+    const thr = phys.crashed ? 0 : phys.throttle, spd = phys.speed;
 
     // OVERDRIVE lifts the note past where the throttle alone can take it, and opens the
     // filter further than full power does — the engine has to sound like it is being asked
@@ -141,7 +141,7 @@ export class SoundFX {
     const engFreq = 42 + thr * 78 + spd * 0.25 + od * 26;
     this.oscs.forEach(o => o.frequency.setTargetAtTime(engFreq, t, 0.06));
     this.engFilter.frequency.setTargetAtTime(300 + thr * 950 + spd * 4 + od * 1100, t, 0.08);
-    this.engGain.gain.setTargetAtTime(this.muted ? 0 : 0.045 + thr * 0.16 + od * 0.06, t, 0.08);
+    this.engGain.gain.setTargetAtTime(this.muted || phys.crashed ? 0 : 0.045 + thr * 0.16 + od * 0.06, t, phys.crashed ? .25 : .08);
 
     // wind: gain cap and filter keep rising past 95 m/s with overspeed — the
     // scream gets louder, brighter and rougher the deeper into the red you go
@@ -164,7 +164,7 @@ export class SoundFX {
     // rolling rumble: silent parked, clearly audible around 30 m/s
     const roll = phys.grounded ? Math.min(0.4, Math.pow(spd / 30, 1.4) * 0.34) : 0;
     this.rumbleGain.gain.setTargetAtTime(this.muted ? 0 : roll, t, 0.09);
-    this.rumbleFilter.frequency.setTargetAtTime(90 + spd * 4, t, 0.15);
+    this.rumbleFilter.frequency.setTargetAtTime(phys.crashed && phys.onRunwaySurface ? 650 + spd*12 : 90 + spd * 4, t, 0.15);
 
     // pre-stall burble + horn. The burble is amplitude-modulated at ~14 Hz so
     // it thumps rather than hisses, and it keeps running once fully stalled;
@@ -177,7 +177,7 @@ export class SoundFX {
     const horn = this.muted ? 0 : Math.max(0, (sm - 0.62) / 0.38) * 0.055;
     this.hornGain.gain.setTargetAtTime(horn, t, 0.05);
 
-    const sq = (phys.grounded && spd > 6 && this.braking) ? Math.min(0.06, 0.018 + spd * 0.0012) : 0;
+    const sq = (phys.grounded && spd > 6 && (this.braking || (phys.crashed && phys.onRunwaySurface))) ? Math.min(0.06, 0.018 + spd * 0.0012) : 0;
     this.squealGain.gain.setTargetAtTime(this.muted ? 0 : sq, t, 0.05);
     this.squealFilter.frequency.setTargetAtTime(2200 + Math.sin(this.time * 23) * 260, t, 0.05);
   }

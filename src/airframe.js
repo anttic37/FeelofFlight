@@ -136,5 +136,6 @@ export function measureContacts(plane) {
     [minX, cy, cz],     // left tip  — 5.35 m out with wings, 0.93 without
     [maxX, cy, cz],     // right tip
     [0, minY, cz],      // belly
+    [0, maxY, cz],      // canopy/fin: inverted wrecks need support too
   ];
 }

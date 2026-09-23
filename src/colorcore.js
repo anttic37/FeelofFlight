@@ -1,17 +1,16 @@
+import {landcoverAt} from './landcover.js';
+const landCover = {};
 // seededNoise2: the seed-shifted domain heightcore samples — paint must read
-// the SAME fields (canyon bench jitter aligns color bands to the geometry).
-// At seed 0 it is byte-identical to raw noise2.
+// the same fields so biome colour and terrain detail stay aligned for every seed.
 import {
   seededNoise2 as noise2, heightAt,
   smooth, biomeWeights, _wH, _wD, _wF, _wM,
-  canyonLocate, _cd, _cs, _cx, cWf, cWr, washOff,
-  TRIBS, tribLocate, _td, _ts,
   duneRidge, desertWash, outcropMask, runwayInfluence,
 } from './heightcore.js';
 
 // The pure terrain vertex-color rules — the ground's entire art direction:
 // biome-weighted base blend, steep-face rock, desert strata/dune/wash tints,
-// forest outcrops, scree aprons, canyon bench strata, tributary tint, beach
+// forest outcrops, scree aprons, beach
 // bands, underwater tint, snowline, runway dirt aprons. Dependency-free (no
 // THREE) so it bakes in a module Web Worker; world.js's static build calls it
 // too, which keeps it pixel-identical to the original THREE.Color loop.
@@ -30,20 +29,19 @@ function C(hex) {
 }
 
 const cSandWet = C(0xb69b6c), cSand = C(0xdcc891),
-      cGrassL = C(0x86a862), cGrassD = C(0x4c6b3d),
+      cGrassL = C(0x829867), cGrassD = C(0x496447),
       cHeath = C(0x9a8f58), cForWarm = C(0x6b8546),
       cSnowShade = C(0xd4dde8),
-      cMeadow = C(0x9dbd63), cRock = C(0x8d8a82),
+      cMeadow = C(0x9eaf76), cRock = C(0x918b7e),
       cRockD = C(0x6e6b64), cSnow = C(0xeef2f4),
       cDirt = C(0x9b7f57), cDesert = C(0xd9bd7e),
       cOchre = C(0xc0904f), cSage = C(0x9aa468),
       cForL = C(0x557a44), cForD = C(0x365233),
       cMtnLow = C(0x8a7355), cRubble = C(0xa9825c),
       cDeep = C(0x35635d), cWashBed = C(0xd8c6a0),
-      cCrest = C(0xead9a8), cScree = C(0x8f8a81),
-      cRiser = C(0x5f3020);
+      cCrest = C(0xead9a8), cScree = C(0x8f8a81);
 const strata = [0x8f4a34, 0xb46b46, 0xc98f5f, 0x7c4030].map(C);
-const benchCol = [strata[3], strata[0], strata[1]]; // canyon benches, bottom -> top
+export const COAST_PALETTE = { wet: cSandWet, dry: cSand, deep: cDeep };
 
 // module scratch mirroring the original loop's THREE.Color temporaries c and c2
 // (same operations in the same order, so every float matches bit for bit)
@@ -87,7 +85,7 @@ const _p3 = [0, 0, 0];
 // coarse = true skips the relief probe (the synchronous startup shell budget).
 // pgx/pgz/prel: probe values supplied by the caller (bakeTile's lattice); when omitted
 // and not coarse, the probe is evaluated here per-vertex.
-export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, prel) {
+export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, prel, coast = true) {
   const jit = noise2(x * 0.02, z * 0.02);
   const patch = noise2(x * 0.0035 + 40.7, z * 0.0035 + 9.2); // big vegetation patches
   biomeWeights(x, z);
@@ -111,28 +109,20 @@ export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, pr
   const quilt = noise2(x * 0.0013 + 101.7, z * 0.0013 + 55.3);
   lerp2(cMeadow, smooth(0.55, 0.70, quilt) * 0.6);
   lerp2(cHeath, (1 - smooth(0.30, 0.44, quilt)) * 0.5);
-  addC2(_wH + 0.06); // hills double as the generic lowland fill
+  addC2(_wH + _wF + 0.06); // hills double as the generic lowland fill
   if (_wD > 0.004) {
     set2(cDesert); lerp2(cOchre, smooth(0.35, 0.75, noise2(x * 0.0012 + 8.8, z * 0.0012 + 2.2)));
     if (jit > 0.72) lerp2(cSage, 0.45);
     addC2(_wD);
   }
-  if (_wF > 0.004) {
-    // FOREST IS NOT ONE DARK. The old ramp ran dark cForL to darker cForD — a canopy with
-    // no bright component at all, which is why whole forested districts collapsed into a
-    // single flat mass in every wide shot. Real forest from the air is broken two ways:
-    // the canopy itself drifts warm and cool over hundreds of metres, and it has HOLES —
-    // clearings and meadows reading grass-bright against the trees. The clearing field is
-    // thresholded hard (~15% of forest area at 1.1 km scale) because a clearing has an
-    // edge; blended soft it would just be more mush.
-    set2(cForL); lerp2(cForD, 0.25 + patch * 0.55);
-    lerp2(cForWarm, smooth(0.52, 0.78, noise2(x * 0.0023 + 3.3, z * 0.0023 + 71.2)) * 0.45);
-    const clr = smooth(0.60, 0.75, noise2(x * 0.0009 + 77.1, z * 0.0009 + 31.4));
-    if (clr > 0.01) lerp2(cMeadow, clr * 0.8);
-    addC2(_wF);
-  }
   if (_wM > 0.004) { set2(cMtnLow); lerp2(cRock, smooth(90, 300, h)); lerp2(cRockD, jit * 0.4); addC2(_wM); }
   _r = ar / sum; _g = ag / sum; _b = ab / sum;
+  // Meadow and dry-ground regions remain the open-land base. Woodland is
+  // applied later from accepted tree coverage, including all placement vetoes.
+  landcoverAt(x,z,h,normalY,landCover);
+  lerp1(cMeadow,landCover.meadow*.62);
+  lerp1(cHeath,landCover.dry*.40);
+  // Woodland floor is shaded from actual generated crowns in groundfx.
   // CONTINENT-SCALE DRIFT. One ~5 km field tilting the whole palette warm or cool by a few
   // percent. Invisible up close; from 1500 m it is the difference between an island painted
   // in one session and land that weathered differently on different coasts.
@@ -222,9 +212,12 @@ export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, pr
     if (wm > 0.05) lerp1(cWashBed, wm * 0.5 * wDs * (1 - smooth(0.06, 0.2, 1 - normalY)));
   }
   // forest rocky outcrops go grey
-  if (_wF / sum > 0.3) {
+  const forestRock = smooth(0.20, 0.50, _wF / sum);
+  if (forestRock > 0.001) {
     const om = outcropMask(x, z);
-    if (om > 0.02) { set2(cRock); lerp2(cRockD, jit * 0.5); lerp12(om * 0.85); }
+    // Soil and vegetation interrupt exposed stone instead of a uniform grey patch.
+    const exposure = smooth(0.22, 0.78, patch * 0.55 + jit * 0.45);
+    if (om > 0.02) { set2(cRock); lerp2(cRockD, jit * 0.5); lerp12(om * forestRock * (0.42 + exposure * 0.43)); }
   }
   // scree aprons skirting the mountain bases
   if (_wM / sum > 0.2 && h > 40 && h < 250) {
@@ -234,41 +227,9 @@ export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, pr
       lerp12(scr * 0.6 * Math.min(1, _wM * 1.6));
     }
   }
-  // canyon: strata banded to the wall benches, rubble floor + pale wash bed
-  if (canyonLocate(x, z)) {
-    const wfC = cWf(_cs), wrC = cWr(_cs);
-    if (_cd < wfC) {
-      lerp1(cRubble, 0.5);
-      const dw = Math.abs(_cx - washOff(_cs, wfC));
-      if (dw < 28) lerp1(cWashBed, (1 - smooth(8, 28, dw)) * 0.6);
-    } else if (_cd < wfC + wrC + 60) {
-      const t = Math.min(1, (_cd - wfC) / wrC);
-      const jA = smooth(0, 0.12, t) * (1 - smooth(0.85, 1, t)) * 0.16;
-      let tj = t + (noise2(x * 0.006 + 9.4, z * 0.006 + 4.2) - 0.5) * 2 * jA;
-      tj = tj < 0 ? 0 : tj > 0.9999 ? 0.9999 : tj;
-      const u = tj * 3, bi = u | 0, fr = u - bi;
-      const riser = smooth(0.56, 0.97, fr);
-      set2(benchCol[bi]); lerp2(bi < 2 ? benchCol[bi + 1] : strata[2], riser * 0.65);
-      lerp2(cRiser, riser * (1 - riser) * 1.2); // shadowed riser faces
-      if (riser < 0.2) lerp2(cRubble, 0.18);    // dusty bench tops
-      const wallW = smooth(wfC - 40, wfC + 20, _cd) * (1 - smooth(wfC + wrC, wfC + wrC + 60, _cd));
-      lerp12(wallW * (0.5 + 0.5 * steep));
-    }
-  }
-  // tributary gullies: light strata tint, only where the cut actually landed
-  // (the min() merge means the gully fades out over lower ground)
-  for (let k = 0; k < TRIBS.length; k++) {
-    if (!tribLocate(TRIBS[k], x, z)) continue;
-    const wfT = 34 + 44 * _ts, wrT = 80 + 50 * _ts;
-    const flT = TRIBS[k].joinFl + 46 * (1 - _ts) * (1 - _ts);
-    if (_td < wfT) {
-      if (Math.abs(h - flT) < 5) lerp1(cRubble, 0.4);
-    } else if (_td < wfT + wrT + 30 && h > flT - 4 && h < flT + 158) {
-      set2(strata[1]); lerp2(strata[0], jit * 0.5);
-      lerp12((0.3 + 0.55 * steep) * (1 - smooth(wfT + wrT - 20, wfT + wrT + 30, _td)) * 0.8);
-    }
-  }
-  // coastal beach band: wet -> dry sand, then blend up into the biome
+  // Map/CPU paint keeps the coastal palette. The visible terrain applies this
+  // band per fragment, so its contour follows height instead of grid vertices.
+  if (coast) {
   if (h < 0.7) { _r = cSandWet.r; _g = cSandWet.g; _b = cSandWet.b; lerp1(cSand, smooth(-0.6, 0.7, h)); }
   else if (h < 9) { // c2.copy(cSand).lerp(cSandWet, jit*0.15).lerp(c, smooth(3.2,9,h)); c.copy(c2)
     set2(cSand); lerp2(cSandWet, jit * 0.15);
@@ -277,6 +238,7 @@ export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, pr
     _r = _r2; _g = _g2; _b = _b2;
   }
   if (h < -2.5) lerp1(cDeep, smooth(2.5, 13, -h) * 0.75);
+  }
   // SNOW. Was height alone: one noise-jittered line at 420 with a 24 m transition,
   // lerping the whole way to near-white. That gives caps that look dipped in paint —
   // pure white, a hard scalloped rim at a single frequency, and snow clinging to

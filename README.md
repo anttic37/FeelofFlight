@@ -2,13 +2,22 @@
 
 Third-person flight *feel* game in Three.js. No build step — plain ES modules,
 Three.js from CDN. The whole point: see the plane move in the air and feel it fly.
-Now with retractable gear, three landing strips, full landing/takeoff physics,
+Now with retractable gear, procedurally placed landing strips, full landing/takeoff physics,
 shader water with shore foam, puffy cumulus, and a minimap.
 
 ## Run
 
-Double-click `fly.bat`, or start the launch config (`.claude/launch.json` →
-`flighfeel`, port 5601) and open `http://localhost:5601/`.
+Double-click `fly.bat` in this game folder. It starts the bundled local server
+and opens the matching game. No sibling project or external launch configuration
+is needed, and the folder can be moved without changing absolute paths.
+
+The launcher prefers `http://localhost:4837/`. If that port belongs to a different
+server, it chooses another and opens the correct address automatically. A running
+server is reused only after its game-folder identity has been checked. Responses
+are not cached, so a refresh loads current source and assets.
+
+For diagnostics, `fly.bat -NoBrowser` prints the verified URL and folder without
+opening a browser. `fly.bat -PreferredPort 18080` changes the preferred port.
 
 ## Controls
 
@@ -17,14 +26,24 @@ Double-click `fly.bat`, or start the launch config (`.claude/launch.json` →
 | `W`/`S` or `↑`/`↓` | pitch — `S`/`↓` pulls up, flight-sim style (press `I` to invert) |
 | `A`/`D` or `←`/`→` | roll |
 | `Q`/`E` | rudder (steers the tailwheel on the ground) |
-| `X` / `Z` (or `Shift`) | throttle up / down |
+| `X` or `Shift` / `Z` | throttle up / down |
 | `G` | landing gear up/down |
 | `F` | flaps (up / 1 / 2) — slower approaches, lower stall speed |
 | `Space` | wheel brakes |
-| `T` | spawn parked on a runway — press again to cycle all six |
+| `T` | spawn parked on a runway — press again to cycle the island's available strips |
 | `R` | reset to air spawn |
 | `M` | mute |
+| `V` | cycle chase, close and wing-side views |
+| `C` | cycle chase-camera response |
+| Mouse drag / wheel or `+`/`-` | orbit / zoom |
+| `B` | toggle free camera; WASD moves, Q/E lowers/raises, Shift speeds up |
+| `P` | tuning panel (pauses flight) |
+| `Esc` | pause / resume |
 | Gamepad | left stick = pitch/roll (stick back = pull up), triggers = throttle, bumpers = rudder, A = brake, Y = gear |
+
+Switching away from the game tab pauses flight. Press **Esc** to resume when
+you return. Typing in tuning controls does not activate flight shortcuts.
+Air and runway resets clear boost, brakes and held flight controls.
 
 ## Flying it
 
@@ -33,14 +52,29 @@ Double-click `fly.bat`, or start the launch config (`.claude/launch.json` →
   touch down gently (< 6 m/s sink), wings level, then `Space` to brake. Grass works
   too if you're gentle — expect drag. Belly landings, hard slams, high-speed or
   banked touchdowns and water all end the flight, with the reason on screen.
-- The island is ~14 km across with five biomes and six strips (`T` cycles them):
-  **Coast** — the primary, dead ahead of the air spawn, all-water final;
-  **Desert** — long strip in the eastern dunes, mesas and cacti;
-  **Forest** — short clearing strip in the western pines;
-  **Canyon** — on the floor of a red-walled gorge; fly the gorge mouth in from the
-  sea and land up-canyon (the signature approach);
-  **Summit** — short snow-line strip at 465 m beside the 620 m peak;
-  **Hills** — upland strip in the rolling south.
+- Each launch generates an island with its own outline, mountains, biomes and
+  landing strips. Strip names, positions and count depend on the terrain; `T`
+  cycles the strips that are actually present.
+
+## Island seeds
+
+With no `seed` URL parameter, each launch uses a fresh seed. Use `?seed=N` to
+revisit a particular generated island. All unsigned 32-bit seeds, including
+`0`, use the same generator. The running seed is printed in the browser console
+and available as `window.__ff.seed`.
+
+Terrain and water each have one active implementation. Retired legacy renderer,
+shore ribbon, coast-cut and foam accumulation switches no longer select code.
+Keep the seed fixed when comparing visual changes.
+
+The water material in `src/water-material.js` combines depth absorption, filtered
+wave normals, Fresnel sky reflection and a rough sun reflection. It uses no
+foam accumulation targets or shoreline overlays. Sky reflection is analytical;
+it does not mirror scene geometry or individual volumetric clouds.
+
+See [terrain architecture](DYNAMIC-TERRAIN-BRIEF.md),
+[terrain reliability](TERRAIN-RELIABILITY.md) and
+[coast foundation](COAST-FOUNDATION.md) for the current contracts and checks.
 
 ## What makes the "feel" (and where to tune it)
 

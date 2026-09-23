@@ -5,6 +5,7 @@
 // the last 40%, and how fast that intent bleeds away when you stop asking.
 const OD_ARM_SECONDS = 1.0;
 const OD_DROP_SECONDS = 0.45;
+const isControl = target => target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target?.tagName || '');
 
 export class Input {
   constructor() {
@@ -33,6 +34,7 @@ export class Input {
     this._gpGearHeld = false;
 
     window.addEventListener('keydown', e => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isControl(e.target)) return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.keys.add(e.code);
@@ -50,6 +52,17 @@ export class Input {
     });
     window.addEventListener('keyup', e => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
+    globalThis.document?.addEventListener('focusin', e => { if (isControl(e.target)) this.keys.clear(); });
+  }
+
+  resetFlight(throttle = 0.65) {
+    this.keys.clear();
+    this.pitch = this.roll = this.yaw = 0;
+    this.pitchSm = this.rollSm = this.yawSm = this.wingFlexSm = 0;
+    this.throttle = throttle;
+    this.overdrive = this.odCharge = 0;
+    this._odOn = false;
+    this.brake = false;
   }
 
   _key(...codes) { return codes.some(c => this.keys.has(c)) ? 1 : 0; }
@@ -62,7 +75,7 @@ export class Input {
     // Paused counts as free-cam here for the same reason: the smoothed control targets
     // keep integrating from held keys even with physics stopped, so a key resting on the
     // stick during a pause would be waiting at full deflection when you unpause.
-    const fc = this.freeCam || this.paused;
+    const fc = this.freeCam || this.paused || isControl(globalThis.document?.activeElement);
     let pitch = fc ? 0 : this._key('KeyS', 'ArrowDown') - this._key('KeyW', 'ArrowUp');
     let roll = fc ? 0 : this._key('KeyD', 'ArrowRight') - this._key('KeyA', 'ArrowLeft');
     let yaw = fc ? 0 : this._key('KeyE') - this._key('KeyQ');
@@ -70,18 +83,19 @@ export class Input {
 
     // gamepad: left stick, triggers throttle, bumpers rudder, A brake, Y gear
     this.brake = !fc && this._key('Space') === 1;
-    const gp = !fc && navigator.getGamepads && navigator.getGamepads()[0];
-    if (gp) {
+    const gp = navigator.getGamepads && Array.from(navigator.getGamepads()).find(p => p && p.connected !== false);
+    const gearBtn = !!gp?.buttons[3]?.pressed;
+    if (gp && !fc) {
       const dz = v => Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88;
       roll += dz(gp.axes[0] || 0);
       pitch += dz(gp.axes[1] || 0); // stick back = pull up
       yaw += (gp.buttons[5]?.value || 0) - (gp.buttons[4]?.value || 0);
       thrRate += ((gp.buttons[7]?.value || 0) - (gp.buttons[6]?.value || 0)) * 0.9;
       this.brake = this.brake || !!gp.buttons[0]?.pressed;
-      const gearBtn = !!gp.buttons[3]?.pressed;
       if (gearBtn && !this._gpGearHeld && this.onGear) this.onGear();
-      this._gpGearHeld = gearBtn;
     }
+    // Track releases during pause and disconnect as well, avoiding phantom edges.
+    this._gpGearHeld = gearBtn;
 
     if (this.invertY) pitch = -pitch;
     this.pitch = Math.max(-1, Math.min(1, pitch));
