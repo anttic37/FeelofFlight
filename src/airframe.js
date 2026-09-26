@@ -1,4 +1,28 @@
 import * as THREE from 'three';
+import { ConvexHull } from 'three/addons/math/ConvexHull.js';
+import { buildSupportTree, supportVertex } from './support-tree.js';
+
+const supportIndices=new WeakMap();
+const supportTrees=new WeakMap();
+// A linear support maximum always lies on a convex-hull vertex. For static
+// meshes this is exact at every rotation, not a simplified collision shape.
+// Deforming meshes still use their current posed vertices.
+export async function prepareAirframe(plane){
+  const meshes=[];plane.group.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh)meshes.push(o);});
+  for(let n=0;n<meshes.length;n++){
+    const geometry=meshes[n].geometry,attribute=geometry?.attributes.position;
+    if(!attribute||attribute.count<64||supportIndices.has(geometry))continue;
+    if(meshes[n].morphTargetInfluences?.length){
+      if(!supportTrees.has(geometry))supportTrees.set(geometry,buildSupportTree(geometry));
+      await new Promise(requestAnimationFrame);continue;
+    }
+    const points=[];for(let i=0;i<attribute.count;i++){const p=new THREE.Vector3().fromBufferAttribute(attribute,i);p.sourceIndex=i;points.push(p);}
+    const hull=new ConvexHull().setFromPoints(points),indices=new Set();
+    for(const face of hull.faces){let edge=face.edge;do{indices.add(edge.head().point.sourceIndex);edge=edge.next;}while(edge!==face.edge);}
+    if(indices.size>=4)supportIndices.set(geometry,[...indices]);
+    if(n%12===0)await new Promise(requestAnimationFrame);
+  }
+}
 
 // WHAT SHAPE IS THE AEROPLANE, ACTUALLY.
 //
@@ -77,6 +101,14 @@ function localBox(obj, inv) {
     // Crashes are infrequent: measure the actual deformed vertices for those meshes.
     const position = o.geometry.getAttribute('position');
     if (position && o.getVertexPosition && (o.isSkinnedMesh || o.morphTargetInfluences?.length)) {
+      const tree=!o.isSkinnedMesh&&supportTrees.get(o.geometry);
+      if(tree){
+        const m=_m.elements;
+        for(let axis=0;axis<3;axis++)for(const sign of [-1,1]){
+          supportVertex(tree,o.morphTargetInfluences,m[axis]*sign,m[axis+4]*sign,m[axis+8]*sign,_vertex).applyMatrix4(_m);_box.expandByPoint(_vertex);
+        }
+        return;
+      }
       if (o.isSkinnedMesh) o.skeleton.update();
       for (let i = 0; i < position.count; i++) {
         o.getVertexPosition(i, _vertex).applyMatrix4(_m);
@@ -118,24 +150,42 @@ export function measureParts(plane) {
   return out;
 }
 
-// The extremes of whatever is left, as the five contact points the built-in wreck integrator
-// carries. Same measurement, so both paths agree about how wide the aeroplane is.
-export function measureContacts(plane) {
-  const parts = measureParts(plane);
-  if (!parts.length) return null;
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const p of parts) {
-    minX = Math.min(minX, p.pos[0] - p.half[0]); maxX = Math.max(maxX, p.pos[0] + p.half[0]);
-    minY = Math.min(minY, p.pos[1] - p.half[1]); maxY = Math.max(maxY, p.pos[1] + p.half[1]);
-    minZ = Math.min(minZ, p.pos[2] - p.half[2]); maxZ = Math.max(maxZ, p.pos[2] + p.half[2]);
+// Actual mesh support vertices of the remaining parts, shared by both crash paths.
+// Axis and diagonal extrema catch wing, canopy and tail contact as the wreck tumbles.
+export function measureContacts(plane, samePoseSnapshot=null) {
+  const group=plane.group;group.updateWorldMatrix(true,true);_inv.copy(group.matrixWorld).invert();
+  const objects=Array.isArray(plane.collisionParts)?plane.collisionParts:PARTS.map(name=>group.getObjectByName(name));
+  const directions=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+  for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])directions.push([x,y,z]);
+  const unique=new Map(),seen=new Set(),byPart=new Map();
+  for(const obj of objects){if(!obj||!isAttached(obj,group))continue;
+    const cached=samePoseSnapshot?.byPart?.get(obj);
+    if(cached){byPart.set(obj,cached);for(const point of cached)if(point)unique.set(point.map(v=>Math.round(v*1000)).join(':'),point);continue;}
+    const scores=directions.map(()=>-Infinity),points=directions.map(()=>null);
+    obj.traverse(mesh=>{if(!mesh.isMesh||seen.has(mesh)||!mesh.visible)return;seen.add(mesh);
+      const attr=mesh.geometry?.attributes.position;if(!attr)return;
+      _m.multiplyMatrices(_inv,mesh.matrixWorld);const deform=mesh.getVertexPosition&&(mesh.isSkinnedMesh||mesh.morphTargetInfluences?.length);
+      if(mesh.isSkinnedMesh)mesh.skeleton.update();
+      const tree=!mesh.isSkinnedMesh&&supportTrees.get(mesh.geometry);
+      if(tree){
+        const m=_m.elements;
+        for(let j=0;j<directions.length;j++){
+          const d=directions[j];
+          supportVertex(tree,mesh.morphTargetInfluences,m[0]*d[0]+m[1]*d[1]+m[2]*d[2],m[4]*d[0]+m[5]*d[1]+m[6]*d[2],m[8]*d[0]+m[9]*d[1]+m[10]*d[2],_vertex).applyMatrix4(_m);
+          const score=_vertex.x*d[0]+_vertex.y*d[1]+_vertex.z*d[2];if(score>scores[j]){scores[j]=score;points[j]=[_vertex.x,_vertex.y,_vertex.z];}
+        }
+        return;
+      }
+      const indices=!deform&&supportIndices.get(mesh.geometry),count=indices?indices.length:attr.count;
+      for(let i=0;i<count;i++){
+        const vertexIndex=indices?indices[i]:i;
+        if(deform)mesh.getVertexPosition(vertexIndex,_vertex);else _vertex.fromBufferAttribute(attr,vertexIndex);_vertex.applyMatrix4(_m);
+        for(let j=0;j<directions.length;j++){const d=directions[j],score=_vertex.x*d[0]+_vertex.y*d[1]+_vertex.z*d[2];if(score>scores[j]){scores[j]=score;points[j]=[_vertex.x,_vertex.y,_vertex.z];}}
+      }
+    });
+    byPart.set(obj,points);
+    for(const point of points)if(point)unique.set(point.map(v=>Math.round(v*1000)).join(':'),point);
   }
-  const cy = (minY + maxY) * 0.5, cz = (minZ + maxZ) * 0.5;
-  return [
-    [0, cy, minZ],      // nose
-    [0, cy, maxZ],      // tail
-    [minX, cy, cz],     // left tip  — 5.35 m out with wings, 0.93 without
-    [maxX, cy, cz],     // right tip
-    [0, minY, cz],      // belly
-    [0, maxY, cz],      // canopy/fin: inverted wrecks need support too
-  ];
+  if(!unique.size)return null;
+  const result=[...unique.values()];Object.defineProperty(result,'byPart',{value:byPart});return result;
 }

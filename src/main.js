@@ -1,3 +1,4 @@
+import {createCollisionWorld,aircraftProbes,resolveObstacle,supportWreck} from './collision-world.js';
 import * as THREE from 'three';
 import { patchAerialPerspective, SUN_DIR, buildSkyEnvironment } from './atmosphere.js';
 // Rewrites three's shared fog chunks for sun-aware aerial perspective. Runs
@@ -20,7 +21,7 @@ import { RUNWAYS } from './runways.js';
 // The GLB is preloaded before the simulation starts; physics still owns plane.group.
 import { loadPlane, updatePlaneVisual } from './mustang-game.js';
 import { FlightModel } from './physics.js';
-import { measureContacts, measureParts } from './airframe.js';
+import { measureContacts, measureParts, prepareAirframe } from './airframe.js';
 import { createPlaneBlob } from './planeblob.js';
 import { ChaseCam } from './camera.js';
 import { WingTrails } from './trails.js';
@@ -186,8 +187,19 @@ const chase = new ChaseCam(camera, heightAt, renderer.domElement);
 // Same camera, drawn after the clouds.
 const overlay = new THREE.Scene();
 const trails = new WingTrails(overlay, plane.tipL, plane.tipR);
+const beforeFX=new Set(scene.children);
 const fx = createFX(scene);
-const wreckage = createWreckage(scene, surfaceAt, heightAt);
+const effectWarmup=[];
+for(const root of scene.children)if(!beforeFX.has(root))root.traverse(o=>{
+  if(o.isMesh||o.isLine||o.isSprite){effectWarmup.push([o,o.visible]);o.visible=true;}
+});
+const collisionWorld=createCollisionWorld(scene);
+const wreckage = createWreckage(scene, surfaceAt, heightAt,collisionWorld);
+if(aircraftStatus)aircraftStatus.textContent='Preparing aircraft breakup';
+await prepareAirframe(plane);
+try{await wreckage.prepare(plane,renderer,camera);}
+finally{for(const [object,visible] of effectWarmup)object.visible=visible;}
+let flightProbes=aircraftProbes(measureParts(plane));
 const sound = new SoundFX();
 const hud = new HUD();
 
@@ -215,11 +227,13 @@ function updateWingFlex(dt) {
 
 function reset(message) {
   fx.resetCrash();
+  sound.resetImpacts();
   wreckage.restore(plane); // reattach any sheared-off parts before flying again
   phys.reset();
   input.resetFlight(0.65);
   updatePlaneVisual(plane, input, phys, 0);
   syncPlaneToPhysics();
+  flightProbes=aircraftProbes(measureParts(plane));
   chase.snap(phys);
   trails.reset();
   if (message) hud.msg(message);
@@ -434,12 +448,88 @@ window.addEventListener('resize', () => {
 });
 
 // debug / test hook — enough surface to step & render headlessly in tests
+const collisionPrevious=new THREE.Vector3(),collisionRotation=new THREE.Quaternion();
+const probeStart=new THREE.Vector3(),probeEnd=new THREE.Vector3(),terrainProbe=new THREE.Vector3();
+function collisionStep(dt,controls,wreck=false){
+ collisionWorld.refresh(dt);collisionPrevious.copy(phys.pos);collisionRotation.copy(phys.quat);
+ if(wreck)phys.wreckUpdate(dt);else phys.update(dt,controls);
+ const probes=wreck?(phys.wreckContacts||flightProbes):flightProbes;
+ let first=null;
+ // Tallest scenery is 118m. Broad altitude rejection keeps cruise inexpensive.
+ const nearGround=Math.min(collisionPrevious.y-heightAt(collisionPrevious.x,collisionPrevious.z),phys.pos.y-heightAt(phys.pos.x,phys.pos.z))<170;
+ const candidates=nearGround?collisionWorld.near(collisionPrevious,phys.pos,12):[];
+ if(candidates.length)for(const c of probes){
+  probeStart.fromArray(c).applyQuaternion(collisionRotation).add(collisionPrevious);
+  probeEnd.fromArray(c).applyQuaternion(phys.quat).add(phys.pos);
+  const hit=collisionWorld.sweep(probeStart,probeEnd,wreck?.025:.08,candidates);if(hit&&(!first||hit.fraction<first.fraction))first=hit;
+ }
+ if(first){
+  const impact=resolveObstacle(phys,first,collisionPrevious,collisionRotation);
+  if(!phys.crashed)phys.crashed='hit '+first.label;
+  if(wreck&&impact.normalSpeed>2)phys.justWreckHit=Math.min(8,impact.normalSpeed);
+ }
+ if(wreck){const touching=supportWreck(phys,collisionWorld,candidates,probes);if(first||touching)phys.wreckDriver?.sync(phys);}
+ // Body/wing contact uses each probe's terrain, not just the centre height.
+ let nearTerrain=false;
+ if(!wreck&&!phys.crashed&&nearGround&&!phys.grounded){
+  // The generated terrain has broad features. Probe a neighbourhood larger than
+  // the aircraft and retain a 25m guard before doing the detailed swept checks.
+  let ceiling=Math.max(heightAt(collisionPrevious.x,collisionPrevious.z),heightAt(phys.pos.x,phys.pos.z),0);
+  for(const dx of [-16,16])for(const dz of [-16,16])ceiling=Math.max(ceiling,heightAt(phys.pos.x+dx,phys.pos.z+dz));
+  nearTerrain=Math.min(collisionPrevious.y,phys.pos.y)<ceiling+25;
+ }
+ if(!wreck&&!phys.crashed&&nearTerrain&&!phys.grounded){
+  let firstFraction=Infinity,firstType='grass';
+  for(const c of probes){
+   probeStart.fromArray(c).applyQuaternion(collisionRotation).add(collisionPrevious);
+   probeEnd.fromArray(c).applyQuaternion(phys.quat).add(phys.pos);
+   const steps=Math.max(1,Math.ceil(probeStart.distanceTo(probeEnd)/.6));
+   for(let i=0;i<=steps;i++){
+    const fraction=i/steps;if(fraction>firstFraction)break;
+    const p=terrainProbe.copy(probeStart).lerp(probeEnd,fraction),surface=surfaceAt(p.x,p.z),ground=Math.max(0,surface.h);
+    if(p.y<ground-.025){
+     let lo=Math.max(0,(i-1)/steps),hi=fraction;const type=surface.type;
+     for(let j=0;j<7;j++){const mid=(lo+hi)/2,p=terrainProbe.copy(probeStart).lerp(probeEnd,mid);if(p.y<Math.max(0,surfaceAt(p.x,p.z).h))hi=mid;else lo=mid;}
+     if(hi<firstFraction){firstFraction=hi;firstType=type;}break;
+    }
+   }
+  }
+  if(firstFraction<Infinity){
+   phys.pos.copy(collisionPrevious).lerp(phys.pos,Math.max(0,firstFraction-.001));
+   const end=phys.quat.clone();phys.quat.copy(collisionRotation).slerp(end,firstFraction);
+   phys.crashed=firstType==='water'?'splashed into the sea':'airframe struck the terrain';
+  }
+ }
+}
+function flightStep(dt,controls){
+ const count=Math.max(1,Math.ceil(Math.min(.1,dt)*120));
+ for(let i=0;i<count&&!phys.crashed;i++)collisionStep(Math.min(.1,dt)/count,controls);
+}
+function airDamage(){
+ if(!phys.pendingAirDamage)return;
+ phys.pendingAirDamage=false;
+ if(phys.crashed)return;
+ const label=wreckage.shedPart(plane,phys);
+ if(!label){
+  phys.airDamageExhausted=wreckage.remainingAirParts(plane)===0;
+  phys.damageCooldown=.25;
+  return;
+ }
+ phys.recordAirframeLoss();
+ phys.airDamageExhausted=wreckage.remainingAirParts(plane)===0;
+ flightProbes=aircraftProbes(measureParts(plane));
+ sound.debrisImpacts([{pos:phys.pos,type:'metal',mag:3,mass:12}],camera);
+ hud.msg(label+' LOST — STRENGTH '+Math.round(phys.structuralStrength*100)+'%',2600);
+}
+function wreckStep(dt){const count=Math.max(1,Math.ceil(Math.min(.1,dt)*120));for(let i=0;i<count;i++)collisionStep(Math.min(.1,dt)/count,null,true);}
 function beginWreck() {
   phys.wreckContacts = measureContacts(plane);
   const speed = phys.vel.length();
   phys.startWreck();
   wreckage.breakUp(plane,phys,speed);
-  phys.wreckContacts = measureContacts(plane);
+  // Breakup removes parts without changing the remaining pose. Keep their
+  // exact support points from the measurement immediately above.
+  phys.wreckContacts = measureContacts(plane,phys.wreckContacts);
   input.throttle = 0;
   sound.crash();
   fx.impact(phys.crashImpact,Math.max(phys.crashImpact.normalSpeed,speed*.15));
@@ -452,37 +542,42 @@ function wreckImpact() {
     phys.wreckContacts = measureContacts(plane);
     phys.wreckDriver?.begin(phys); // rebuild colliders only when a part actually separates
   }
-  sound.touchdown(Math.min(6,thud));
+  sound.debrisImpacts([{pos:phys.crashImpact?.point||phys.pos,type:phys.crashImpact?.type||'grass',mag:Math.min(6,thud),mass:160}],camera);
   fx.impact(phys.crashImpact,thud*2);
 }
 
+function debrisEffects() {
+  sound.debrisImpacts(wreckage.hits,camera);
+  for(const h of wreckage.hits)fx.touchdown(h.pos,h.type,h.mag,.9);
+}
+
 window.__ff = {
-  phys, input, chase, reset, fx, trails, hud, sound, scene, camera, renderer, plane, world, wreckage,
+  phys, input, chase, reset, fx, trails, hud, sound, scene, camera, renderer, plane, world, wreckage, collisionWorld,
   heightAt, surfaceAt, RUNWAYS, seed: terrainSeed, planeBlob,
   updatePlaneVisual, measureParts, measureContacts, setPaused,
   step(dt) {
     input.update(dt);
+    phys.wreckDriver?.prepare?.(phys);
     const controls = { pitch: input.pitchSm, roll: input.rollSm, yaw: input.yawSm, throttle: input.throttle, brake: input.brake, overdrive: input.overdrive };
     // free cam and pause freeze the sim, as in the real loop. This has to be its OWN
     // branch: folding it into the `if (!phys.crashed)` condition drops the healthy
     // aeroplane into the else, which starts a wreck and drops it out of the sky.
     if (chase.free || paused) { /* frozen */ }
-    else if (!phys.crashed) phys.update(dt, controls);
+    else if (!phys.crashed) { flightStep(dt, controls); airDamage(); }
     else {
       if (!phys._wreck) beginWreck();
-      phys.wreckUpdate(dt);
-      wreckImpact();
+      else { wreckStep(dt); wreckImpact(); }
     }
     syncPlaneToPhysics();
     if (!chase.free && !paused) {
       updateWingFlex(dt);
       updatePlaneVisual(plane, input, phys, dt);
-      if (wreckage.active) wreckage.update(dt);
+      if (wreckage.active) { wreckage.update(dt); debrisEffects(); }
     }
     chase.update(dt, phys, input);
-    trails.update(dt, phys);
+    if (!chase.free && !paused) trails.update(dt, phys);
     if (!chase.free && !paused) fx.update(dt, phys);
-    world.update(chase.free ? chase.camera.position : phys.pos, simTime += dt);
+    world.update(chase.free ? chase.camera.position : phys.pos, simTime += (!chase.free && !paused ? dt : 0));
     hud.update(phys, input, dayNight.state);
   },
   render() { draw(); },
@@ -497,6 +592,7 @@ let odWasOn = false;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
   input.update(dt);
+  phys.wreckDriver?.prepare?.(phys);
 
   // The free camera FREEZES the simulation. An inspection camera you have to chase a
   // moving aeroplane with is not an inspection camera, and leaving the aircraft flying
@@ -514,7 +610,9 @@ renderer.setAnimationLoop(() => {
   if (volClouds) syncCloudShadow(volClouds);
   const controls = { pitch: input.pitchSm, roll: input.rollSm, yaw: input.yawSm, throttle: input.throttle, brake: input.brake, overdrive: input.overdrive };
   const steps = 2;
-  if (!frozen) for (let i = 0; i < steps && !phys.crashed; i++) phys.update(dt / steps, controls);
+  if (!frozen) for (let i = 0; i < steps && !phys.crashed; i++) flightStep(dt / steps, controls);
+
+  if (!frozen) airDamage();
 
   // OVERDRIVE announce, on the input's latch rather than the spooled value, so the message
   // lands the instant the engine takes it instead of part way up the ramp.
@@ -554,7 +652,7 @@ renderer.setAnimationLoop(() => {
     const reason = typeof phys.crashed === 'string' ? phys.crashed.toUpperCase() : '';
     hud.msg(reason ? `CRASHED — ${reason} · R TO RESTART` : 'CRASHED · R TO RESTART', 8000);
   } else if (phys.crashed) {
-    phys.wreckUpdate(dt);
+    wreckStep(dt);
     wreckImpact();
   }
 
@@ -569,11 +667,7 @@ renderer.setAnimationLoop(() => {
     if (wreckage.active) {
       // after updatePlaneVisual: debris poses must win over control-surface writes
       wreckage.update(dt);
-      for (const h of wreckage.hits) {
-        sound.touchdown(Math.min(3, h.mag));
-        // a sheared-off wing or tailplane landing: a small piece, so a small puff
-        fx.touchdown(h.pos, h.type, h.mag, 0.9);
-      }
+      debrisEffects();
     }
   }
   chase.update(dt, phys, input);

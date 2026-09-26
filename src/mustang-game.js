@@ -109,7 +109,43 @@ function installAssemblies(plane) {
   plane.semanticParts = semanticParts;
   plane.breakawayParts = Object.entries(semanticParts)
     .filter(([id]) => Number.isFinite(ASSEMBLIES[id].strength))
-    .map(([id, object]) => ({ object, strength: ASSEMBLIES[id].strength }));
+    .map(([id, object]) => ({ object, strength: ASSEMBLIES[id].strength, aeroSurface: id === "tailGear" ? undefined : id }));
+  // The cockpit survives wing-shedding impacts, but is not indestructible.
+  // Keep one central section as the physical/camera anchor after hull breakup.
+  plane.breakawayParts.push(
+    {object:plane.canopy,strength:48,hitPoints:72,cell:2.1,density:18},
+    {object:semanticParts.fuselage,strength:90,hitPoints:160,cell:2.4,density:24,retainCore:true},
+  );
+  // Authored fittings and control surfaces depart before the main structures.
+  // Aerodynamic roles distinguish harmless covers from functional surfaces.
+  const panels = new Map([
+    ['flap_port','LEFT FLAP'], ['flap_starboard','RIGHT FLAP'],
+    ['gear_door_main-inner_port','LEFT GEAR DOOR'],
+    ['gear_door_main-inner_starboard','RIGHT GEAR DOOR'],
+    ['gear_outer_door_port','LEFT STRUT COVER'],
+    ['gear_outer_door_starboard','RIGHT STRUT COVER'],
+    ['radiator','COOLING PANEL'],
+    ['aileron_port','LEFT AILERON'], ['aileron_starboard','RIGHT AILERON'],
+    ['elevator_port','LEFT ELEVATOR'], ['elevator_starboard','RIGHT ELEVATOR'],
+    ['rudder','RUDDER'],
+    ['gear_door_main-trunnion_port','LEFT GEAR COVER'],
+    ['gear_door_main-trunnion_starboard','RIGHT GEAR COVER'],
+    ['gear_door_tail_port','LEFT TAIL DOOR'], ['gear_door_tail_starboard','RIGHT TAIL DOOR'],
+  ]);
+  const aeroRoles = {flap_port:'flapPort',flap_starboard:'flapStarboard',
+    aileron_port:'aileronPort',aileron_starboard:'aileronStarboard',
+    elevator_port:'elevatorPort',elevator_starboard:'elevatorStarboard',rudder:'rudder'};
+  for (const [id,label] of panels) {
+    const matches=[...new Set(plane.nodes.values())].filter(n=>n.userData.control_id===id);
+    const object=matches.find(n=>n.userData.control_pivot)||matches.find(n=>n.children.length)||matches[0];
+    if(object)plane.breakawayParts.push({object,label,aeroSurface:aeroRoles[id],airborne:true,strength:26,cell:3,density:8});
+  }
+  // After the fittings and control surfaces go, the real wing/tail sections
+  // can follow. Each lost lifting/control surface also loses its aerodynamic contribution.
+  for(const [id,label] of [['wingPort','LEFT WING'],['wingStarboard','RIGHT WING'],
+    ['stabilizerPort','LEFT TAILPLANE'],['stabilizerStarboard','RIGHT TAILPLANE'],['fin','TAIL FIN']]){
+    Object.assign(plane.breakawayParts.find(d=>d.object===semanticParts[id]),{airborne:true,airborneTier:1,label});
+  }
   plane.group.updateMatrixWorld(true);
 }
 
@@ -261,6 +297,7 @@ function installTipMarker(plane, side, parent) {
 function updateTips(plane) {
   for (const binding of plane.tipBindings) {
     const { marker, samples, inverse, point, sum } = binding;
+    if(marker.crashBody)continue; // A detached wingtip belongs to its debris body.
     inverse.copy(marker.parent.matrixWorld).invert();
     sum.set(0, 0, 0);
     for (const { node, index } of samples) {

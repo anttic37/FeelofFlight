@@ -101,7 +101,10 @@ export class FlightModel {
 
     // structural
     this.overG = 0;                    // 0..1 instantaneous past 4.5 g
-    this.stress = 0;                   // 0..1 accumulated — 1 tears the wings off
+    this.damageCooldown = 0; this.pendingAirDamage = false;
+    this.structuralStrength = 1; this.airbornePartsLost = 0; this.airDamageExhausted = false;
+    this.resetAeroSurfaces();
+    this.stress = 0;                   // 0..1 accumulated — 1 sheds an eligible part
     this.overspeed = 0;                // 0..1 past ~Vne
 
     // gear / ground
@@ -263,6 +266,9 @@ export class FlightModel {
     this.justFlapsMoved = false;
     this.flapBuffet = 0;
     this.overG = 0; this.stress = 0; this.overspeed = 0;
+    this.damageCooldown = 0; this.pendingAirDamage = false;
+    this.structuralStrength = 1; this.airbornePartsLost = 0; this.airDamageExhausted = false;
+    this.resetAeroSurfaces();
     this._wreck = false; this.justWreckHit = 0; this.wreckSettled = false;
     this.crashImpact = null; this.wreckAge = 0; this._wreckHitCd = 0;
     this.wreckContacts = null;   // the aeroplane is whole again
@@ -302,6 +308,9 @@ export class FlightModel {
     this.justFlapsMoved = false;
     this.flapBuffet = 0;
     this.overG = 0; this.stress = 0; this.overspeed = 0;
+    this.damageCooldown = 0; this.pendingAirDamage = false;
+    this.structuralStrength = 1; this.airbornePartsLost = 0; this.airDamageExhausted = false;
+    this.resetAeroSurfaces();
     this._wreck = false; this.justWreckHit = 0; this.wreckSettled = false;
     this.crashImpact = null; this.wreckAge = 0; this._wreckHitCd = 0;
     this.wreckContacts = null;   // the aeroplane is whole again
@@ -311,10 +320,24 @@ export class FlightModel {
   // ---- wreck: after a crash the airframe becomes a tumbling rigid body ----
   // It bounces, skids and settles where it fell instead of freezing/teleporting.
   // R / T reset as usual. Incoming momentum and actual contact drive the motion.
+  resetAeroSurfaces() {
+    this.surfaces = {wingPort:1,wingStarboard:1,stabilizerPort:1,stabilizerStarboard:1,
+      fin:1,aileronPort:1,aileronStarboard:1,elevatorPort:1,elevatorStarboard:1,
+      flapPort:1,flapStarboard:1,rudder:1,propeller:1};
+  }
+
+  recordAirframeLoss() {
+    this.airbornePartsLost++;
+    this.structuralStrength *= .9;
+    // One successful physical detachment per event. Short randomized pauses
+    // shrink with remaining strength; never spend strength on a failed spawn.
+    this.damageCooldown = Math.random() * 2 * this.structuralStrength;
+  }
+
   startWreck() {
     if (this._wreck) return;
     this._wreck = true;
-    this.crashImpact = crashContact(this);
+    this.crashImpact = this.crashImpact?.source === "obstacle" ? this.crashImpact : crashContact(this);
     this.wreckAge = 0; this._wreckHitCd = .15;
     this.throttle = 0; this.overdrive = 0;
     // Carry linear and angular momentum into the solver. Contact supplies torque.
@@ -464,7 +487,15 @@ export class FlightModel {
     // flaps ease toward the selected detent
     const dft = dt / FLAP_TIME;
     this.flapTransit += clamp(this.flapSetting / 2 - this.flapTransit, -dft, dft);
-    const ft = this.flapTransit;
+    const s = this.surfaces;
+    const wings = (s.wingPort + s.wingStarboard) * .5;
+    const tail = (s.stabilizerPort + s.stabilizerStarboard) * .5;
+    const elevator = (s.stabilizerPort*s.elevatorPort + s.stabilizerStarboard*s.elevatorStarboard) * .5;
+    const aileron = (s.wingPort*s.aileronPort + s.wingStarboard*s.aileronStarboard) * .5;
+    const rudder = s.fin*s.rudder;
+    const leftArea = s.wingPort*(.84 + .06*s.aileronPort + .10*s.flapPort);
+    const rightArea = s.wingStarboard*(.84 + .06*s.aileronStarboard + .10*s.flapStarboard);
+    const ft = this.flapTransit * (s.wingPort*s.flapPort + s.wingStarboard*s.flapStarboard) / Math.max(1,s.wingPort+s.wingStarboard);
 
     // throttle spool lag
     this.throttle += (controls.throttle - this.throttle) * Math.min(1, dt * 1.4);
@@ -514,7 +545,7 @@ export class FlightModel {
     const stallEff = this.stallAoA - 0.03 * ft;
     let cl = this.clSlope * this.aoa + 0.55 * ft;
     const clMax = this.clSlope * stallEff;
-    this.stalled = aero && Math.abs(this.aoa) > stallEff && airSpeed > 8;
+    this.stalled = wings > 0 && aero && Math.abs(this.aoa) > stallEff && airSpeed > 8;
     let cd = this.cd0 + this.inducedK * cl * cl * (1 - 0.55 * ge)
            + (0.035 + 0.06 * ft) * ft; // flap drag
     if (Math.abs(this.aoa) > stallEff) {
@@ -535,7 +566,7 @@ export class FlightModel {
     // warning is most of the seat-of-the-pants feel in slow flight and the
     // flare. Camera, sound and the wing flex all read this, so the airplane
     // starts talking BEFORE `stalled` flips.
-    this.stallMargin = aero && airSpeed > 12
+    this.stallMargin = wings > 0 && aero && airSpeed > 12
       ? clamp((Math.abs(this.aoa) - (stallEff - 0.075)) / 0.075, 0, 1) : 0;
 
     // --- forces (world frame) ---
@@ -543,19 +574,27 @@ export class FlightModel {
 
     const fwd = t.v2.set(0, 0, -1).applyQuaternion(this.quat);
     const propEff = Math.max(0.35, 1 - airSpeed / 220);
-    force.addScaledVector(fwd, this.maxThrust * this.throttle * propEff * (1 + OD_GAIN * this.overdrive));
+    force.addScaledVector(fwd, this.maxThrust * this.throttle * propEff * (1 + OD_GAIN * this.overdrive) * s.propeller);
 
-    let liftN = 0;
+    let liftN = 0, liftRollMoment = 0;
     if (aero) {
+      this.gLoad = 0;
       const velDir = t.v3.copy(vAir).divideScalar(airSpeed);
-      force.addScaledVector(velDir, -q * this.wingArea * cd); // drag
+      // Keep body drag when wings disappear; missing surfaces expose torn edges.
+      const drag = cd*(.3+.7*wings) + .015*(1-wings) + .015*(1-tail) + .01*(1-s.fin);
+      force.addScaledVector(velDir, -q * this.wingArea * drag);
 
       // lift: body-up projected perpendicular to the air-relative velocity
       const bodyUp = t.v2.set(0, 1, 0).applyQuaternion(this.quat);
       const liftDir = bodyUp.addScaledVector(velDir, -bodyUp.dot(velDir));
       if (liftDir.lengthSq() > 1e-6) {
         liftDir.normalize();
-        const lift = q * this.wingArea * cl * (1 + 0.08 * ge);
+        const perSide = q * this.wingArea * .5 * (1 + 0.08 * ge);
+        const leftLift = perSide * leftArea * (cl + .55*(this.flapTransit*s.flapPort-ft));
+        const rightLift = perSide * rightArea * (cl + .55*(this.flapTransit*s.flapStarboard-ft));
+        const lift = leftLift + rightLift;
+        // Body +Z roll raises the right wing: losing the left wing rolls left.
+        liftRollMoment = (rightLift-leftLift) * WINGSPAN * .22;
         force.addScaledVector(liftDir, lift);
         this.gLoad = lift / (this.mass * G);
         liftN = lift;
@@ -566,23 +605,32 @@ export class FlightModel {
       // rudder input: ambient (wind-crab) sideslip adds NO side force, keeping
       // hands-off glides exactly on the regression-tested baseline.
       const bodyRight = t.v2.set(1, 0, 0).applyQuaternion(this.quat);
-      force.addScaledVector(bodyRight, -beta * q * this.wingArea * 1.1 * Math.abs(controls.yaw));
+      force.addScaledVector(bodyRight, -beta * q * this.wingArea * 1.1 * Math.abs(controls.yaw) * rudder);
 
       // vertical turbulence gust (not while rolling on wheels)
-      if (!this.grounded) force.y += fbm1(this.time * 0.45, 4) * 2200;
+      if (!this.grounded) force.y += fbm1(this.time * 0.45, 4) * 2200 * (.12+.88*wings);
     } else {
-      this.gLoad = 1;
+      this.gLoad = this.grounded ? 1 : 0;
     }
 
     this.vel.addScaledVector(force, dt / this.mass);
 
-    // structural stress: sustained 4.5 g+ tears the wings; overspeed pulls compound
-    this.overG = this.grounded ? 0 : clamp((Math.abs(this.gLoad) - 4.5) / 2.5, 0, 1);
+    // Overload sheds one part, leaving surviving surfaces in the flight model.
+    this.damageCooldown = Math.max(0, this.damageCooldown - dt);
+    // Damage reduces the load margin above ordinary 1g flight, so the
+    // cascade can be arrested by easing off even on a badly damaged aircraft.
+    const loadLimit = 1 + 3.5 * this.structuralStrength;
+    this.overG = this.grounded ? 0 : clamp((Math.abs(this.gLoad) - loadLimit) / (2.5 * this.structuralStrength), 0, 1);
     if (this.overG > 0) {
       let rate = this.overG / 0.6;
       if (this.overspeed > 0.6 && this.gLoad > 3) rate *= 2;
       this.stress = Math.min(1, this.stress + rate * dt);
-      if (this.stress >= 1) this.crashed = 'the wings tore off';
+      // Shedding a panel does not relieve the load on the rest of the airframe.
+      // The cooldown spaces failures; only easing the overload drains stress.
+      if (this.stress >= 1 && !this.damageCooldown && !this.pendingAirDamage && !this.airDamageExhausted) {
+        this.pendingAirDamage = true;
+        // The consumer schedules the next failure after a part actually leaves.
+      }
     } else {
       this.stress = Math.max(0, this.stress - dt / 3);
     }
@@ -640,9 +688,9 @@ export class FlightModel {
       w.z += (0 - w.z) * Math.min(1, dt * 8);
 
       // pitch: elevator keeps flight authority; gear geometry pulls to stance when slow
-      const tqx = (controls.pitch + this.trim) * this.elevPower * qn
-                - this.aoa * this.pitchStab * qnS
-                - w.x * this.pitchDamp * qnD
+      const tqx = (controls.pitch + this.trim) * this.elevPower * qn * elevator
+                - this.aoa * this.pitchStab * qnS * tail
+                - w.x * this.pitchDamp * qnD * (.15+.85*tail)
                 - 900 * ft * qn; // flap balloon trim nudge
       w.x += (tqx / this.inertia.x) * dt;
       this._gPitch += w.x * dt;
@@ -667,33 +715,35 @@ export class FlightModel {
     const tq = t.torque.set(0, 0, 0);
 
     const pitchIn = controls.pitch + this.trim;
-    tq.x = pitchIn * this.elevPower * qn
-         - this.aoa * this.pitchStab * qnS
-         - w.x * this.pitchDamp * qnD
+    tq.x = pitchIn * this.elevPower * qn * elevator
+         - this.aoa * this.pitchStab * qnS * tail
+         - w.x * this.pitchDamp * qnD * (.15+.85*tail)
          - 900 * ft * qn; // flaps balloon, then need nose-down retrim
-    tq.y = -controls.yaw * this.rudPower * qn
-         - beta * this.yawStab * qn
-         - w.y * this.yawDamp * qnD
-         + controls.roll * 700 * qn; // adverse yaw: aileron drags the nose opposite
-    tq.z = -controls.roll * this.ailPower * qn
-         + beta * this.dihedral * qn
-         - w.z * this.rollDamp * qnD;
+    tq.y = -controls.yaw * this.rudPower * qn * rudder
+         - beta * this.yawStab * qn * (.1+.9*s.fin) * (.7+.3*s.rudder)
+         - w.y * this.yawDamp * qnD * (.2+.8*s.fin)
+         + controls.roll * 700 * qn * aileron; // adverse yaw: aileron drags the nose opposite
+    tq.z = -controls.roll * this.ailPower * qn * aileron
+         + beta * this.dihedral * qn * wings
+         - w.z * this.rollDamp * qnD * (.12+.88*wings);
+    tq.z += liftRollMoment;
+    tq.y += q * this.wingArea * cd * .5 * (s.wingPort-s.wingStarboard) * WINGSPAN * .22;
     // rudder banks the plane toward ~29° into the turn (gated by rudder input):
     // the tilted lift vector turns the flight path far harder than the skid
     // alone, and a touch of automatic back pressure pulls the nose through the
     // turn instead of letting it dive
-    if (controls.yaw !== 0) {
+    if (controls.yaw !== 0 && rudder > 0 && wings > 0) {
       const ry = 2 * (this.quat.x * this.quat.y + this.quat.w * this.quat.z); // world-y of body-right
       const bank = Math.asin(clamp(ry, -1, 1)); // negative = banked right
       const ryd = Math.abs(controls.yaw);
-      tq.z += (-0.5 * controls.yaw - bank) * 4500 * qn * ryd;
-      tq.x += ryd * Math.min(0.6, Math.abs(bank)) * 2600 * qn;
+      tq.z += (-0.5 * controls.yaw - bank) * 4500 * qn * ryd * rudder * wings;
+      tq.x += ryd * Math.min(0.6, Math.abs(bank)) * 2600 * qn * rudder * elevator * wings;
     }
     if (Math.abs(this.aoa) > stallEff) {
       const over = Math.abs(this.aoa) - stallEff;
-      tq.x -= Math.sign(this.aoa) * over * this.stallBreak * qnS; // stall break
+      tq.x -= Math.sign(this.aoa) * over * this.stallBreak * qnS * wings; // stall break
       // stall wing-drop: slowly-wandering asymmetry — a different wing each time
-      tq.z += fbm1(this.time * 0.16, 5) * (600 + 1400 * over) * qnS;
+      tq.z += fbm1(this.time * 0.16, 5) * (600 + 1400 * over) * qnS * wings;
     }
     // pre-stall burble: fast, small, RANDOM shaking that grows as the margin
     // closes. Deliberately weaker than elevator authority — it is a warning you
@@ -729,8 +779,8 @@ export class FlightModel {
     w.y += (tq.y / this.inertia.y) * dt;
     w.z += (tq.z / this.inertia.z) * dt;
     w.multiplyScalar(Math.max(0, 1 - dt * 0.25)); // tiny universal damping
-    const wMag = w.length();
-    if (wMag > 4) w.multiplyScalar(4 / wMag);
+    let wMag = w.length();
+    if (wMag > 4) { w.multiplyScalar(4 / wMag); wMag = 4; }
 
     // integrate orientation (body-frame angular velocity)
     if (wMag > 1e-6) {
@@ -751,7 +801,7 @@ export class FlightModel {
       else if (this.pos.y < contact - 1.5) this.crashed = 'hit the ground'; // slammed a slope
       else if (this.gearTransit <= 0.9) this.crashed = 'belly landing';
       else if (sink >= 6) this.crashed = 'came in too hard';
-      else if (Math.abs(bankG) >= 0.25) this.crashed = 'wingtip caught the ground';
+      else if (1-2*(this.quat.x*this.quat.x+this.quat.z*this.quat.z) <= 0 || Math.abs(bankG) >= 0.25) this.crashed = 'wingtip caught the ground';
       else if (speed >= 75) this.crashed = 'too fast';
       else if (pitchG < -0.08 || pitchG > 0.35) this.crashed = 'nosed over';
       else {

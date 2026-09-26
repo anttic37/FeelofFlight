@@ -63,7 +63,7 @@ export function createScatter(scene) {
   ];
   const N_KINDS = KINDS.length;
 
-  const kinds = KINDS.map(k => {
+  const kinds = KINDS.map((k,kindIndex) => {
     // `soft` = the snow set. Flat-shaded facets turned their shadow sides
     // near-black, and on a white cap that reads as pepper again — the very
     // thing the winter props exist to avoid. Smooth normals plus an emissive
@@ -85,6 +85,8 @@ export function createScatter(scene) {
     mesh.castShadow = false;     // hundreds of tiny casters cost more than they add
     mesh.receiveShadow = true;
     mesh.count = 0;
+    mesh.userData.collisionObstacle=[0,1,2,6,8,9].includes(kindIndex);
+    mesh.userData.collisionMutable=true;mesh.userData.collisionLabel=kindIndex===6?'fallen log':'rock';
     scene.add(mesh);
     const free = [];
     for (let i = k.cap - 1; i >= 0; i--) free.push(i);

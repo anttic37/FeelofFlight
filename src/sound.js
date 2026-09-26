@@ -2,12 +2,23 @@
 // Pitch and volume track throttle and airspeed; wind pulses during stall buffet.
 // The looped noise buffer also feeds ground-roll rumble and brake-squeal paths.
 
+// Camera-space listener: nearby panels matter, distant clatter fades away.
+export function impactLevel(hit, listener) {
+  const distance = Math.hypot(hit.pos.x-listener.x, hit.pos.y-listener.y, hit.pos.z-listener.z);
+  const range = Math.max(0, 1-distance/220);
+  const attenuation = range*range/(1+(distance/24)**2);
+  const weight = Math.min(1, Math.sqrt(Math.max(0,hit.mass ?? 40)/40));
+  return Math.min(1,Math.max(0,(hit.mag-1.8)/4.2))*weight*attenuation;
+}
+
 export class SoundFX {
   constructor() {
     this.ctx = null;
     this.muted = false;
     this.braking = false;
     this.time = 0;
+    this.nextImpact = -Infinity;
+    this.impactVoices = new Set();
   }
 
   init() {
@@ -276,9 +287,44 @@ export class SoundFX {
     o.stop(t + 0.28);
   }
 
+  // One short clunk for the strongest audible contact; no queued backlog and
+  // no tyre chirp on loose metal. The rate and voice caps apply across all parts.
+  debrisImpacts(hits, camera) {
+    if (!this.ctx || this.muted || this.ctx.state !== 'running') return false;
+    const ctx=this.ctx,t=ctx.currentTime;
+    if(t<this.nextImpact || this.impactVoices.size>=2)return false;
+    let best=null,level=.025;
+    for(const hit of hits){const value=impactLevel(hit,camera.position);if(value>level){best=hit;level=value;}}
+    if(!best)return false;
+    this.nextImpact=t+.18;
+    const dx=best.pos.x-camera.position.x,dy=best.pos.y-camera.position.y,dz=best.pos.z-camera.position.z;
+    const distance=Math.hypot(dx,dy,dz),right=camera.matrixWorld.elements;
+    const pan=Math.max(-.9,Math.min(.9,(dx*right[0]+dy*right[1]+dz*right[2])/Math.max(1,distance)));
+    const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain(),stereo=ctx.createStereoPanner();
+    src.buffer=this.noiseBuf;
+    const hard=best.type==='runway'||best.type==='obstacle';
+    filter.type='lowpass';filter.frequency.value=(hard?1700:best.type==='water'?750:480)/(1+distance/70);filter.Q.value=hard?1.3:.6;
+    const duration=hard?.22:.28;
+    gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(level*(hard?.19:.14),t+.006);
+    gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+    stereo.pan.value=pan;
+    src.connect(filter);filter.connect(gain);gain.connect(stereo);stereo.connect(this.master);
+    this.impactVoices.add(src);
+    src.onended=()=>{src.disconnect();filter.disconnect();gain.disconnect();stereo.disconnect();this.impactVoices.delete(src);};
+    src.start(t,Math.random()*(this.noiseBuf.duration-duration));src.stop(t+duration+.01);
+    return true;
+  }
+
+  resetImpacts() {
+    this.nextImpact=-Infinity;
+    for(const source of this.impactVoices)source.stop();
+    this.impactVoices.clear();
+  }
+
   crash() {
     if (!this.ctx || this.muted) return;
     const ctx = this.ctx, t = ctx.currentTime;
+    this.nextImpact=t+.3; // let the main crash read before the smaller contacts
     const o = ctx.createOscillator();
     o.type = 'sine';
     o.frequency.setValueAtTime(90, t);
@@ -294,6 +340,7 @@ export class SoundFX {
 
   toggleMute() {
     this.muted = !this.muted;
+    if(this.muted)this.resetImpacts();
     return this.muted;
   }
 }

@@ -415,35 +415,19 @@ export class ChaseCam {
     // watching from, so the wreck tumbles across a steady frame.
     const crashed = !!phys.crashed;
     if (crashed && !this._wasCrashed) {
-      // Freeze the bearing we are already on — not the plane's, which by now is whatever
-      // attitude it happened to break at.
-      // NOT FLATTENED, and that was the camera diving at every impact. The desired position is
-      // wreck + dir*dist + up*3.6, so zeroing dir.y does not merely change the bearing, it
-      // drops the shot to 3.6 m above the wreck no matter where it was watching from. In a
-      // dive -fwd points well UP, so the camera is high; measured on a 34 degree dive it sat
-      // 34.2 m above the aeroplane at the moment of impact and then sank to 4.9 m over about a
-      // second. That sink is the whole of the "camera wants to go down" on contact.
-      // Flattening was never what kept the view level anyway: upMix is forced to WORLD_UP for
-      // the entire crash a few lines below, so the roll this was guarding against cannot
-      // happen. Keeping the full offset holds the exact framing the shot already had, which is
-      // what every other frozen term here is for.
+      // Keep the full existing offset, including elevation and user orbit.
       this._crashDir.copy(this.pos).sub(phys.pos);
       if (this._crashDir.lengthSq() < 1e-6) this._crashDir.copy(fwd).setY(0).negate();
       this._crashDir.normalize();
-      // ...but never fully overhead: a straight-down bearing leaves lookAt with no horizon to
-      // orient against, and the view spins on the spot.
-      if (this._crashDir.y > 0.85) { this._crashDir.y = 0.85; this._crashDir.normalize(); }
-      // the speed the distance term keeps using for the rest of the crash
+      // _aim parallel-transports the up vector, including overhead views.
       this._crashSpeed = phys.speed;
-      // ...and the standoff it already had. Freezing the terms that FEED the distance was
-      // still not the whole story: the camera is a spring, and at the moment of impact it is
-      // trailing well behind its own target because the aeroplane was fast. Hold the target
-      // where the shot already is and the spring has nothing left to close — otherwise it
-      // spends the next few seconds reeling itself in, which is the move being complained
-      // about even with every distance term nailed down. Floored so a slow crash cannot
-      // leave the wreck tumbling in the camera's lap.
-      this._crashDist = Math.max(24, this.pos.distanceTo(phys.pos));
+      // Preserve zoom and FOV instead of pulling out when the solver starts.
+      this._crashDist = Math.max(6.3, this.pos.distanceTo(phys.pos));
       this._crashZoom = this.zoomSm;
+      this._crashFov = this.fov;
+      // The frozen bearing already contains the user's orbit. Start future
+      // drag deltas at zero rather than applying that orbit a second time.
+      this.orbitYaw=0;this.orbitPitch=0;
     }
     this._wasCrashed = crashed;
 
@@ -453,7 +437,7 @@ export class ChaseCam {
     const upMix = t.mix.copy(crashed ? WORLD_UP : planeUp);
 
     // orbit eases back behind the plane when the mouse is released
-    if (!this._dragging) {
+    if (!this._dragging && !crashed) {
       const rc = 1 - Math.exp(-dt * 2.2);
       this.orbitYaw -= this.orbitYaw * rc;
       this.orbitPitch -= this.orbitPitch * rc;
@@ -489,7 +473,7 @@ export class ChaseCam {
     // Cinematic acceleration/G tugs are useful from afar, not at inspection range.
     const cinematic = clamp((this.zoomSm + 12) / 12, 0, 1);
     const dist = crashed
-      ? Math.max(7, this._crashDist + this.zoomSm - this._crashZoom + 7 * (1-Math.exp(-(phys.wreckAge || 0)*.7)))
+      ? Math.max(6.3, this._crashDist + this.zoomSm - this._crashZoom)
       : Math.max(6.5, 17 + distSpeed * 0.04 + this.zoomSm + cinematic * (this.gLagSm * 0.9 + this.accLagSm));
     const wide = clamp((dist - 6.5) / 12, 0, 1);
     // a crashed airframe's forward vector is meaningless, so hold the bearing
@@ -501,7 +485,7 @@ export class ChaseCam {
       const rightAxis = t.right.copy(upMix).cross(dir).normalize();
       dir.applyAxisAngle(rightAxis, this.orbitPitch);
     }
-    const des = t.des.copy(phys.pos).addScaledVector(dir, dist).addScaledVector(upMix, 1.6 + 2 * wide);
+    const des = t.des.copy(phys.pos).addScaledVector(dir, dist).addScaledVector(upMix, crashed?0:1.6 + 2 * wide);
 
     // Damped angular tether: safe arcs, with a faster close-range response.
     const response = tn.response;
@@ -522,7 +506,7 @@ export class ChaseCam {
     this.look.lerp(lt, 1 - Math.exp(-dt * Math.max(tn.look, 12 * closeFollow)));
 
     // FOV stretches with speed
-    const fovTarget = 58 + wide * (Math.min(84, Math.max(60, 62 + Math.max(0, phys.speed - 32) * 0.24)) - 58);
+    const fovTarget = crashed ? this._crashFov : 58 + wide * (Math.min(84, Math.max(60, 62 + Math.max(0, phys.speed - 32) * 0.24)) - 58);
     this.fov += (fovTarget - this.fov) * Math.min(1, dt * 3);
     this.camera.fov = this.fov;
     this.camera.updateProjectionMatrix();
@@ -530,7 +514,7 @@ export class ChaseCam {
     // shake: speed² + PRE-stall burble (squared so it creeps in, then bites) +
     // stall break + flaps-overspeed buffet + airframe overspeed
     const sm = phys.stallMargin ?? 0;
-    const motionScale = 0.08 + 0.92 * cinematic;
+    const motionScale = crashed ? 0 : 0.08 + 0.92 * cinematic;
     const amp = motionScale * (Math.pow(phys.speed / 115, 2) * 0.25 + sm * sm * 0.45 + (phys.stalled ? 0.3 : 0)
       + (phys.flapBuffet ?? 0) * 0.35 + (phys.overspeed ?? 0) * 0.4);
     const right = t.right.copy(fwd).cross(upMix).normalize();

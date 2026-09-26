@@ -4,7 +4,7 @@ import * as THREE from 'three';
 export function crashContact(phys, contacts = phys.wreckContacts) {
   const r = new THREE.Vector3(), point = new THREE.Vector3();
   let best = null;
-  for (const c of contacts || [[0, -.9, 0]]) {
+  for (const c of (contacts?.length ? contacts : [[0, -.9, 0]])) {
     r.fromArray(c).applyQuaternion(phys.quat);
     point.copy(phys.pos).add(r);
     const surface = phys.surfaceAt(point.x, point.z);

@@ -109,6 +109,9 @@ class Ribbon {
 
   push(p, val) {
     const c = this.centers, w = this.intens;
+    // Respawns/teleports must not connect two distant locations with one bright
+    // ribbon. Normal flight and the continuous fragment handoff stay below this.
+    if((p.x-c[0])**2+(p.y-c[1])**2+(p.z-c[2])**2>2500)this.reset(p);
     c.copyWithin(3, 0, (N - 1) * 3);
     c[0] = p.x; c[1] = p.y; c[2] = p.z;
     w.copyWithin(1, 0, N - 1);
@@ -142,6 +145,8 @@ export class WingTrails {
     this.l = new Ribbon(scene);
     this.r = new Ribbon(scene);
     this.smoothed = 0;
+    this.crashStrength = 0;
+    this.wasCrashed = false;
     this._p = new THREE.Vector3();
   }
 
@@ -149,9 +154,24 @@ export class WingTrails {
     this.l.reset(this.tipL.getWorldPosition(this._p));
     this.r.reset(this.tipR.getWorldPosition(this._p));
     this.smoothed = 0;
+    this.crashStrength = 0;
+    this.wasCrashed = false;
   }
 
   update(dt, phys) {
+    if(dt<=0)return;
+    if(phys.crashed){
+      if(!this.wasCrashed)this.crashStrength=Math.max(.55,this.smoothed);
+      this.wasCrashed=true;
+      for(const [tip,ribbon] of [[this.tipL,this.l],[this.tipR,this.r]]){
+        const body=tip.crashBody,speed=body?body.vel.length():phys.speed;
+        const fade=Math.exp(-Math.max(0,phys.wreckAge||0)/1.1);
+        const strength=body?.asleep?0:this.crashStrength*THREE.MathUtils.smoothstep(speed,8,45)*fade;
+        ribbon.push(tip.getWorldPosition(this._p),strength);
+      }
+      return;
+    }
+    this.wasCrashed=false;
     // thresholds sit low on purpose: the vortices should show up in an ordinary
     // turn, not only in a hard pull (was 2.1 g / 0.22 rad, which needed a yank)
     let target = 0;
@@ -164,7 +184,10 @@ export class WingTrails {
       target = Math.max(0, target);
     }
     this.smoothed += (target - this.smoothed) * Math.min(1, dt * 7);
-    this.l.push(this.tipL.getWorldPosition(this._p), this.smoothed);
-    this.r.push(this.tipR.getWorldPosition(this._p), this.smoothed);
+    for(const [tip,ribbon] of [[this.tipL,this.l],[this.tipR,this.r]]){
+      const body=tip.crashBody;
+      const strength=body?(body.asleep?0:.55*THREE.MathUtils.smoothstep(body.vel.length(),8,45)*Math.exp(-body.age/1.1)):this.smoothed;
+      ribbon.push(tip.getWorldPosition(this._p),strength);
+    }
   }
 }

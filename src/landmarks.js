@@ -141,7 +141,7 @@ function walkRidge(seed, perSide, spacing, minH, maxSlope, avoid = []) {
 
 export function createLandmarks(scene) {
   const buildStart=performance.now();
-  const group = new THREE.Group();
+  const group = new THREE.Group();group.userData.collisionObstacle=true;group.userData.collisionLabel="structure";
   scene.add(group);
 
   // NOT WHITE. 0xe9ecef was the brightest albedo anywhere in the world — brighter than sand,
@@ -270,6 +270,8 @@ export function createLandmarks(scene) {
   const rotorGeo = mergeGeometries(bladeParts);
   const rotors = new THREE.InstancedMesh(rotorGeo, white, turbines.length);
   rotors.castShadow = true;
+  rotors.userData.collisionBoxes=Array.from({length:3},(_,i)=>({center:[0,BLADE/2+1.1,0],half:[.475,BLADE/2,.14],angle:i*Math.PI*2/3}));
+  rotors.userData.collisionBoxes.push({center:[0,0,0],half:[1,1,.75],angle:0});
   group.add(rotors);
   const rotorAt = turbines.map((t, i) => ({
     x: t.x, y: t.h + TOW_H + 0.9, z: t.z, yaw: t.yaw,
@@ -277,6 +279,8 @@ export function createLandmarks(scene) {
     ox: -Math.sin(t.yaw) * 3.6, oz: -Math.cos(t.yaw) * 3.6,
     speed: 0.85 + (i % 3) * 0.11, phase: i * 1.9,
   }));
+
+  rotors.userData.collisionAngularSpeed=rotorAt.map(t=>t.speed);
 
   // ── POWER GRID ──────────────────────────────────────────────────────────
   //

@@ -34,7 +34,7 @@ export function createCrashFX(scene) {
       p.age=0;p.life=8+Math.random()*5;p.size.set(.06+Math.random()*.23,.015+Math.random()*.04,.1+Math.random()*.28);
       p.axis.set(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize();p.spin=3+Math.random()*8;p.q.identity();totalChips++;
     }
-    if(contact.type==='runway')for(let i=0;i<count*3;i++)spark(contact.point,contact.velocity,contact.normal);
+    if(['runway','structure','rock'].includes(contact.type))for(let i=0;i<count*3;i++)spark(contact.point,contact.velocity,contact.normal);
   }
   const rotation=new THREE.Quaternion();
   function update(dt,phys){

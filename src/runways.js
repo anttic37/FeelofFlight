@@ -16,7 +16,7 @@ export {
 } from './heightcore.js';
 
 export function createRunways(scene) {
-  const group = new THREE.Group();
+  const group = new THREE.Group();group.userData.collisionObstacle=true;group.userData.collisionLabel="airfield structure";
 
   // shared speckled asphalt canvas
   const cv = document.createElement('canvas');
@@ -350,7 +350,7 @@ export function createRunways(scene) {
   // heading, so nothing here depends on getting a rotation order right.
   const r0 = RUNWAYS[0];
   const hx = r0.x + -52 * r0._c + 150 * r0._s, hz = r0.z - -52 * r0._s + 150 * r0._c;
-  const yard = new THREE.Group();
+  const yard = new THREE.Group();yard.userData.collisionLabel="hangar or airport equipment";
   yard.position.set(hx, heightAt(hx, hz), hz);
   yard.rotation.y = r0.heading;
   group.add(yard);

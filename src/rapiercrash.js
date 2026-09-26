@@ -129,7 +129,46 @@ export function preloadRapier() {
 export function createRapierCrash(plane) {
   let world = null, body = null, ready = false, pending = false, parts = null;
   let hitCooldown = 0, ground = null, groundX = 0, groundZ = 0;
+  let groundJob=null;
   const spin = new THREE.Vector3(), inverse = new THREE.Quaternion();
+  const contactLever=new THREE.Vector3(),contactVelocity=new THREE.Vector3(),contactSpin=new THREE.Vector3();
+  const cross=new THREE.Vector3(),inertial=new THREE.Vector3(),contactImpulse=new THREE.Vector3(),frictionDir=new THREE.Vector3();
+  const inertiaRoot=new THREE.Matrix3(),invInertia=new THREE.Matrix3();
+
+  function velocityAtContact(){
+    const v=body.linvel(),w=body.angvel();contactSpin.set(w.x,w.y,w.z);
+    contactVelocity.crossVectors(contactSpin,contactLever);
+    contactVelocity.x+=v.x;contactVelocity.y+=v.y;contactVelocity.z+=v.z;
+  }
+  function inverseEffectiveMass(direction){
+    cross.crossVectors(contactLever,direction);inertial.copy(cross).applyMatrix3(invInertia);
+    return body.invMass()+cross.dot(inertial);
+  }
+
+  function supportImpulse(contact){
+    // The render-mesh support can extend beyond the rounded Rapier collider.
+    // It is a real contact, not a centre-of-mass velocity clamp: both its
+    // normal impulse and friction must act through the actual lever arm.
+    const com=body.worldCom(),point=contact.point;
+    contactLever.set(point.x-com.x,point.y-com.y,point.z-com.z);
+    const e=body.effectiveWorldInvInertiaSqrt().elements;
+    inertiaRoot.set(e[0],e[1],e[2],e[1],e[3],e[4],e[2],e[4],e[5]);
+    invInertia.multiplyMatrices(inertiaRoot,inertiaRoot);
+    velocityAtContact();const vn=contactVelocity.dot(contact.normal);
+    if(vn>=0)return;
+    const normalImpulse=-vn*(1+tune.restitution)/Math.max(1e-9,inverseEffectiveMass(contact.normal));
+    contactImpulse.copy(contact.normal).multiplyScalar(normalImpulse);
+    body.applyImpulseAtPoint(contactImpulse,point,true);
+    velocityAtContact();frictionDir.copy(contactVelocity).addScaledVector(contact.normal,-contactVelocity.dot(contact.normal));
+    const slip=frictionDir.length();
+    if(slip>1e-6){
+      frictionDir.divideScalar(-slip);
+      const mu=contact.type==='runway'?.32:tune.groundFriction;
+      const friction=Math.min(mu*normalImpulse,slip/Math.max(1e-9,inverseEffectiveMass(frictionDir)));
+      contactImpulse.copy(frictionDir).multiplyScalar(friction);
+      body.applyImpulseAtPoint(contactImpulse,point,true);
+    }
+  }
 
   // ORDER MATTERS AND IT IS NOT THE OBVIOUS ONE. main.js runs startWreck() and only THEN
   // wreckage.breakUp(), so at begin() the wings are still on an aeroplane that is about to
@@ -144,15 +183,15 @@ export function createRapierCrash(plane) {
     return true;
   };
 
-  const updateGround = (phys) => {
+  const updateGround = (phys,buffered=null) => {
     const R = RAPIER;
     if (ground) world.removeRigidBody(ground);
     const cell = SPAN / CELLS;
-    const cx = Math.round(phys.pos.x / cell) * cell, cz = Math.round(phys.pos.z / cell) * cell;
+    const cx = buffered?.x ?? Math.round(phys.pos.x / cell) * cell, cz = buffered?.z ?? Math.round(phys.pos.z / cell) * cell;
     groundX = cx; groundZ = cz;
     const n = CELLS + 1;
-    const verts = new Float32Array(n * n * 3);
-    for (let i = 0, o = 0; i < n; i++) {
+    const verts = buffered?.verts || new Float32Array(n * n * 3);
+    if(!buffered)for (let i = 0, o = 0; i < n; i++) {
       const x = cx - SPAN / 2 + i * cell;
       for (let j = 0; j < n; j++, o += 3) {
         const z = cz - SPAN / 2 + j * cell;
@@ -175,13 +214,33 @@ export function createRapierCrash(plane) {
 
   };
 
+  // Prepare the unchanged terrain collider a little at a time before contact.
+  // Keep it when panels detach: only the aircraft body needs rebuilding.
+  const prepare = phys => {
+    if(!RAPIER||phys.surfaceAt(phys.pos.x,phys.pos.z).type==='water')return;
+    if(!world)world=new RAPIER.World({x:0,y:-9.81,z:0});
+    const cell=SPAN/CELLS,n=CELLS+1;
+    if(groundJob&&Math.max(Math.abs(phys.pos.x-groundJob.x),Math.abs(phys.pos.z-groundJob.z))>SPAN*.4)groundJob=null;
+    if(!groundJob&&(!ground||Math.max(Math.abs(phys.pos.x-groundX),Math.abs(phys.pos.z-groundZ))>SPAN*.12)){
+      groundJob={x:Math.round((phys.pos.x+phys.vel.x*.35)/cell)*cell,z:Math.round((phys.pos.z+phys.vel.z*.35)/cell)*cell,index:0,verts:new Float32Array(n*n*3)};
+    }
+    if(!groundJob)return;
+    const budget=Math.max(128,Math.min(512,Math.ceil(phys.vel.length()*2)));
+    const job=groundJob,end=Math.min(n*n,job.index+budget);
+    for(;job.index<end;job.index++){
+      const i=Math.floor(job.index/n),j=job.index%n,x=job.x-SPAN/2+i*cell,z=job.z-SPAN/2+j*cell,o=job.index*3;
+      job.verts[o]=x;job.verts[o+1]=heightAt(x,z);job.verts[o+2]=z;
+    }
+    if(job.index===n*n){updateGround(phys,job);groundJob=null;}
+  };
+
   const build = (phys) => {
-    end();  // a World is WASM memory the GC cannot see, so an unpaired begin() leaks it for good
     const R = RAPIER;
-    world = new R.World({ x: 0, y: -9.81, z: 0 });
+    if(!world)world = new R.World({ x: 0, y: -9.81, z: 0 });
+    if(body)world.removeRigidBody(body);
     world.integrationParameters.dt = 1 / 60;
 
-    updateGround(phys);
+    if(!ground||Math.max(Math.abs(phys.pos.x-groundX),Math.abs(phys.pos.z-groundZ))>SPAN*.42){updateGround(phys);groundJob=null;}
 
     // the airframe, carrying the state it broke with
     const q = phys.quat;
@@ -252,7 +311,7 @@ export function createRapierCrash(plane) {
     if (pending) { pending = false; build(phys); }
     if (!ready) return false;
     if (phys.surfaceAt(phys.pos.x,phys.pos.z).type === 'water' && phys.pos.y < 3) { end(); return false; }
-    if (Math.abs(phys.pos.x-groundX)>SPAN*.3 || Math.abs(phys.pos.z-groundZ)>SPAN*.3) updateGround(phys);
+    if (Math.abs(phys.pos.x-groundX)>SPAN*.42 || Math.abs(phys.pos.z-groundZ)>SPAN*.42){updateGround(phys);groundJob=null;}
     phys.wreckAge += dt;
     hitCooldown = Math.max(0,hitCooldown-dt);
     const impact = crashContact(phys);
@@ -265,9 +324,20 @@ export function createRapierCrash(plane) {
     phys.quat.set(r.x, r.y, r.z, r.w);
     phys.vel.set(v.x, v.y, v.z);
     phys.angVel.set(w.x, w.y, w.z).applyQuaternion(inverse.copy(phys.quat).invert());
+    // Rounded solver shapes and the terrain grid may sit slightly inside the
+    // rendered mesh. Actual mesh support vertices provide the final safety stop.
+    const support=crashContact(phys);
+    if(support.type!=='water'&&support.gap<-.025){
+      phys.pos.y+=-support.gap+.01;
+      body.setTranslation(phys.pos,false);
+      supportImpulse(support);
+      const correctedV=body.linvel(),correctedW=body.angvel();
+      phys.vel.set(correctedV.x,correctedV.y,correctedV.z);
+      phys.angVel.set(correctedW.x,correctedW.y,correctedW.z).applyQuaternion(inverse.copy(phys.quat).invert());
+    }
     // a sharp loss of speed in one step IS the impact, which is what the dust and the thump
     // are keyed off — read it from the solver rather than guessing at contacts
-    const hit = Math.hypot(before.x - v.x, before.y - v.y, before.z - v.z);
+    const hit = Math.hypot(before.x - phys.vel.x, before.y - phys.vel.y, before.z - phys.vel.z);
     if (hit > 1.5 && hitCooldown === 0) {
       phys.crashImpact = impact;
       phys.crashImpact.normalSpeed = Math.max(impact.normalSpeed, hit);
@@ -279,25 +349,30 @@ export function createRapierCrash(plane) {
       // scaled by how hard the hit was. SPIN ONLY: the linear slide is correct and is the
       // thing that was asked for; it is the snap into a new rotation that reads as brittle.
       const k = Math.max(0, 1 - Math.min(0.6, hit * tune.crumple));
-      body.setAngvel({ x: w.x * k, y: w.y * k, z: w.z * k }, true);
       phys.angVel.multiplyScalar(k);
+      spin.copy(phys.angVel).applyQuaternion(phys.quat);body.setAngvel(spin,true);
     }
     const surf = phys.surfaceAt(t.x, t.z);
-    phys.grounded = surf.type !== 'water' && t.y - Math.max(surf.h, 0) < 3.0;
+    phys.grounded = support.type !== 'water' && support.gap < .12;
     phys.onRunwaySurface = surf.type === 'runway';
     phys.speed = phys.vel.length();
     phys.airspeed = phys.speed;
     phys.gLoad = 1; phys.stalled = false; phys.stallMargin = 0; phys.overspeed = 0;
     phys.wreckSettled = body.isSleeping()
-      || (phys.speed < 0.7 && Math.hypot(w.x, w.y, w.z) < 0.4 && phys.grounded);
+      || (phys.speed < 0.7 && phys.angVel.length() < 0.4 && phys.grounded);
     return true;
   };
 
+  const sync = phys => {
+    if(!ready)return;
+    body.setTranslation(phys.pos,true);body.setRotation(phys.quat,true);body.setLinvel(phys.vel,true);
+    spin.copy(phys.angVel).applyQuaternion(phys.quat);body.setAngvel(spin,true);
+  };
   const end = () => {
     if (world) world.free();
-    world = null; ground = null; body = null; ready = false; pending = false;
+    world = null; ground = null; body = null; ready = false; pending = false;groundJob=null;
     hitCooldown = 0;
   };
 
-  return { begin, step, end, get active() { return ready; }, get parts() { return parts; } };
+  return { begin, prepare, step, sync, end, get active() { return ready; }, get parts() { return parts; } };
 }
