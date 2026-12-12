@@ -124,14 +124,20 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null) 
       const id=nextId,r=fragment.mesh.position.clone().sub(center),vel=baseVelocity.clone().add(new THREE.Vector3().crossVectors(omega,r));
       const kick=Math.min(generation?4:8,1.4+severity*(generation?.08:.12))*(.65+random(id,1)*.7);
       const direction=new THREE.Vector3(signed(id,2),signed(id,3),signed(id,4)).normalize();
+      // Bias torn sections out from the fuselage and away from the contact.
+      if(r.lengthSq()>.01)direction.addScaledVector(r,.65/r.length()).normalize();
+      if(direction.dot(impactNormal)<0)direction.reflect(impactNormal);
       vel.addScaledVector(direction,kick);
       const size=Math.max(.35,fragment.half.length()),spin=omega.clone().add(new THREE.Vector3(signed(id,12),signed(id,13),signed(id,14)).normalize().multiplyScalar((generation?2:4+severity*.055)*(.6+random(id,15))/Math.sqrt(size)));
       if(spin.lengthSq()>225)spin.setLength(15);
       const p=makeBody(fragment,vel,spin,generation,fragment.density||(fragment.kind==='wheel'?40:density));created.push(p);mean.addScaledVector(direction,kick*p.mass);mass+=p.mass;
     }
-    // Separation redistributes momentum instead of giving the entire cloud an
-    // arbitrary sideways shove. Only the struck surface supplies a small lift.
-    if(mass){mean.divideScalar(mass);for(const p of created)p.vel.sub(mean).addScaledVector(impactNormal,Math.min(1.4,severity*.018));}
+    // A single torn panel exchanges momentum with the remaining airframe.
+    // Only re-centre the kicks when there are sibling fragments.
+    if(mass){
+      mean.multiplyScalar(created.length>1?1/mass:0);
+      for(const p of created)p.vel.sub(mean).addScaledVector(impactNormal,Math.min(1.4,severity*.018));
+    }
     return created;
   }
   function breakUp(plane,phys,severity,selected=null){
@@ -152,7 +158,11 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null) 
       if(def.hitPoints){
         if(!impact||impact.gap>1.5)continue;
         let health=damage.get(obj);if(!health){health={remaining:def.hitPoints,total:def.hitPoints};damage.set(obj,health);}
-        health.remaining=Math.max(0,health.remaining-Math.max(0,stress-def.strength*.3));
+        // Crushing energy rises with the square of the closing speed. Sliding
+        // parallel to the ground cannot shatter the cockpit on its own.
+        const crush=Math.max(0,impact.normalSpeed-28);
+        const energy=crush*crush*(impact.type==='water'?.075:.26);
+        health.remaining=Math.max(0,health.remaining-Math.max(0,stress-def.strength*.3)-energy);
         if(health.remaining>0)continue;
       }else if(!selected&&stress<def.strength*(.75+.5*fbm1(phys.pos.x*.043+i*17.7,5.1)))continue;
       // Detach panels first; subsequent hard contacts tear them into smaller
@@ -188,6 +198,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null) 
       transferTips(tips,bodies);
       originals.push({obj,parent:obj.parent,position:obj.position.clone(),quaternion:obj.quaternion.clone(),scale:obj.scale.clone()});obj.removeFromParent();
       parts.push(...bodies);
+      sleeping=false;
       detached++;
     }
     if(detached && phys.surfaces){
@@ -346,13 +357,17 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null) 
     p.quiet=touching&&p.vel.lengthSq()<.12&&w.lengthSq()<.12?p.quiet+dt:0;
     if(p.quiet>.65){p.asleep=true;p.vel.set(0,0,0);w.set(0,0,0);}
   }
+  let sleeping = false;
   function update(dt){
     hits.length=0;
+    if(sleeping)return;
     const elapsed=Math.max(0,Math.min(dt,.1)),steps=Math.max(1,Math.ceil(elapsed*120));
     for(let i=0;i<steps;i++)for(const p of parts)if(!p.asleep)step(p,elapsed/steps);
     splitImpacted();
+    sleeping=parts.every(p=>p.asleep);
   }
   function restore(plane){
+    sleeping=false;
     for(const p of parts){scene.remove(p.pivot);dispose(p.pivot.geometry);}
     for(const {mesh,plane:owner} of retainedCores){mesh.removeFromParent();dispose(mesh.geometry);const i=owner.collisionParts.indexOf(mesh);if(i>=0)owner.collisionParts.splice(i,1);delete owner.wreckCore;}
     retainedCores.length=0;damage.clear();
@@ -361,7 +376,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null) 
     tipOriginals.length=0;
     parts.length=0;originals.length=0;hits.length=0;nextId=0;secondaryBreaks=0;if(plane)plane.group.updateMatrixWorld(true);
   }
-  return {prepare,breakUp,shedPart,remainingAirParts,update,restore,hits,get active(){return parts.length>0;},get count(){return parts.length;},
+  return {prepare,breakUp,shedPart,remainingAirParts,update,restore,hits,get active(){return parts.length>0&&!sleeping;},get count(){return parts.length;},
     get bodies(){return parts;},damageState:object=>damage.has(object)?{...damage.get(object)}:null,
     get stats(){return {parts:parts.length,secondaryBreaks,maxParts:MAX_PARTS,maxGeneration:MAX_GENERATION,preparedCount,liveCuts};}};
 }

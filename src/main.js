@@ -199,7 +199,7 @@ if(aircraftStatus)aircraftStatus.textContent='Preparing aircraft breakup';
 await prepareAirframe(plane);
 try{await wreckage.prepare(plane,renderer,camera);}
 finally{for(const [object,visible] of effectWarmup)object.visible=visible;}
-let flightProbes=aircraftProbes(measureParts(plane));
+let flightProbes, intactProbes;
 const sound = new SoundFX();
 const hud = new HUD();
 
@@ -233,7 +233,8 @@ function reset(message) {
   input.resetFlight(0.65);
   updatePlaneVisual(plane, input, phys, 0);
   syncPlaneToPhysics();
-  flightProbes=aircraftProbes(measureParts(plane));
+  // Keep the clean, gear-up airframe separate from wheel support and damage.
+  flightProbes = intactProbes ??= aircraftProbes(measureParts(plane));
   chase.snap(phys);
   trails.reset();
   if (message) hud.msg(message);
@@ -241,8 +242,12 @@ function reset(message) {
 
 input.onReset = () => reset('RESET');
 input.onMute = () => hud.msg(sound.toggleMute() ? 'MUTED' : 'SOUND ON', 1200);
-input.onGear = () => phys.toggleGear();
-input.onFlaps = () => { if (phys.setFlaps) phys.setFlaps(((phys.flapSetting || 0) + 1) % 3); };
+input.onGear = () => { if (!paused && !chase.free && !phys.crashed) phys.toggleGear(); };
+input.onFlaps = () => { if (!paused && !chase.free && !phys.crashed) phys.setFlaps((phys.flapSetting + 1) % 3); };
+input.onCleanView = () => {
+  hud.clean = !hud.clean;
+  document.getElementById('ui').classList.toggle('clean', hud.clean);
+};
 input.onCamera = () => hud.msg(`CHASE FEEL ${chase.cycleTightness()}`, 1200);
 const syncCameraButtons = () => {
   for (const button of document.querySelectorAll('[data-camera-view]')) {
@@ -303,22 +308,61 @@ input.onFreeCam = () => {
   hud.msg(on ? 'FREE CAM — WASD MOVE · Q/E DOWN/UP · SHIFT FAST · Z SLOW · WHEEL SPEED · B EXIT'
              : 'FREE CAM OFF', on ? 4200 : 1200);
 };
-input.onRunwaySpawn = () => {
+function runwayStart(approach) {
+  if (!RUNWAYS.length) return hud.msg('NO RUNWAY ON THIS ISLAND', 2000);
   fx.resetCrash();
+  sound.resetImpacts();
   wreckage.restore(plane);
+  flightProbes = intactProbes;
   runwayCycle = (runwayCycle + 1) % RUNWAYS.length;
   const r = RUNWAYS[runwayCycle];
   // threshold at the +Z end, facing down the strip (yaw 0 faces -Z)
   const fx0 = -Math.sin(r.heading), fz0 = -Math.cos(r.heading);
-  const back = r.length / 2 - 30;
-  phys.resetTo({ x: r.x - fx0 * back, z: r.z - fz0 * back, yaw: r.heading, speed: 0, grounded: true, gearDown: true });
-  input.resetFlight(0);
+  const back = r.length / 2 + (approach ? 1100 : -30);
+  const x = r.x - fx0 * back, z = r.z - fz0 * back;
+  phys.resetTo({ x, z, y: Math.max(r.elev + 82, heightAt(x,z) + 40), yaw: r.heading,
+    speed: approach ? 44 : 0, grounded: !approach, gearDown: true });
+  if (approach) {
+    // Repeat the same gust sequence on every practice attempt.
+    phys.time = 44.5; // calm entry in the procedural turbulence cycle
+    phys.sampleWind(phys.altitude);
+    // Keep a consistent entry airspeed in both headwinds and tailwinds.
+    // Crab into the crosswind while tracking the extended centerline.
+    const along = phys.wind.x * fx0 + phys.wind.z * fz0;
+    const cross = phys.wind.x * r._c - phys.wind.z * r._s;
+    const trackSpeed = along + Math.sqrt(49 * 49 - cross * cross);
+    phys.vel.set(fx0 * trackSpeed, -.068 * trackSpeed, fz0 * trackSpeed);
+    const yaw = Math.atan2(phys.wind.x - phys.vel.x, phys.wind.z - phys.vel.z);
+    phys.quat.setFromEuler(new THREE.Euler(.035 + Math.atan2(phys.vel.y, 49), yaw, 0, 'YXZ'));
+    phys.flapSetting = 1;
+    phys.flapTransit = .5;
+    phys.throttle = .47;
+    phys.speed = phys.vel.length();
+    phys.airspeed = phys.vel.distanceTo(phys.wind);
+  }
+  input.resetFlight(phys.throttle);
   updatePlaneVisual(plane, input, phys, 0);
   syncPlaneToPhysics();
   chase.snap(phys);
   trails.reset();
-  hud.msg(`${(r.name || 'RUNWAY ' + (runwayCycle + 1)).toUpperCase()} — FULL THROTTLE, S TO ROTATE`, 3200);
-};
+  const name = (r.name || 'RUNWAY ' + (runwayCycle + 1)).toUpperCase();
+  hud.msg(name + (approach ? ' · 1.1 KM FINAL · GEAR DOWN' : ' — FULL THROTTLE, S TO ROTATE'), 3200);
+}
+input.onRunwaySpawn = () => runwayStart(false);
+input.onApproach = () => runwayStart(true);
+
+function landingReport(aircraft, sink) {
+  const grade = sink < 1.8 ? 'SMOOTH' : sink < 3.5 ? 'TOUCHDOWN' : 'FIRM';
+  const report = grade + ' · ' + sink.toFixed(1) + ' M/S';
+  if (!aircraft.onRunwaySurface) return report + ' · OFF FIELD';
+  for (const r of RUNWAYS) {
+    const dx = aircraft.pos.x - r.x, dz = aircraft.pos.z - r.z;
+    const offset = Math.abs(dx * r._c - dz * r._s);
+    if (offset <= r.width / 2 && Math.abs(dx * r._s + dz * r._c) <= r.length / 2)
+      return report + ' · ' + offset.toFixed(1) + ' M FROM CENTER';
+  }
+  return report;
+}
 
 // audio needs a user gesture
 const startAudio = () => { sound.init(); };
@@ -376,6 +420,7 @@ let cloudsUp = false, readyFired = false, readyFrames = 0;
 const prepStatus = (t) => { const el = document.getElementById('prep-status'); if (el) el.textContent = t; };
 const markReady = () => {
   if (readyFired) return; readyFired = true;
+  hud.msg('G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');
@@ -526,7 +571,24 @@ function beginWreck() {
   phys.wreckContacts = measureContacts(plane);
   const speed = phys.vel.length();
   phys.startWreck();
-  wreckage.breakUp(plane,phys,speed);
+  // Transfer part of the strike before the impacted panel disappears.
+  // The remaining contact is handled by the active solver on its first step.
+  phys.resolveWreckContact(phys.crashImpact,.46);
+  const hit=phys.crashImpact;
+  if(wreckage.breakUp(plane,phys,speed) && hit.gap<.15 && hit.type!=='water' && hit.source!=='obstacle'){
+    // A snagged wing pulls aft until the spar tears. Limit the impulse by
+    // both the incoming normal load and the available sliding speed.
+    const arm=hit.lever.clone().applyQuaternion(phys.quat.clone().invert());
+    if(Math.abs(arm.x)>2 && hit.normalSpeed>3){
+      const slip=hit.velocity.clone().addScaledVector(hit.normal,hit.normalSpeed);
+      const drag=Math.min(slip.length()*.10,(hit.normalSpeed-3)*.95);
+      slip.setLength(-drag);
+      phys.vel.add(slip);
+      // Bound the lever of the remaining wing root as the outer panel folds.
+      arm.clampLength(0,4.7).cross(slip.applyQuaternion(phys.quat.clone().invert()));
+      phys.angVel.addScaledVector(arm,.23).clampLength(0,8);
+    }
+  }
   // Breakup removes parts without changing the remaining pose. Keep their
   // exact support points from the measurement immediately above.
   phys.wreckContacts = measureContacts(plane,phys.wreckContacts);
@@ -548,7 +610,7 @@ function wreckImpact() {
 
 function debrisEffects() {
   sound.debrisImpacts(wreckage.hits,camera);
-  for(const h of wreckage.hits)fx.touchdown(h.pos,h.type,h.mag,.9);
+  for(const h of wreckage.hits)fx.touchdown(h.pos,h.type,h.mag,.9,true,true);
 }
 
 window.__ff = {
@@ -584,7 +646,6 @@ window.__ff = {
 };
 
 reset();
-hud.msg('FLY — G FOR GEAR, T FOR RUNWAY START', 2600);
 
 const clock = new THREE.Clock();
 let simTime = 0;
@@ -597,7 +658,7 @@ renderer.setAnimationLoop(() => {
   // The free camera FREEZES the simulation. An inspection camera you have to chase a
   // moving aeroplane with is not an inspection camera, and leaving the aircraft flying
   // itself while you look elsewhere just means finding it crashed when you come back.
-  const frozen = chase.free || paused;
+  const frozen = !readyFired || chase.free || paused;
   // world time only feeds animation — ground drift, scatter sway, water, runway lights —
   // and terrain streaming ignores it, so holding it still is safe and stops the sea too
   if (!frozen) simTime += dt;
@@ -609,8 +670,8 @@ renderer.setAnimationLoop(() => {
   // clouds casting them, which is the one failure mode that reads as a bug.
   if (volClouds) syncCloudShadow(volClouds);
   const controls = { pitch: input.pitchSm, roll: input.rollSm, yaw: input.yawSm, throttle: input.throttle, brake: input.brake, overdrive: input.overdrive };
-  const steps = 2;
-  if (!frozen) for (let i = 0; i < steps && !phys.crashed; i++) flightStep(dt / steps, controls);
+  // flightStep already subdivides to at most 1/120 s per collision sweep.
+  if (!frozen && !phys.crashed) flightStep(dt, controls);
 
   if (!frozen) airDamage();
 
@@ -638,7 +699,7 @@ renderer.setAnimationLoop(() => {
     // centreline — or the belly at 0.68 m if the wheels are still up
     fx.touchdown(phys.pos, phys.onRunwaySurface ? 'runway' : 'grass', sink,
       phys.gearTransit > 0.5 ? (plane.groundContact.mainHalfTrack || 1.65) : 0.68);
-    hud.msg(sink < 1.8 ? 'BUTTER.' : 'TOUCHDOWN', 1800);
+    hud.msg(landingReport(phys, sink), 3800);
   }
   if (frozen && phys.crashed) {
     // a pause that leaves the wreck tumbling is not a pause. The impact branch below is
@@ -679,7 +740,7 @@ renderer.setAnimationLoop(() => {
   // island stops loading under you
   world.update(chase.free ? chase.camera.position : phys.pos, simTime);
   updatePlaneShadowCulling();
-  planeBlob.update(phys.pos, _maxVisAGL, phys.quat);
+  planeBlob.update(phys.pos, _maxVisAGL, phys.quat, phys.surfaces);
   sound.update(dt, phys);
   hud.update(phys, input, dayNight.state);
   // the panel needs no per-frame tick: every control writes into the params object the

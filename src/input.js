@@ -46,6 +46,8 @@ export class Input {
       if (e.code === 'KeyC' && this.onCamera) this.onCamera();
       if (e.code === 'KeyV' && this.onView) this.onView();
       if (e.code === 'KeyT' && this.onRunwaySpawn) this.onRunwaySpawn();
+      if (e.code === 'KeyL') this.onApproach?.();
+      if (e.code === 'KeyH') this.onCleanView?.();
       if (e.code === 'KeyB' && this.onFreeCam) this.onFreeCam();
       if (e.code === 'KeyP' && this.onTweak) this.onTweak();
       if ((e.code === 'Escape' || e.code === 'Pause') && this.onPause) this.onPause();
@@ -83,7 +85,11 @@ export class Input {
 
     // gamepad: left stick, triggers throttle, bumpers rudder, A brake, Y gear
     this.brake = !fc && this._key('Space') === 1;
-    const gp = navigator.getGamepads && Array.from(navigator.getGamepads()).find(p => p && p.connected !== false);
+    const pads = navigator.getGamepads?.();
+    let gp;
+    if (pads) for (const pad of pads) {
+      if (pad && pad.connected !== false) { gp = pad; break; }
+    }
     const gearBtn = !!gp?.buttons[3]?.pressed;
     if (gp && !fc) {
       const dz = v => Math.abs(v) < 0.12 ? 0 : (v - Math.sign(v) * 0.12) / 0.88;
@@ -96,6 +102,9 @@ export class Input {
     }
     // Track releases during pause and disconnect as well, avoiding phantom edges.
     this._gpGearHeld = gearBtn;
+
+    // Keep spool, charge and control deflection frozen along with the airplane.
+    if (this.paused || this.freeCam) return;
 
     if (this.invertY) pitch = -pitch;
     this.pitch = Math.max(-1, Math.min(1, pitch));

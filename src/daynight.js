@@ -186,11 +186,11 @@ const STOPS = [
     cloudSun: [1.00, 0.95, 0.88], cloudAmb: [0.540, 0.660, 0.860] },
 
   { alt: 45,
-    zenith: 0x3d80cc, horizon: 0xc2dcef, haze: 0xe3edf5, glow: 0xffeccd,
-    hazeAway: 0xa8c4de, hazeToward: 0xf6e8d2,
-    light: 0xfff4e0, lightI: 2.60,
-    hemiSky: 0xbad7f0, hemiGround: 0x5e6a4f, hemiI: 0.34,
-    env: 1.00, halo: 1.0, sunPower: 1.0, fogNear: 1800, fogFar: 15000,
+    zenith: 0x2868af, horizon: 0xa5ceed, haze: 0xd7e9f4, glow: 0xffeccd,
+    hazeAway: 0x8db6d5, hazeToward: 0xf6e8d2,
+    light: 0xfff2d9, lightI: 2.76,
+    hemiSky: 0xb4d8f6, hemiGround: 0x84775f, hemiI: 0.41,
+    env: .93, halo: 1.0, sunPower: 1.0, fogNear: 850, fogFar: 12800,
     cloudSun: [1.00, 0.97, 0.92], cloudAmb: [0.580, 0.700, 0.900] },
 ];
 

@@ -279,6 +279,19 @@ void main() {
   // it has to shrink for the moon or the night sky lights up around it like a small sun.
   col += uGlow * (pow(mu, 3.0) * 0.10 * uSunHalo + pow(mu, 26.0) * 0.55);
 
+  // Thin ice clouds behind the volumetric layers, fixed in sky space.
+  if(up>.045 && uStars<.97){
+    vec2 high=d.xz/(up+.14);
+    vec2 shear=mat2(.8,.6,-.6,.8)*high;
+    float veil=vnoise3(vec3(high*1.6,7.3));
+    shear.y+=.19*veil+.07*sin(shear.x*3.1);
+    float fibre=vnoise3(vec3(shear*vec2(4.,14.),5.1));
+    float fine=vnoise3(vec3(shear*vec2(12.,44.),3.8));
+    float ice=smoothstep(.46,.86,veil*.46+fibre*.31+fine*.23);
+    float amount=.31*ice*smoothstep(.065,.34,up)*(1.-smoothstep(.2,.97,uStars));
+    col+=amount*(uHorizon*.28+uGlow*(.09+.18*mu*mu)*uSunHalo);
+  }
+
   // ── STARS ────────────────────────────────────────────────────────────────────────────
   // Keyed on the VIEW DIRECTION, which is what puts them at infinity for free: the dome
   // rides the aeroplane, so anything keyed on its world position would slide as you fly.

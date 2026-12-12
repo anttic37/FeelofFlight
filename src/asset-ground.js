@@ -8,11 +8,19 @@ const texture=new THREE.DataTexture(data,RES,RES,THREE.RedFormat);
 texture.minFilter=texture.magFilter=THREE.LinearFilter;texture.generateMipmaps=false;texture.needsUpdate=true;
 export const assetGroundUniform={value:texture};
 export let assetGroundVersion=0;
+const revisions=new Map();
+function changed(x,z,radius){
+ for(let i=Math.floor((x-radius)/320);i<=Math.floor((x+radius)/320);i++)
+ for(let j=Math.floor((z-radius)/320);j<=Math.floor((z+radius)/320);j++)
+  revisions.set(i+':'+j,assetGroundVersion+1);
+}
+export function groundChanged(key,since){return (revisions.get(key)||0)>since;}
 export const assetGroundStats={pads:0,routes:0,rejected:0,routePoints:[],sites:[],bytes:data.byteLength};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function groundWearAt(x,z){const ix=Math.floor((x+SPAN/2)/CELL),iz=Math.floor((z+SPAN/2)/CELL);return ix<0||iz<0||ix>=RES||iz>=RES?0:data[iz*RES+ix]/255;}
 export function groundPad(x,z,rx=15,rz=rx,yaw=0,strength=.68){
  const c=Math.cos(yaw),s=Math.sin(yaw),radius=Math.max(rx,rz)+4;
+ changed(x,z,radius);
  for(let iz=Math.max(0,Math.floor((z-radius+SPAN/2)/CELL));iz<=Math.min(RES-1,Math.ceil((z+radius+SPAN/2)/CELL));iz++)
  for(let ix=Math.max(0,Math.floor((x-radius+SPAN/2)/CELL));ix<=Math.min(RES-1,Math.ceil((x+radius+SPAN/2)/CELL));ix++){
   const dx=(ix+.5)*CELL-SPAN/2-x,dz=(iz+.5)*CELL-SPAN/2-z;
@@ -23,6 +31,28 @@ export function groundPad(x,z,rx=15,rz=rx,yaw=0,strength=.68){
  }
 }
 export function commitGround(){texture.needsUpdate=true;assetGroundVersion++;}
+// Rasterize each section once, with a continuous falloff across the 4m
+// texels. Overlapping end caps join turns without a string of round pads.
+export function paintLane(path,width,strength){
+ const radius=width+CELL;
+ for(let i=1;i<path.length;i++){
+  const a=path[i-1],b=path[i],dx=b.x-a.x,dz=b.z-a.z;
+  changed(a.x,a.z,radius+Math.max(Math.abs(dx),Math.abs(dz)));
+  const inv=1/Math.max(.001,dx*dx+dz*dz);
+  const x0=Math.floor((Math.min(a.x,b.x)-radius+SPAN/2)/CELL);
+  const z0=Math.floor((Math.min(a.z,b.z)-radius+SPAN/2)/CELL);
+  const x1=Math.floor((Math.max(a.x,b.x)+radius+SPAN/2)/CELL);
+  const z1=Math.floor((Math.max(a.z,b.z)+radius+SPAN/2)/CELL);
+  for(let j=Math.max(0,z0);j<=z1&&j<RES;j++)for(let k=Math.max(0,x0);k<=x1&&k<RES;k++){
+   const x=(k+.5)*CELL-SPAN/2-a.x,z=(j+.5)*CELL-SPAN/2-a.z;
+   const t=clamp((x*dx+z*dz)*inv,0,1);
+   const u=x-t*dx,v=z-t*dz;
+   const value=clamp(1-(u*u+v*v)/(radius*radius),0,1);
+   const idx=j*RES+k;
+   data[idx]=Math.max(data[idx],Math.round(255*strength*value*value));
+  }
+ }
+}
 // Bounded local route search: grade-aware paths, no sea or runway crossings.
 export function serviceRoute(a,b){
  const length=Math.hypot(b.x-a.x,b.z-a.z);if(length<1||length>1800){assetGroundStats.rejected++;return null;}
@@ -83,7 +113,18 @@ export function addSiteDetails(group,sites){
   }
  }
  function batch(items,geometry,material,name){if(!items.length){geometry.dispose();return;}const mesh=new THREE.InstancedMesh(geometry,material,items.length),dummy=new THREE.Object3D();mesh.name=name;for(let i=0;i<items.length;i++){const p=items[i];dummy.position.set(p.x,p.y,p.z);dummy.rotation.y=p.yaw;dummy.scale.set(p.sx,p.sy,p.sz);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);}mesh.computeBoundingSphere();mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);}
- batch(cabinets,new THREE.BoxGeometry(1,1,1),cabinetMat,'Site electrical cabinets');batch(stones,new THREE.IcosahedronGeometry(1,0),rockMat,'Site edge stones');batch(bushes,new THREE.IcosahedronGeometry(1,1),bushMat,'Site edge scrub');
+ const cabinet=mergeGeometries([
+  new THREE.BoxGeometry(1,1,1),new THREE.BoxGeometry(1.09,.075,1.11).translate(0,.52,0),
+  new THREE.BoxGeometry(.02,.85,.04).translate(0,0,.51),
+  ...Array.from({length:5},(_,i)=>new THREE.BoxGeometry(.82,.028,.08).translate(0,.12+i*.057,.51))
+ ]);
+ const rock=new THREE.IcosahedronGeometry(1,0);
+ const pos=rock.attributes.position;
+ for(let i=0;i<pos.count;i++)pos.setY(i,Math.min(.6,pos.getY(i))+.23*pos.getX(i)-.12*pos.getZ(i));
+ rock.computeVertexNormals();
+ const scrub=mergeGeometries([new THREE.IcosahedronGeometry(.8,0).translate(-.38,.13,0),
+  new THREE.IcosahedronGeometry(.68,0).translate(.38,.4,.14),new THREE.IcosahedronGeometry(.62,0).translate(.23,.08,-.48)]);
+ batch(cabinets,cabinet,cabinetMat,'Site electrical cabinets');batch(stones,rock,rockMat,'Site edge stones');batch(bushes,scrub,bushMat,'Site edge scrub');
  assetGroundStats.cabinets=cabinets.length;assetGroundStats.stones=stones.length;assetGroundStats.bushes=bushes.length;
  const feet=group.children.filter(o=>o.name==='Embedded asset footing');
  if(feet.length){const merged=mergeGeometries(feet.map(o=>o.geometry));const mesh=new THREE.Mesh(merged,feet[0].material);mesh.name='Embedded asset foundations';mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);for(const foot of feet){group.remove(foot);foot.geometry.dispose();}}

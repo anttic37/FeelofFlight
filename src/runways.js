@@ -1,5 +1,13 @@
 import {groundPad,commitGround} from './asset-ground.js';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+function tintPart(geo,hex){
+  const rgb=new Float32Array(geo.attributes.position.count*3), c=new THREE.Color(hex);
+  for(let i=0;i<rgb.length;i+=3)c.toArray(rgb,i);
+  geo.setAttribute('color',new THREE.BufferAttribute(rgb,3));
+  return geo;
+}
 import { noise2 } from './noise.js';
 import { RUNWAYS, heightAt } from './heightcore.js';
 import { injectGroundFX } from './groundfx.js';
@@ -18,17 +26,28 @@ export {
 export function createRunways(scene) {
   const group = new THREE.Group();group.userData.collisionObstacle=true;group.userData.collisionLabel="airfield structure";
 
-  // shared speckled asphalt canvas
+  // Shared aggregate and paving seams. The full width maps to one strip.
   const cv = document.createElement('canvas');
-  cv.width = cv.height = 64;
+  cv.width = cv.height = 512;
   const ctx = cv.getContext('2d');
-  ctx.fillStyle = '#45484d';
-  ctx.fillRect(0, 0, 64, 64);
-  for (let i = 0; i < 380; i++) {
-    const v = (56 + noise2(i * 1.31, 7.7) * 30) | 0;
-    ctx.fillStyle = `rgb(${v},${v},${v + 4})`;
-    ctx.fillRect((noise2(i * 0.73, 1.7) * 63) | 0, (noise2(2.9, i * 0.51) * 63) | 0, 2, 2);
+  const asphalt=ctx.createImageData(512,512);
+  let seed=365;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  for(let x=0;x<512;x++){
+    const edge=Math.abs(x-255.5)/256;
+    const base=78+edge**5*15+rand()*3-(x%85===0?10:0);
+    for(let y=0;y<512;y++){
+      const i=(y*512+x)*4,v=base+(rand()+rand()-1)*20;
+      asphalt.data[i]=v; asphalt.data[i+1]=v+1;
+      asphalt.data[i+2]=v+2; asphalt.data[i+3]=255;
+    }
   }
+  ctx.putImageData(asphalt,0,0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.repeat.y = 24;
 
   const markGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   // Paint on tarmac, and paint is lit like anything else — but a MeshBasicMaterial is not, so
@@ -36,10 +55,18 @@ export function createRunways(scene) {
   // dark. Tinted rather than converted to a lit material: these are instanced by the hundred
   // and stay flat and legible from the air, which is why they were Basic to begin with.
   const markMat = tintUnlit(new THREE.MeshBasicMaterial({ color: 0xd6d6ca }));
-  const lightGeo = new THREE.SphereGeometry(0.42, 6, 5);
+  const lightGeo = new THREE.SphereGeometry(0.42, 8, 6);
   // NOT tinted, and that is the point of the distinction: an edge light emits, so it should
   // look the same at every hour and simply stop being noticeable when the sun is up.
   const lightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  // Compact fittings up close, retain the bright point on distant approaches.
+  const compileLamp=lightMat.onBeforeCompile;
+  lightMat.onBeforeCompile = (shader, renderer) => {
+    compileLamp.call(lightMat,shader,renderer);
+    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float lampRange=length((modelViewMatrix*instanceMatrix[3]).xyz);
+      transformed*=mix(.39,1.,smoothstep(20.,240.,lampRange));`);
+  };
   // the stalk under each lamp, and the low plates along the verge
   const poleStalkGeo = new THREE.CylinderGeometry(0.055, 0.075, 0.95, 5);
   const stalkMat = new THREE.MeshStandardMaterial({ color: 0x6f7276, flatShading: true, roughness: 1 });
@@ -87,12 +114,8 @@ export function createRunways(scene) {
     g.position.set(r.x, r.elev, r.z);
     g.rotation.y = r.heading;
 
-    const tex = new THREE.CanvasTexture(cv);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.repeat.set(r.width / 10, r.length / 10);
-    const stripMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1, flatShading: true });
-    injectGroundFX(stripMat, { detail: false }); // cloud shadows cross the asphalt too
+    const stripMat = new THREE.MeshStandardMaterial({ map: tex, roughness: .91, flatShading: true });
+    injectGroundFX(stripMat, { detail: false, runway:true });
     const strip = new THREE.Mesh(
       new THREE.PlaneGeometry(r.width, r.length, 1, 10).rotateX(-Math.PI / 2),
       stripMat
@@ -102,18 +125,28 @@ export function createRunways(scene) {
     g.add(strip);
 
     // white markings: centerline dashes + threshold piano bars
-    const dashN = Math.floor((r.length - 64) / 30) + 1;
-    const marks = new THREE.InstancedMesh(markGeo, markMat, dashN + 12);
+    const dashN = Math.floor((r.length - 80) / 30) + 1;
+    const marks = new THREE.InstancedMesh(markGeo, markMat, dashN + 18);
     let mi = 0;
     for (let k = 0; k < dashN; k++) {
-      p.set(0, 0.22, -(dashN - 1) * 15 + k * 30);
-      s.set(0.9, 1, 5.5);
+      p.set(0, 0.12, -(dashN - 1) * 15 + k * 30);
+      s.set(0.6, 1, 10);
       marks.setMatrixAt(mi++, mtx.compose(p, q, s));
     }
     const slot = r.width / 6;
+    for (const side of [-1,1]) {
+      p.set(side*(r.width/2-.65),.115,0);
+      s.set(.32,1,r.length-6);
+      marks.setMatrixAt(mi++,mtx.compose(p,q,s));
+      for (const end of [-1,1]) {
+        p.set(side*r.width*.245,.12,end*r.length*.32);
+        s.set(1.65,1,16);
+        marks.setMatrixAt(mi++,mtx.compose(p,q,s));
+      }
+    }
     for (const end of [-1, 1]) {
       for (let k = 0; k < 6; k++) {
-        p.set(-r.width / 2 + (k + 0.5) * slot, 0.22, end * (r.length / 2 - 10));
+        p.set(-r.width / 2 + (k + 0.5) * slot, 0.12, end * (r.length / 2 - 10));
         s.set(slot * 0.5, 1, 9);
         marks.setMatrixAt(mi++, mtx.compose(p, q, s));
       }
@@ -131,7 +164,7 @@ export function createRunways(scene) {
       if (n === 0) n = 36;
       const label = String(n).padStart(2, '0');
       const numMesh = new THREE.Mesh(numGeo, numMat(label));
-      numMesh.position.set(0, 0.235, end * (r.length / 2 - 26));
+      numMesh.position.set(0, 0.125, end * (r.length / 2 - 26));
       numMesh.rotation.y = end === 1 ? 0 : Math.PI;
       numMesh.scale.set(7, 1, 10);
       g.add(numMesh);
@@ -195,11 +228,13 @@ export function createRunways(scene) {
   const flat = { flatShading: true, roughness: 1 };
   const cream = new THREE.MeshStandardMaterial({ color: 0xf0e3c6, ...flat });
   const red = new THREE.MeshStandardMaterial({ color: 0xb04a3a, ...flat });
-  const orange = new THREE.MeshStandardMaterial({ color: 0xe8722c, side: THREE.DoubleSide, ...flat });
+  const orange = new THREE.MeshStandardMaterial({ vertexColors:true, side: THREE.DoubleSide, ...flat });
 
   // windsock at every strip, off the edge near a threshold (shared geometries)
   const poleGeo = new THREE.CylinderGeometry(0.09, 0.14, 7, 6);
-  const sockGeo = new THREE.ConeGeometry(0.5, 2.6, 6, 1, true);
+  const sockGeo=mergeGeometries(Array.from({length:5},(_,i)=>
+    tintPart(new THREE.CylinderGeometry(.5-.061*(i+1),.5-.061*i,.52,12,1,true)
+      .translate(0,(i-2)*.52,0),i%2?0xfaf3dc:0xf25920)));
   const socks = [];
   for (const r of RUNWAYS) {
     const lx = r.width / 2 + 9, lz = r.length / 2 - 30;
@@ -267,7 +302,13 @@ export function createRunways(scene) {
   towerPart(new THREE.CylinderGeometry(2.32, 2.32, 1.5, 8), glass, 8.4, false);
   towerPart(new THREE.CylinderGeometry(4.3, 4.3, 0.35, 8), concrete, 12.2);
   // gallery railing: a thin ring standing on the balcony edge
-  towerPart(new THREE.TorusGeometry(4.15, 0.06, 4, 14).rotateX(Math.PI / 2), steel, 13.1, false);
+  const rail=[new THREE.TorusGeometry(4.15,.064,5,24).rotateX(Math.PI/2)];
+  for(let i=0;i<16;i++){
+    const a=i*Math.PI/8;
+    rail.push(new THREE.CylinderGeometry(.044,.044,.78,5).translate(4.15,-.38,0).rotateY(a));
+    if(i%2===0)rail.push(new THREE.BoxGeometry(.21,2.7,.16).rotateZ(-.13).translate(3.34,.6,0).rotateY(a));
+  }
+  towerPart(mergeGeometries(rail),steel,13.1,false);
   towerPart(new THREE.CylinderGeometry(3.5, 3.15, 2.6, 8), glass, 13.7);
   towerPart(new THREE.CylinderGeometry(3.9, 3.7, 0.5, 8), concrete, 15.2);
   towerPart(new THREE.CylinderGeometry(0.09, 0.09, 3.4, 4), steel, 17.0, false);
@@ -359,7 +400,25 @@ export function createRunways(scene) {
 
   const panel = new THREE.MeshStandardMaterial({ color: 0xb9bcb4, ...flat });   // corrugated metal
   const roofMet = new THREE.MeshStandardMaterial({ color: 0x53585c, ...flat });
-  const apronMat = new THREE.MeshStandardMaterial({ color: 0x9d9c94, ...flat });
+  const pad=document.createElement('canvas');
+  pad.width=1024;pad.height=680;
+  const pg=pad.getContext('2d');
+  for(let i=0;i<13;i++)for(let j=0;j<9;j++){
+    const grey=130+Math.floor(rand()*10);
+    pg.fillStyle='rgb('+grey+','+grey+','+(grey-4)+')';
+    pg.fillRect(i*79,j*76,79,76);
+    pg.strokeStyle='rgba(34,31,27,.28)';pg.strokeRect(i*79,j*76,79,76);
+  }
+  // Parking bays and a worn centreline on the apron, facing the hangar.
+  pg.strokeStyle='rgba(249,202,91,.76)';pg.lineWidth=2.8;
+  pg.beginPath();pg.moveTo(348,340);pg.lineTo(1024,340);pg.stroke();
+  for(const z of [128,528])pg.strokeRect(377,z-52,188,104);
+  for(let i=0;i<23000;i++){
+    pg.fillStyle=rand()<.5?'rgba(26,22,17,.084)':'rgba(250,248,245,.083)';
+    pg.fillRect(rand()*1024,rand()*680,1+rand()*4,rand()*3);
+  }
+  const padTex=new THREE.CanvasTexture(pad);padTex.colorSpace=THREE.SRGBColorSpace;padTex.anisotropy=8;
+  const apronMat=new THREE.MeshStandardMaterial({map:padTex,...flat});
   const doorMat = new THREE.MeshStandardMaterial({ color: 0x6c7076, ...flat });
 
   const add = (geo, mat, x, y, z, cast = true) => {
@@ -371,21 +430,48 @@ export function createRunways(scene) {
   };
 
   // apron: the pad everything else sits on, running toward the runway edge
-  add(new THREE.BoxGeometry(52, 0.35, 34), apronMat, 12, 0.12, 0, false);
+  // Follow the rising verge outside the parking area.
+  const slab=new THREE.BoxGeometry(52,.35,34,26,1,17),sp=slab.attributes.position;
+  for(let i=0;i<sp.count;i++){
+    const x=sp.getX(i)+12,z=sp.getZ(i);
+    const dh=heightAt(hx+x*r0._c+z*r0._s,hz-x*r0._s+z*r0._c)-yard.position.y;
+    sp.setY(i,sp.getY(i)+Math.max(0,dh-.2));
+  }
+  slab.computeVertexNormals();
+  // It is a ground skin, so keep it outside the obstacle hierarchy.
+  const paving=new THREE.Mesh(slab,apronMat);
+  paving.receiveShadow=true;paving.rotation.y=r0.heading;
+  paving.position.set(hx+12*r0._c,yard.position.y+.12,hz-12*r0._s);
+  scene.add(paving);
 
   // MAIN HANGAR. Wide and shallow with a low ridge, which is the proportion of a real
   // general-aviation hangar; the old one was a house. The mouth faces the apron.
   add(new THREE.BoxGeometry(20, 7.2, 15), panel, -8, 3.4, 0);
-  const ridge = add(new THREE.ConeGeometry(11.2, 2.6, 4).rotateY(Math.PI / 4), roofMet, -8, 8.2);
-  ridge.scale.set(1.28, 1, 0.96);
+  const roof=[];
+  for(const s of [-1,1]){
+    roof.push(new THREE.BoxGeometry(21.65,.21,8.56).rotateX(s*.28).translate(-8,8.19,s*4.08));
+    for(let i=0;i<14;i++)roof.push(new THREE.BoxGeometry(.09,.13,8.52).rotateX(s*.28).translate(-18+i*1.54,8.32,s*4.08));
+  }
+  // Fill the gables with a single extruded triangular section.
+  const shape=new THREE.Shape();
+  shape.moveTo(-7.5,0);shape.lineTo(7.5,0);shape.lineTo(0,2.2);shape.closePath();
+  add(new THREE.ExtrudeGeometry(shape,{depth:20,bevelEnabled:false}).rotateY(Math.PI/2),panel,-18,7,0);
+  add(mergeGeometries(roof),roofMet,0,0,0);
   // eaves: a thin slab a little wider than the walls, so the roof has a lip and the wall
   // gets a shadow line under it instead of meeting the roof in a bare seam
   add(new THREE.BoxGeometry(21.6, 0.3, 16.4), roofMet, -8, 6.95, 0);
   // the door itself, inset, with sliding leaves
   add(new THREE.BoxGeometry(0.4, 5.6, 12.4), doorMat, 2.1, 2.9, 0, false);
-  for (let i = 0; i < 6; i++) {
-    add(new THREE.BoxGeometry(0.22, 5.4, 0.18), panel, 2.35, 2.9, -5.2 + i * 2.08, false);
+  const rails=[],panes=[];
+  for(let i=0;i<6;i++){
+    const z=-5.2+i*2.08;
+    rails.push(new THREE.BoxGeometry(.22,5.4,.15).translate(2.35,2.9,z));
+    panes.push(new THREE.BoxGeometry(.09,.71,1.79).translate(2.34,4.52,z));
   }
+  for(const s of [-1,1])for(let i=0;i<7;i++)
+    panes.push(new THREE.BoxGeometry(2.37,1.24,.14).translate(-16.5+2.8*i,5.37,7.51*s));
+  add(mergeGeometries(rails),panel,0,0,0,false);
+  add(mergeGeometries(panes),glass,0,0,0,false);
   // office lean-to on the far end, lower and in the trim colour
   add(new THREE.BoxGeometry(6.4, 3.4, 7), red, -21, 1.7, 3.4);
   add(new THREE.BoxGeometry(7.0, 0.26, 7.6), roofMet, -21, 3.5, 3.4);
@@ -393,18 +479,40 @@ export function createRunways(scene) {
 
   // FUEL: two horizontal tanks on stands. rotateZ puts a cylinder's axis along X, which is
   // the one cylinder transform that needs no thinking about.
-  const tankGeo = new THREE.CylinderGeometry(1.5, 1.5, 6.4, 12).rotateZ(Math.PI / 2);
+  const fittings=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.65});
+  const tankGeo=mergeGeometries([
+    tintPart(new THREE.CylinderGeometry(1.5,1.5,6.4,16).rotateZ(Math.PI/2),0xebe4d6),
+    ...[-1,1].map(s=>tintPart(new THREE.CylinderGeometry(1.55,1.55,.19,16).rotateZ(Math.PI/2).translate(2.4*s,0,0),0x8e3832)),
+    tintPart(new THREE.CylinderGeometry(.4,.4,.32,10).translate(0,1.54,0),0x555d5e)
+  ]);
   for (const z of [-11.5, -7.6]) {
-    add(tankGeo, cream, 20, 2.3, z);
+    add(tankGeo, fittings, 20, 2.3, z);
     add(new THREE.BoxGeometry(0.5, 1.4, 0.5), steel, 17.6, 0.9, z, false);
     add(new THREE.BoxGeometry(0.5, 1.4, 0.5), steel, 22.4, 0.9, z, false);
   }
 
   // A windsock is not the only thing that moves on an airfield, but it is the only thing
   // that has to — these just have to be THERE, so they are static and cheap.
-  add(new THREE.BoxGeometry(4.2, 1.5, 1.9), cream, 9, 0.95, 9.5);     // fuel bowser
-  add(new THREE.BoxGeometry(1.7, 1.2, 1.7), red, 7.2, 1.5, 9.5);      // its cab
-  add(new THREE.BoxGeometry(2.6, 1.1, 1.4), panel, 14, 0.75, 12.2);   // tug
+  function vehicle(x,z,bowser){
+    const parts=[],r=bowser?.46:.34,d=bowser?.93:.69;
+    const box=(hex,w,h,l,x,y,z)=>parts.push(tintPart(new THREE.BoxGeometry(w,h,l).translate(x,y,z),hex));
+    box(0x444a4a,bowser?5:2.8,.43,2*d,0,r+.11,0);
+    const cab=bowser?-1.65:.07;
+    box(bowser?0xac3c29:0xe9a437,1.59,.66,1.95*d,cab,r+.56,0);
+    box(0x2a4355,1.4,.69,1.84*d,cab,r+1.22,0);
+    box(0xe4dbc5,1.64,.15,2*d,cab,r+1.63,0);
+    if(bowser)parts.push(tintPart(new THREE.CylinderGeometry(.83,.83,3.15,14).rotateZ(Math.PI/2).translate(.85,1.61,0),0xe3dcc9));
+    else box(0xd99932,.64,.41,1.91*d,-1,.88,0);
+    for(const s of [-1,1])for(const axle of [-1,1]){
+      const a=axle*(bowser?1.57:.93);
+      parts.push(tintPart(new THREE.CylinderGeometry(r,r,.31,12).rotateX(Math.PI/2).translate(a,r,s*d),0x252928));
+      parts.push(tintPart(new THREE.CylinderGeometry(.51*r,.51*r,.06,8).rotateX(Math.PI/2).translate(a,r,s*(d+.16)),0x888f93));
+      box(0x65594b,.09,.75,.084,cab+axle*.67,r+1.23,s*d*.9);
+    }
+    add(mergeGeometries(parts),fittings,x,.29,z);
+  }
+  vehicle(9,9.5,true);
+  vehicle(14,12.2,false);
 
   // perimeter posts along the back of the yard, instanced
   const postGeo = new THREE.CylinderGeometry(0.09, 0.09, 1.5, 5);

@@ -209,8 +209,8 @@ export class FlightModel {
     let mainY, tailY;
     if (contact.supportPoints) {
       const supports = contact.supportPoints;
-      mainY = Math.min(lowestSupport(supports.mainPort, ux, uy, uz),
-        lowestSupport(supports.mainStarboard, ux, uy, uz));
+      mainY = Math.min(this.surfaces.wingPort ? lowestSupport(supports.mainPort, ux, uy, uz) : Infinity,
+        this.surfaces.wingStarboard ? lowestSupport(supports.mainStarboard, ux, uy, uz) : Infinity);
       tailY = lowestSupport(supports.tail, ux, uy, uz);
     } else {
       const main = contact.main, tail = contact.tail;
@@ -275,8 +275,20 @@ export class FlightModel {
     if (this.wreckDriver) this.wreckDriver.end();
   }
 
+  sampleWind(agl) {
+    // wind: steady SW breeze + slow gusts (magnitude ±35%, heading wander ±10°),
+    // eased down through the boundary layer — ~57% strength at the surface, full
+    // by 60 m AGL. Keeps every strip landable and the low phugoid dip gentle.
+    const bl = clamp(agl / 60, 0, 1);
+    const gustM = (1 + this.gustDepth * fbm1(this.time * 0.11, 7)) * (0.55 + 0.45 * bl * bl * (3 - 2 * bl));
+    const gustA = 0.175 * fbm1(this.time * 0.08, 8);
+    const cga = Math.cos(gustA), sga = Math.sin(gustA);
+    this.wind.set((WIND_X * cga + WIND_Z * sga) * gustM, 0, (WIND_Z * cga - WIND_X * sga) * gustM);
+  }
+
   resetTo({ x, z, y, yaw, speed, grounded, gearDown }) {
     const t = this._tmp;
+    this.resetAeroSurfaces();
     this.gearDown = !!gearDown;
     this.gearTransit = this.gearDown ? 1 : 0;
     this.grounded = !!grounded;
@@ -310,7 +322,6 @@ export class FlightModel {
     this.overG = 0; this.stress = 0; this.overspeed = 0;
     this.damageCooldown = 0; this.pendingAirDamage = false;
     this.structuralStrength = 1; this.airbornePartsLost = 0; this.airDamageExhausted = false;
-    this.resetAeroSurfaces();
     this._wreck = false; this.justWreckHit = 0; this.wreckSettled = false;
     this.crashImpact = null; this.wreckAge = 0; this._wreckHitCd = 0;
     this.wreckContacts = null;   // the aeroplane is whole again
@@ -352,6 +363,34 @@ export class FlightModel {
     for (let i=0;i<steps;i++) this._wreckStep(Math.min(dt,.1)/steps);
   }
 
+  // Unit-mass impulse at the actual contact. Velocity is world-space,
+  // angular velocity and the diagonal inverse inertia are body-space.
+  resolveWreckContact(hit, fraction=1) {
+    if (hit.source==='obstacle' || hit.gap>.08 || hit.normalSpeed<=0) return;
+    const water=hit.type==='water';
+    const t=this._tmp, w=this.angVel, n=hit.normal, r=hit.lever;
+    const wings=this.surfaces.wingPort+this.surfaces.wingStarboard;
+    const inv=t.va.set(.21,.12,.19+.22*(2-wings)**2);
+    const inverse=t.q.copy(this.quat).invert();
+    const impulse=(dir,speed,limit)=>{
+      const arm=t.v.crossVectors(r,dir).applyQuaternion(inverse);
+      const turn=t.torque.copy(arm).multiply(inv);
+      const j=Math.min(limit,speed/(1+arm.dot(turn)));
+      this.vel.addScaledVector(dir,j);
+      w.addScaledVector(turn,j);
+      return j;
+    };
+    const runway=hit.type==='runway';
+    const bounce=Math.min(1,Math.max(0,(hit.normalSpeed-1)/5))*(water?0:runway?.16:.09);
+    const push=impulse(n,hit.normalSpeed*(1+bounce)*fraction,Infinity);
+    // Slip includes the rotational velocity of the nose or wing that caught.
+    const slip=t.force.crossVectors(t.v2.copy(w).applyQuaternion(this.quat),r).add(this.vel);
+    slip.addScaledVector(n,-slip.dot(n));
+    const speed=slip.length();
+    if(speed>1e-5)impulse(slip.multiplyScalar(-1/speed),speed,push*(water?.54:runway?.36:.78));
+    w.clampLength(0,9);
+  }
+
   _wreckStep(dt) {
     this._wreckHitCd = Math.max(0,(this._wreckHitCd || 0)-dt);
     const t = this._tmp;
@@ -362,95 +401,33 @@ export class FlightModel {
     const wMag = w.length();
     if (wMag > 1e-6) {
       const axis = t.v.copy(w).divideScalar(wMag);
-      this.quat.multiply(t.q.setFromAxisAngle(axis, Math.min(wMag, 6) * dt)).normalize();
+      this.quat.multiply(t.q.setFromAxisAngle(axis, Math.min(wMag, 9) * dt)).normalize();
     }
-    // ---- AIRFRAME CONTACT, not a point ----------------------------------------------
-    // The wreck used to be a single point held 0.9 m over whatever was under its centre, so
-    // an 11 m wingspan passed through hillsides and the tail hung in the air off a lip. Five
-    // points carry the actual shape: nose, tail, both tips and the belly. Whichever is
-    // deepest sets the height and, more usefully, provides the LEVER — a wingtip catching a
-    // slope is what pitches the thing over sideways, and that only exists if the contact has
-    // somewhere to be other than the centre of mass.
-    let deepest = -Infinity, surf = null;
-    t.v3.set(0, 0, 0);
-    // this.wreckContacts, not the constant: main.js re-measures it off the model once the
-    // wings have sheared, so a wingless fuselage is not still propped up on 5.5 m of wing
-    const contacts = this.wreckContacts || WRECK_CONTACTS;
-    for (let i = 0; i < contacts.length; i++) {
-      const c = contacts[i];
-      t.v.set(c[0], c[1], c[2]).applyQuaternion(this.quat);
-      const s = this.surfaceAt(this.pos.x + t.v.x, this.pos.z + t.v.z);
-      const g = s.type === 'water' ? -0.5 : Math.max(s.h, 0);
-      const pen = g - (this.pos.y + t.v.y);
-      if (pen > deepest) { deepest = pen; surf = { type: s.type, h: s.h }; t.v3.copy(t.v); }
-    }
-    const water = surf.type === 'water';
-    if (deepest > 0) {
-      if (this._wreckHitCd === 0) {
-        const impact = crashContact(this);
-        if (impact.normalSpeed > 2) {
-          this.crashImpact = impact; this.justWreckHit = Math.min(8,impact.normalSpeed*.7);
-          this._wreckHitCd = .18;
-        }
+    // Re-measured after every fracture. A missing wing cannot prop up the wreck.
+    const hit=crashContact(this,this.wreckContacts||WRECK_CONTACTS);
+    const water=hit.type==='water', deepest=-hit.gap-(water?.5:0);
+    this.grounded=deepest>=0&&!water;
+    if(deepest>=0){
+      if(this._wreckHitCd===0 && hit.normalSpeed>2){
+        this.crashImpact=hit;
+        this.justWreckHit=Math.min(8,hit.normalSpeed*.7);
+        this._wreckHitCd=.18;
       }
-      this.pos.y += deepest;
-      // the contact pushes back on the airframe where it actually touched: a lever arm
-      // crossed with the ground normal is the axis that lifts that point, so a dug-in tip
-      // levers the wreck over instead of the whole body rising politely on the spot
-      const lever = t.v3.lengthSq();
-      if (lever > 1e-4 && !water) {
-        t.v2.set(-t.v3.z, 0, t.v3.x); // t.v3 x WORLD_UP, the axis that raises that point
-        const m = t.v2.length();
-        if (m > 1e-4) {
-          // Small, because this is a CORRECTION and not a motor. The position has already
-          // been lifted clear by `deepest`, so all this owes is the rotational half of the
-          // same push; at five times this it fed the tumble every frame it touched and the
-          // wreck wound up to twelve rotations and never came to rest.
-          t.v2.divideScalar(m).applyQuaternion(t.q.copy(this.quat).invert());
-          w.addScaledVector(t.v2, Math.min(0.9, deepest * 1.6) * Math.min(1, dt * 6));
-        }
+      this.pos.y+=deepest;
+      this.onRunwaySurface=hit.type==='runway';
+      if(water){
+        // Water progressively arrests the lowest moving point, then damps the body.
+        this.resolveWreckContact(hit,.32);
+        this.vel.y=Math.max(0,this.vel.y);
+        this.vel.multiplyScalar(Math.exp(-dt*2.6));
+        w.multiplyScalar(Math.exp(-dt*3));
+      }else{
+        this.resolveWreckContact(hit);
+        const quiet=this.vel.lengthSq()<2 && w.lengthSq()<1;
+        w.multiplyScalar(Math.exp(-dt*(quiet?8:1.15)));
+        if(quiet)this.vel.multiplyScalar(Math.exp(-dt*4));
       }
-      // floating is not rolling: grounded=true on water made fx throw brown
-      // skid dust off the sea while the wreck slid to a stop
-      this.grounded = !water;
-      this.onRunwaySurface = surf.type === 'runway';
-      if (water) { // splashdown: heavy drag, no bounce, settle afloat
-        this.vel.y = 0;
-        this.vel.multiplyScalar(Math.max(0, 1 - dt * 2.6));
-        w.multiplyScalar(Math.max(0, 1 - dt * 3));
-      } else {
-        const impact = crashContact(this);
-        const vn = this.vel.dot(impact.normal);
-        if (vn < 0) this.vel.addScaledVector(impact.normal,-vn*1.12);
-        // A SLIDE IS A DECELERATION, NOT A DECAY. Scaling the horizontal velocity by a
-        // per-frame fraction is exponential, so it takes the same TIME to stop from any
-        // speed: at the old 1 - dt*2.4 that is 8.6% of the speed left after one second, and
-        // an airframe arriving at 200 km/h came to rest in about a second and a car's length.
-        // Friction does not work like that — it takes a roughly constant force off, so the
-        // distance grows with the square of the speed and a fast crash slides a long way.
-        // 5.2 m/s^2 on open ground is about half a g, which is what a tumbling airframe
-        // digging into grass actually manages; asphalt is smoother and lets it run further.
-        const decel = (surf.type === 'runway' ? 3.4 : 5.2) * dt;
-        const hs = Math.hypot(this.vel.x, this.vel.z);
-        if (hs > 1e-4) {
-          const k = Math.max(0, 1 - decel / hs);
-          this.vel.x *= k; this.vel.z *= k;
-        }
-        // Ground friction acts below/off-centre: r cross impulse turns the
-        // moving body. Its impulse is bounded by the linear momentum removed.
-        if (hs > .1) {
-          const removed = Math.min(hs,decel);
-          t.v2.set(-this.vel.x/hs*removed,0,-this.vel.z/hs*removed);
-          t.v2.crossVectors(t.v3,t.v2).applyQuaternion(t.q.copy(this.quat).invert());
-          t.v2.x *= .12; t.v2.y *= .10; t.v2.z *= .35;
-          w.add(t.v2);
-        }
-        w.multiplyScalar(Math.max(0, 1 - dt * 0.9));
-      }
-    } else {
-      this.grounded = false;
-      w.multiplyScalar(Math.max(0, 1 - dt * 0.35));
-    }
+    }else w.multiplyScalar(Math.exp(-dt*.32));
     this.speed = this.vel.length();
     this.airspeed = this.speed;
     this.gLoad = 1;
@@ -512,15 +489,7 @@ export class FlightModel {
 
     const agl = this.altitude;
 
-    // wind: steady SW breeze + slow gusts (magnitude ±35%, heading wander ±10°),
-    // eased down through the boundary layer — ~57% strength at the surface, full
-    // by 60 m AGL. Keeps every strip landable and the low phugoid dip gentle.
-    const bl = clamp(agl / 60, 0, 1);
-    const gustM = (1 + this.gustDepth * fbm1(this.time * 0.11, 7)) * (0.55 + 0.45 * bl * bl * (3 - 2 * bl));
-    const gustA = 0.175 * fbm1(this.time * 0.08, 8);
-    const cga = Math.cos(gustA), sga = Math.sin(gustA);
-    this.wind.set((WIND_X * cga + WIND_Z * sga) * gustM, 0, (WIND_Z * cga - WIND_X * sga) * gustM);
-
+    this.sampleWind(agl);
     const speed = this.vel.length(); // GROUND speed: friction, steering, landing checks
     this.speed = speed;
     const vAir = t.va.copy(this.vel).sub(this.wind); // AIR-relative: all aerodynamics
@@ -800,6 +769,7 @@ export class FlightModel {
       if (surf.type === 'water') this.crashed = 'splashed into the sea';
       else if (this.pos.y < contact - 1.5) this.crashed = 'hit the ground'; // slammed a slope
       else if (this.gearTransit <= 0.9) this.crashed = 'belly landing';
+      else if (!s.wingPort || !s.wingStarboard) this.crashed = 'missing main gear';
       else if (sink >= 6) this.crashed = 'came in too hard';
       else if (1-2*(this.quat.x*this.quat.x+this.quat.z*this.quat.z) <= 0 || Math.abs(bankG) >= 0.25) this.crashed = 'wingtip caught the ground';
       else if (speed >= 75) this.crashed = 'too fast';

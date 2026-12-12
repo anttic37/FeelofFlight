@@ -25,7 +25,7 @@ import { SUN_DIR } from './atmosphere.js';
 const SPAN = 11.3;      // P-51D wingspan, m
 const LENGTH = 9.8;     // nose to tail, m
 
-function silhouetteTexture() {
+function silhouetteTexture(mask = 15) {
   const S = 256;
   const cv = document.createElement('canvas');
   cv.width = cv.height = S;
@@ -42,9 +42,15 @@ function silhouetteTexture() {
   ctx.ellipse(0, 0.3, 0.62, 4.9, 0, 0, Math.PI * 2);
   ctx.fill();
   // wing: laminar-flow planform, straight-ish leading edge, tapered, slight sweep
-  poly([[-5.65, 0.35], [-5.65, 1.05], [-0.7, 1.75], [0.7, 1.75], [5.65, 1.05], [5.65, 0.35], [0.7, -0.75], [-0.7, -0.75]]);
+  for (const side of [-1,1]) {
+    if (mask & (side < 0 ? 1 : 2))
+      poly([[0,-.75],[side*.7,-.75],[side*5.65,.35],[side*5.65,1.05],[side*.7,1.75],[0,1.75]]);
+  }
   // horizontal stabiliser
-  poly([[-2.15, 3.85], [-2.15, 4.25], [-0.4, 4.7], [0.4, 4.7], [2.15, 4.25], [2.15, 3.85], [0.4, 3.4], [-0.4, 3.4]]);
+  for (const side of [-1,1]) {
+    if (mask & (side < 0 ? 4 : 8))
+      poly([[0,3.4],[side*.4,3.4],[side*2.15,3.85],[side*2.15,4.25],[side*.4,4.7],[0,4.7]]);
+  }
   // soften the edge: a real shadow from altitude has a penumbra long before this texture
   // is magnified, and a crisp cut-out reads as a sticker
   const soft = document.createElement('canvas');
@@ -115,7 +121,8 @@ export function createPlaneBlob(scene, heightAt) {
 
   // pos: aircraft position; fadeStartAGL: where main.js stops the real shadow; quat: the
   // aircraft's orientation (phys.quat), which is what gives the silhouette its heading and bank.
-  function update(pos, fadeStartAGL, quat) {
+  const silhouettes = new Map([[15,mat.map]]);
+  function update(pos, fadeStartAGL, quat, surfaces) {
     const groundUnder = Math.max(0, heightAt(pos.x, pos.z));
     const agl = pos.y - groundUnder;
     const sunUp = Math.max(0, SUN_DIR.y);
@@ -123,6 +130,10 @@ export function createPlaneBlob(scene, heightAt) {
       * (1 - THREE.MathUtils.smoothstep(agl, 1800, 3600))
       * THREE.MathUtils.smoothstep(sunUp, 0.02, 0.12);
     if (k <= 0.002) { mesh.visible = false; return; }
+    const mask = surfaces ? surfaces.wingPort | surfaces.wingStarboard<<1 |
+      surfaces.stabilizerPort<<2 | surfaces.stabilizerStarboard<<3 : 15;
+    if (!silhouettes.has(mask)) silhouettes.set(mask, silhouetteTexture(mask));
+    mat.map = silhouettes.get(mask);
     mesh.visible = true;
     mat.opacity = 0.6 * k;
 

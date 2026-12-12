@@ -39,7 +39,7 @@ vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
       .replace('#include <common>', '#include <common>\n' + WATER_GLSL)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + WATER_COLOR);
   };
-  material.customProgramCacheKey = () => 'ocean-radiance-3';
+  material.customProgramCacheKey = () => 'ocean-radiance-4';
   return { material, uniforms };
 }
 
@@ -111,14 +111,22 @@ float exposure = uExposureOn > .5 ? texture2D(uExposureTex,exposureUV).r : 1.;
 exposure = mix(exposure,1.,smoothstep(.46,.5,max(abs(exposureUV.x-.5),abs(exposureUV.y-.5))));
 float windPatch = oceanNoise(p*.0023-vec2(.8,.6)*uTime*.002);
 float wind = mix(.48,1.35,windPatch)*mix(.32,1.,exposure);
+// Long, uneven wind lanes separate smoother water from short chop.
+vec2 drift=mat2(.86,.51,-.51,.86)*p;
+float lane=oceanNoise(drift*vec2(.0018,.011)+vec2(.004*uTime,windPatch*1.4));
+wind*=mix(.67,1.13,smoothstep(.15,.83,lane));
 // Broad swell and low-amplitude, non-directionally-stretched capillary detail.
 // Each octave fades by pixel footprint, so the horizon cannot turn into glitter.
-vec2 slope = vec2(.01428*cos(p.x*.042+uTime*.9), .00558*cos(p.y*.031+uTime*.65));
-slope += vec2(.006916,.007904)*cos(dot(p,vec2(.0266,.0304))-uTime*1.25);
+vec2 swell = p + vec2(47.,-32.)*(windPatch-.5);
+vec2 slope = vec2(.012*cos(swell.x*.042+uTime*.9), .00558*cos(swell.y*.031+uTime*.65));
+slope += vec2(.006916,.007904)*cos(dot(swell,vec2(.0266,.0304))-uTime*1.25);
+slope *= 1.-smoothstep(20.,90.,footprint);
 mat2 turn = mat2(.8,.6,-.6,.8);
-slope += oceanSlope(p*.025+vec2(uTime*.018,uTime*.007)) * .09
+vec2 warped=swell+vec2(6.,10.)*(lane-.5);
+slope += transpose(turn)*oceanSlope(turn*warped*.025+vec2(uTime*.018,uTime*.007)) * .075
   * (1.-smoothstep(12.,65.,footprint));
-slope += transpose(turn)*oceanSlope(turn*p*.12+vec2(-uTime*.055,uTime*.021)) * .055
+mat2 crossSea=mat2(.94,-.342,.342,.94);
+slope += transpose(crossSea)*oceanSlope(crossSea*warped*.12+vec2(-uTime*.055,uTime*.021)) * .063
   * (1.-smoothstep(2.,15.,footprint));
 slope += oceanSlope(p*.52+vec2(uTime*.11,-uTime*.063)) * .024
   * (1.-smoothstep(.5,3.5,footprint));
@@ -129,15 +137,19 @@ float fresnel = .0204 + .9796*pow(1.-NoV,5.);
 vec3 R = reflect(-V,N);
 // Rough reflection averages a little toward the horizon; all light remains linear.
 vec3 reflected = mix(oceanSky(vec3(R.x,abs(R.y),R.z)),oceanSky(vec3(R.x,.12,R.z)),.12);
-vec3 body = mix(vec3(.035,.24,.19),vec3(.014,.12,.17),smoothstep(1.,16.,depth));
-body = mix(body,vec3(.006,.040,.075),1.-exp(-max(depth-12.,0.)*.023));
-body *= mix(.94,1.04,windPatch);
+float current=oceanNoise(p*.00094+vec2(windPatch*.48,-windPatch*.37));
+float shoals=smoothstep(.3,.78,windPatch*.46+current*.34+lane*.2);
+vec3 shelf=mix(vec3(.011,.146,.155),vec3(.034,.32,.239),shoals);
+vec3 body = mix(shelf,vec3(.009,.108,.155),1.-exp(-depth*.086));
+vec3 offshore=mix(vec3(.006,.028,.068),vec3(.004,.064,.097),current);
+body = mix(body,offshore,1.-exp(-max(depth-12.,0.)*.023));
+body *= mix(.9,1.08,windPatch);
 body *= uSurfaceTint;
 // Transmission follows distance through the water, with a clearer coastal shelf.
 // Snell's law bounds the underwater path even when viewed near the horizon.
 float underwaterCos = sqrt(1.-(1.-NoV*NoV)/(1.333*1.333));
 float transmission = exp(-depth*mix(.055,.085,exposure)/underwaterCos)
-  * (1.-smoothstep(8.,20.,depth));
+  * (1.-smoothstep(6.,31.,depth));
 float opacity = 1.-(1.-fresnel)*transmission;
 vec3 radiance = body*(1.-fresnel)*(1.-transmission) + reflected*fresnel;
 
@@ -152,6 +164,13 @@ float visibility = 1. / max((NoV*(1.-k)+k)*(NoL*(1.-k)+k),.0001);
 float sunFresnel = .0204 + .9796*pow(1.-VoH,5.);
 vec2 cloudPoint = p + L.xz * max(0.,uCsBase-vWorldPos.y) / max(L.y,.08);
 float cloudCover = texture2D(uCsMap,uCsOrigin+cloudPoint*vec2(1.,-1.)/uCsTileM).r;
+// Low-frequency reflection from the same cloud deck that shades the sea.
+// Blur the reflected direction before projection to avoid noisy mirror specks.
+vec3 skyRay=mix(vec3(-V.x,V.y,-V.z),R,.26);
+vec2 skyHit=p+skyRay.xz*uCsBase/max(.12,skyRay.y);
+float cloud=texture2D(uCsMap,uCsOrigin+skyHit*vec2(1.,-1.)/uCsTileM).r;
+float glimmer=smoothstep(.39,.89,cloud)*smoothstep(.08,.31,V.y);
+radiance+=uHorizon*glimmer*uCsStrength*fresnel*.87;
 float sunlight = 1.-uCsStrength*smoothstep(uCsBar-uCsSoft,uCsBar+uCsSoft,cloudCover);
 // Modest ambient response makes cloud shadows visible away from sun glints.
 radiance *= mix(.78,1.,sunlight);
@@ -163,7 +182,9 @@ float breaking = smoothstep(.3,.85,depth)*(1.-smoothstep(1.4,3.2,depth));
 float fragments = oceanNoise(p*.065+vec2(-uTime*.08,uTime*.03));
 float breakers = breaking*smoothstep(.57,.78,fragments)
   * smoothstep(.45,.9,sin(depth*3.2-uTime*1.6+windPatch*8.))*mix(.12,.48,exposure);
-float foam = clamp(breakers*(1.-smoothstep(5.,22.,footprint)),0.,.5);
+float lace=oceanNoise(p*.36+vec2(uTime*.07,-uTime*.13));
+float swash=(1.-smoothstep(.24,1.4,depth))*smoothstep(.33,.73,fragments*.62+lace*.38);
+float foam = clamp((breakers+swash*mix(.18,.62,exposure))*(1.-smoothstep(1.6,9.,footprint)),0.,.58);
 radiance = mix(radiance,vec3(.62,.69,.68)*uSurfaceTint*mix(.8,1.,sunlight),foam);
 opacity = mix(opacity,1.,foam);
 // A transparent contact; depth and terrain remain the only coast boundary.

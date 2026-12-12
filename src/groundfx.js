@@ -131,13 +131,109 @@ const WOODLAND_GLSL = `
   vec2 uv=(vGWPos.xz+8192.)/16384.;
   vec2 woodland=texture2D(uWoodlandCoverage,uv).rg;
   float inside=step(0.,uv.x)*step(uv.x,1.)*step(0.,uv.y)*step(uv.y,1.);
-  float floorCover=smoothstep(.025,.78,woodland.r)*inside*smoothstep(5.,11.,vGWPos.y);
+  float floorCover=smoothstep(.015,.68,woodland.r)*inside*smoothstep(5.,11.,vGWPos.y);
   // Sparse crowns leave grass between them; overlapping crowns connect the
   // litter patches into a forest floor. No second biome-based forest tint.
   float litter=gnoise(vGWPos.xz*.17+8.);
-  vec3 forestFloor=mix(vec3(.092,.104,.061),vec3(.145,.117,.076),litter);
-  diffuseColor.rgb=mix(diffuseColor.rgb,forestFloor,floorCover*.78);
-  diffuseColor.rgb*=1.-woodland.g*.15*inside*(1.-smoothstep(350.,1100.,length(vViewPosition)));
+  vec3 forestFloor=mix(vec3(.045,.079,.031),vec3(.14,.109,.054),litter);
+  float remote=smoothstep(780.,1600.,length(vViewPosition));
+  forestFloor=mix(forestFloor,vec3(.058,.096,.043)*(.78+.46*litter),remote);
+  diffuseColor.rgb=mix(diffuseColor.rgb,forestFloor,floorCover*.86);
+  diffuseColor.rgb*=1.-woodland.g*.35*inside;
+}
+`;
+
+// Farmland, saturated soil and alpine rock use one packed tile attribute.
+// The terrain remains the only depth surface, including the wet patches.
+const DISTRICTS_GLSL = `
+float gWet=0.;
+{
+  vec2 p=vGWPos.xz;
+  float h=vGWPos.y;
+  float pixel=max(length(dFdx(vGWPos)),length(dFdy(vGWPos)));
+  float nearDetail=1.-smoothstep(2.,11.,pixel);
+  float relief=vLandMasks.a;
+  if(vLandMasks.r>.015){
+    // Divide a district into offset strips with unequal subdivisions.
+    // A broad warp follows rolling ground and avoids an island-wide grid.
+    vec2 local=mat2(.847,.532,-.532,.847)*p;
+    vec2 bend=vec2(gnoise(p*.0019),gnoise(p*.0023+12.));
+    local+=bend*84.+vec2(.24,-.31)*h;
+    float row=floor(local.y/182.);
+    vec3 stripRand=gCellRand(vec2(row,uLandscapeSeed*.031));
+    vec2 span=vec2(165.+164.*stripRand.x,182.);
+    vec2 q=(local+vec2(stripRand.y*364.,0.))/span;
+    vec3 r=gCellRand(floor(q)+uLandscapeSeed*.009);
+    vec2 f=fract(q)*span;
+    float divide=span.x*(.34+.3*r.y);
+    float split=step(.51,r.z);
+    float lot=step(divide,f.x)*split;
+    vec2 sides=min(f,span-f);
+    sides.x=mix(sides.x,min(sides.x,abs(f.x-divide)),split);
+    float border=min(sides.x,sides.y);
+    float crop=fract(r.x+lot*.43);
+    vec3 stubble=vec3(.39,.273,.097);
+    vec3 pasture=vec3(.108,.199,.061);
+    vec3 soil=vec3(.205,.129,.072);
+    vec3 field=mix(pasture,vec3(.236,.279,.087),smoothstep(.1,.49,crop));
+    field=mix(field,stubble,smoothstep(.50,.68,crop));
+    field=mix(field,soil,smoothstep(.82,.93,crop));
+    float along=mix(local.x,local.y,step(.52,r.y));
+    float harvest=sin(along*.79)*.065+sin(along*1.58)*.026;
+    field*=1.+harvest*(1.-smoothstep(1.2,4.2,pixel))*smoothstep(3.,10.,border);
+    float clump=gnoise(p*.12);
+    float aa=clamp(pixel*.75,.42,15.);
+    float ditch=1.-smoothstep(.4,.9+aa,border);
+    float bank=1.-smoothstep(.6,3.+aa+(bend.x-.5)*3.,border+clump*1.7);
+    float track=(1.-smoothstep(.38,1.+aa,abs(border-5.3)))*nearDetail*smoothstep(.50,.64,r.y);
+    field=mix(field,vec3(.31,.22,.124),track*.62);
+    field=mix(field,vec3(.056,.097,.032)*(.65+.7*clump),bank*(1.-smoothstep(4.,15.,pixel)));
+    field=mix(field,vec3(.023,.043,.039),ditch*.72*nearDetail);
+    float cropMask=smoothstep(.14,.79,vLandMasks.r)*smoothstep(.945,.989,vGWNrm.y);
+    diffuseColor.rgb=mix(diffuseColor.rgb,field,cropMask*.74);
+    gWet=ditch*cropMask*nearDetail*.29;
+  }
+  if(vLandMasks.g>.015){
+    vec2 warp=vec2(gnoise(p*.022+21.),gnoise(p*.017+9.));
+    float pools=gnoise(p*vec2(.011,.022)+warp*.87);
+    float reed=gnoise(p*.117+warp)*nearDetail+.5*(1.-nearDetail);
+    float saturation=pools*.64+warp.x*.22+reed*.14+relief*.14;
+    float wetland=smoothstep(.18,.84,vLandMasks.g+(reed-.5)*.24+(warp.y-.5)*.31)
+                 *smoothstep(.015,.16,vLandMasks.g);
+    float pool=smoothstep(.64,.77,saturation)*smoothstep(.991,.999,vGWNrm.y);
+    vec3 peat=mix(vec3(.216,.165,.051),vec3(.051,.094,.035),smoothstep(.25,.65,saturation));
+    peat*=.68+.62*reed;
+    vec3 water=mix(vec3(.019,.046,.039),vec3(.057,.118,.128),pools);
+    diffuseColor.rgb=mix(diffuseColor.rgb,mix(peat,water,pool),wetland*.94);
+    gWet=max(gWet,wetland*(.23+.77*pool));
+  }
+  if(h>295.){
+    // Striations cut across the contour, with dark gullies under snow lips.
+    float alpine=smoothstep(295.,450.,h);
+    vec2 face=p+vec2(.14,-.11)*h;
+    vec2 warp=vec2(gnoise(face*.014),gnoise(face*.022+17.));
+    float folds=gnoise(face*vec2(.057,.026)+warp*1.68);
+    float chips=gnoise(face*.105+warp*1.95);
+    float broken=(chips-.5)*(1.-smoothstep(.9,4.7,pixel));
+    float seam=1.-smoothstep(.14,.49,folds+broken*.2);
+    float loose=broken*.69+(folds-.5)*.68;
+    float pack=vLandMasks.b;
+    float drift=pack+(warp.x-.5)*.36+loose*.33+(relief-.5)*.17;
+    float snow=smoothstep(.32,.68,drift);
+    float crag=smoothstep(.096,.38,1.-vGWNrm.y+(seam-.36)*.055+loose*.13);
+    snow*=1.-crag*(.57+.32*seam);
+    vec3 granite=mix(vec3(.071,.077,.089),vec3(.243,.217,.18),warp.y);
+    float strata=gnoise(vec2(dot(p,vec2(.024,-.017)),h*.087+.012*p.x+folds*1.3+warp.x*1.9));
+    // Broad broken ledges on a tilted vertical projection. Keep their edges
+    // several pixels wide, even at grazing angles.
+    float joint=gnoise(vec2(dot(p,vec2(.047,.036))+warp.x*1.6,h*.022-folds*.44));
+    float ledge=smoothstep(.35,.61,strata+.37*(joint-.5));
+    granite*=(1.+loose*.31+((ledge-.5)*.37+(joint-.5)*.43)*nearDetail)*(1.-seam*.34*nearDetail);
+    vec3 ice=mix(vec3(.49,.633,.773),vec3(.865,.901,.94),smoothstep(.25,1.,drift));
+    ice*=1.+loose*.10-.085*relief;
+    float amount=alpine*max(smoothstep(.035,.34,pack),crag);
+    diffuseColor.rgb=mix(diffuseColor.rgb,mix(granite,ice,snow),amount*.84);
+  }
 }
 `;
 
@@ -157,7 +253,20 @@ const DETAIL_GLSL = `
   float land = smoothstep(4.0, 14.0, vGWPos.y);
   float gm = (g2 - 0.5) * 0.16 * f2 + (g3 - 0.5) * 0.19 * f3
     + (cover - 0.5) * 0.30 * coverFade * f3 * land;
-  // faint warm/cool lean only — stronger asymmetry read as moss blotches on sand
+  // Sun-baked ridges, greener pockets and cool exposed stone. Break up
+  // rock faces in elevation space so the grain follows the landform.
+  float incline=1.-clamp(vGWNrm.y,0.,1.);
+  float snow=smoothstep(.43,.75,diffuseColor.b);
+  float grass=land*(1.-smoothstep(.06,.21,incline))*(1.-snow);
+  float dry=smoothstep(.26,.76,g3*.52+cover*.28+g2*.20);
+  vec3 meadow=mix(vec3(.64,.89,.76),vec3(1.09,1.015,.82),dry);
+  diffuseColor.rgb*=mix(vec3(1.),meadow,grass*f3*.86);
+  float stone=land*smoothstep(.09,.29,incline+(cover-.5)*.11)*(1.-snow);
+  float beds=gnoise(vec2(dot(ggp,vec2(.036,.023)),vGWPos.y*.105+g3*2.+g2*.43+ggp.x*.016));
+  float fissure=1.-smoothstep(.13,.41,beds);
+  vec3 rock=mix(vec3(.082,.092,.098),vec3(.31,.28,.224),g3*.45+cover*.55);
+  rock*=1.+((beds-.5)*.38-fissure*.17)*f2*(1.-smoothstep(2.,7.,footprint));
+  diffuseColor.rgb=mix(diffuseColor.rgb,rock,stone*.74*f3);
   diffuseColor.rgb *= 1.0 + vec3(gm * 1.07, gm, gm * 0.93);
 }`;
 
@@ -212,6 +321,8 @@ float gBumpMaterial = 1.0;
   // such problem, so it carries the texture out to the horizon and the bump only
   // adds the light response underfoot.
   gBumpFade = (1.0 - smoothstep(70.0, 320.0, gdist)) * smoothstep(1.0, 5.0, vGWPos.y);
+  gBumpFade *= 1.-.94*gWet;
+  gDetFade *= 1.-.88*gWet;
   if (gDetFade > 0.002) {
     // A low-frequency WARP before the lookup. The cell-offset trick randomises
     // which piece of texture lands where, but its own cell lattice is still a
@@ -224,6 +335,17 @@ float gBumpMaterial = 1.0;
     vec2 guv = (gwp + gwarp * 46.0) * 0.062;           // ~16 m per repeat
     vec2 gddx = dFdx(guv), gddy = dFdy(guv);
     vec4 gFine = gNoTile(guv, gddx, gddy);
+    // Fine thatch at wheel height. Mip filtering removes the individual
+    // flecks long before the larger patches of vegetation disappear.
+    float thatch=(1.-smoothstep(22.,135.,gdist))*(1.-gWet)*(1.-smoothstep(.03,.13,gsl));
+    if(thatch>.001){
+      mat2 angle=mat2(.8,.6,-.6,.8);
+      vec2 size=vec2(8.,13.);
+      vec3 blades=textureGrad(uDetailTex,guv*size+gFine.rg*.12,gddx*size,gddy*size).rgb-.5;
+      vec3 tips=textureGrad(uDetailTex,angle*guv*10.7,angle*gddx*10.7,angle*gddy*10.7).rgb-.5;
+      float tuft=mix(dot(blades,vec3(.3,.4,.32)),dot(tips,vec3(.4,.37,.31)),gFine.g);
+      diffuseColor.rgb*=1.+thatch*tuft;
+    }
     // Side projections keep cliff faces from stretching a top-down texture.
     // World-space blending keeps the texture fixed while terrain tiles stream.
     vec2 uvSideX = vGWPos.zy * 0.062, uvSideZ = vGWPos.xy * 0.062;
@@ -257,11 +379,11 @@ float gBumpMaterial = 1.0;
     float wDry   = smoothstep(0.02, 0.15, gsl) * (1.0 - wRock - wScree);
     float wGrass = max(0.0, 1.0 - wRock - wScree - wDry);
     vec4 gw = vec4(wGrass, wDry, wScree, wRock);
-    gBumpMaterial = 0.65 + 0.70 * (wScree + wRock);
+    gBumpMaterial = mix(.49,.135,smoothstep(.04,.21,gsl));
     gw /= max(0.0001, gw.x + gw.y + gw.z + gw.w);
     gDet = clamp(dot(gt, gw), 0.0, 1.0);
     // rock and scree hold their contrast; turf stays gentler or it reads as dirt
-    float gAmp = 0.22 + 0.32 * (wScree + wRock);
+    float gAmp = mix(.21,.125,smoothstep(.04,.22,gsl)) * (1.-.78*smoothstep(.45,.82,diffuseColor.b));
     diffuseColor.rgb *= 1.0 + (gDet - 0.5) * gAmp * gDetFade * 2.0;
   }
 }`;
@@ -284,7 +406,8 @@ if (gBumpFade > 0.002) {
   if (abs(gDen) > 1e-8) {
     vec3 gGrad = (gR1 * dFdx(gDet) + gR2 * dFdy(gDet)) / gDen;
     vec3 gGradV = (viewMatrix * vec4(gGrad, 0.0)).xyz;
-    normal = normalize(normal - gGradV * (uBumpScale * gBumpFade * gBumpMaterial));
+    float edgeFilter=1.-smoothstep(.045,.29,max(length(gPx),length(gPz)));
+    normal = normalize(normal - clamp(gGradV,vec3(-.72),vec3(.72)) * (uBumpScale * gBumpFade * gBumpMaterial * edgeFilter));
   }
 }
 // SNOW LIGHTING RELAXATION — the shader half of the facet fix. Deep snow is a diffuser:
@@ -307,9 +430,21 @@ if (gBumpFade > 0.002) {
 // is the detail or the paint underneath it
 const SPLAT_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('splat') !== '0';
 
-export function injectGroundFX(material, { detail = true, clouds = true, splat = detail, coast = false } = {}) {
+const RUNWAY_GLSL = `
+{
+  vec2 stripUV=vec2(vMapUv.x,vMapUv.y/24.);
+  float zone=1.-smoothstep(.045,.26,abs(abs(stripUV.y-.5)-.32));
+  float track=abs(stripUV.x-.5)+.009*(gnoise(vGWPos.xz*.08)-.5);
+  float rubber=1.-smoothstep(.008,.066,abs(track-.068));
+  float streak=gnoise(stripUV*vec2(165.,24.));
+  float patches=gnoise(vGWPos.xz*.28)*.11+gnoise(vGWPos.xz*.036)*.17;
+  diffuseColor.rgb*=.86+patches-rubber*(.09+.52*zone)*(.32+.68*streak);
+}
+`;
+
+export function injectGroundFX(material, { detail = true, clouds = true, splat = detail, coast = false, runway=false } = {}) {
   splat = splat && SPLAT_ON;
-  material.customProgramCacheKey = () => `ground-assets1-${detail}-${clouds}-${splat}-${coast}`;
+  material.customProgramCacheKey = () => `ground-assets2-${detail}-${clouds}-${splat}-${coast}-${runway}`;
   if (splat && !uDetailTex.value) uDetailTex.value = getDetailTexture(null); // initGroundFX normally wins the race
   material.onBeforeCompile = (shader) => {
     // Assigning onBeforeCompile on the INSTANCE shadows the Material.prototype hook that
@@ -329,9 +464,9 @@ export function injectGroundFX(material, { detail = true, clouds = true, splat =
         const c = COAST_PALETTE[key];
         shader.uniforms[name] = { value: new THREE.Color().setRGB(c.r, c.g, c.b) };
       }
-      shader.vertexShader = 'attribute float coastShade;\nvarying float vCoastShade;\n' + shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCoastShade = coastShade;');
-      shader.fragmentShader = 'uniform vec3 uCoastWet, uCoastDry, uCoastDeep;\nvarying float vCoastShade;\n' + shader.fragmentShader;
+      shader.vertexShader = 'attribute float coastShade; attribute vec4 landMasks; varying vec4 vLandMasks; varying float vCoastShade;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCoastShade = coastShade; vLandMasks = landMasks;');
+      shader.fragmentShader = 'uniform vec3 uCoastWet, uCoastDry, uCoastDeep; varying vec4 vLandMasks; varying float vCoastShade;\n' + shader.fragmentShader;
     }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGWPos;\nvarying vec3 vGWNrm;')
@@ -342,10 +477,10 @@ export function injectGroundFX(material, { detail = true, clouds = true, splat =
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>' + NOISE_GLSL)
       .replace('#include <color_fragment>',
-        '#include <color_fragment>' + (coast ? COAST_GLSL + STAMPS_GLSL + WOODLAND_GLSL : '') + (detail ? DETAIL_GLSL : '') + (splat ? SPLAT_GLSL : '')
-        + (coast ? ASSET_GLSL : '') + (clouds ? CLOUD_GLSL : ''));
+        '#include <color_fragment>' + (coast ? COAST_GLSL + STAMPS_GLSL : '') + (detail ? DETAIL_GLSL : '') + (coast ? DISTRICTS_GLSL + WOODLAND_GLSL : '\nfloat gWet=0.;\n') + (splat ? SPLAT_GLSL : '')
+        + (coast ? ASSET_GLSL : '') + (runway ? RUNWAY_GLSL : '') + (clouds ? CLOUD_GLSL : ''));
     if (coast) shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.92,gStampCover);');
+      '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(roughnessFactor,.92,gStampCover),.19,gWet);');
     if (splat) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + BUMP_GLSL);
@@ -374,7 +509,10 @@ const COAST_GLSL = `
   }
   float shade = mix(1.,vCoastShade,smoothstep(-2.,3.,h));
   sand *= vec3(shade,shade*.985,shade*.955);
-  diffuseColor.rgb = mix(sand,diffuseColor.rgb,smoothstep(3.2,9.,h));
+  float dunes=gnoise(vGWPos.xz*.016)+.35*gnoise(vGWPos.xz*.093);
+  float margin=(dunes-.68)*5.-smoothstep(.06,.25,1.-vGWNrm.y)*2.5;
+  sand*=.88+.16*dunes;
+  diffuseColor.rgb = mix(sand,diffuseColor.rgb,smoothstep(1.3,9.+margin,h));
 }
 `;
 
@@ -410,11 +548,12 @@ const ASSET_GLSL = `
  float inside=step(0.,assetUV.x)*step(assetUV.x,1.)*step(0.,assetUV.y)*step(assetUV.y,1.);
  float wear=texture2D(uAssetGround,assetUV).r*inside*smoothstep(2.,5.,vGWPos.y);
  if(wear>.001){
+ gWet*=1.-smoothstep(.06,.32,wear);
  float grain=gnoise(vGWPos.xz*.8);
  grain=mix(grain,.5,smoothstep(.7,3.,length(fwidth(vGWPos.xz))));
- vec3 gravel=mix(vec3(.225,.208,.171),vec3(.32,.30,.258),grain);
+ vec3 gravel=mix(vec3(.197,.153,.106),vec3(.295,.251,.19),grain);
  float contact=smoothstep(.73,1.,wear);
- diffuseColor.rgb=mix(diffuseColor.rgb,gravel,smoothstep(.05,.52,wear)*.86);
+ diffuseColor.rgb=mix(diffuseColor.rgb,gravel,smoothstep(.11,.47,wear)*.89);
  diffuseColor.rgb*=1.-contact*.24;
  }
 }

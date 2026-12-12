@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightAt, runwayInfluence, RUNWAYS } from './heightcore.js';
 import { tintUnlit, ATMO } from './atmosphere.js';
+import { createSettlements } from './settlements.js';
 
 
 // Radio masts on the high ground and a wind farm along a ridge. Both exist for the same
@@ -152,7 +153,6 @@ export function createLandmarks(scene) {
   // that bright. Real turbines are an off-grey that sits mid-value at distance; taking the
   // albedo down lets the hemisphere light place them in the scene rather than on top of it.
   const steel = new THREE.MeshStandardMaterial({ color: 0x878d93, ...flat });
-  const white = new THREE.MeshStandardMaterial({ color: 0xb9bec4, ...flat });
   const dark = new THREE.MeshStandardMaterial({ color: 0x4e545c, ...flat });
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xff3b2f });
 
@@ -186,7 +186,17 @@ export function createLandmarks(scene) {
   const MAST_H = 118;
   // a mast has a much smaller footprint than a turbine, so a smaller, softer patch
   for (const site of masts) assetFooting(group,site,5.2,dark);
-  place(new THREE.CylinderGeometry(0.8, 2.4, MAST_H, 6), steel, masts, MAST_H / 2);
+  // Paint individual sections before merging so the warning bands cost no draws.
+  const painted=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.64,metalness:.14});
+  function paint(g,hex){
+    const c=new THREE.Color(hex),rgb=new Float32Array(g.attributes.position.count*3);
+    for(let i=0;i<rgb.length;i+=3)c.toArray(rgb,i);
+    g.setAttribute('color',new THREE.BufferAttribute(rgb,3));return g;
+  }
+  const mast=mergeGeometries(Array.from({length:11},(_,i)=>
+    paint(new THREE.CylinderGeometry(2.4-1.6*(i+1)/11,2.4-1.6*i/11,MAST_H/11,8)
+      .translate(0,(i+.5)*MAST_H/11,0),i<4?0x858b90:i%2?0xc8553d:0xd9d8cd)));
+  place(mast,painted,masts,0);
   place(new THREE.CylinderGeometry(4.2, 5.0, 2.0, 6), dark, masts, 1.0);          // footing
   // four collars now, not three: they are the only thing giving a needle a sense of height
   // from a distance, and a taller needle needs more of them to read as tall rather than near
@@ -251,9 +261,19 @@ export function createLandmarks(scene) {
   const TOW_H = 46, BLADE = 21;
   // Embedded foundations and terrain-material footprints anchor the tower.
   for (const site of turbines) assetFooting(group,site,3.8,dark);
-  place(new THREE.CylinderGeometry(0.85, 1.9, TOW_H, 8), white, turbines, TOW_H / 2);
+  const tower=mergeGeometries([
+    paint(new THREE.CylinderGeometry(.85,1.9,TOW_H,14).translate(0,TOW_H/2,0),0xd9dcda),
+    ...[.08,.33,.66,.97].map(f=>paint(new THREE.CylinderGeometry(1.95-f*1.05,1.95-f*1.05,.17,14).translate(0,f*TOW_H,0),0x98a3a6)),
+    paint(new THREE.BoxGeometry(1.06,2.45,.18).translate(0,2.38,1.82),0x54656b)
+  ]);
+  place(tower,painted,turbines,0);
   place(new THREE.CylinderGeometry(2.9, 3.4, 1.2, 8), dark, turbines, 0.6);
-  place(new THREE.BoxGeometry(2.1, 2.2, 6.4), white, turbines, TOW_H + 0.9);
+  place(mergeGeometries([
+    paint(new THREE.BoxGeometry(2.1,2.2,6.4),0xd1d7da),
+    paint(new THREE.BoxGeometry(2.19,.25,6.45).translate(0,.84,0),0x617382),
+    paint(new THREE.BoxGeometry(1.74,.94,.13).translate(0,-.08,3.2),0x4b535d),
+    ...[0,1,2,3].map(i=>paint(new THREE.BoxGeometry(1.9,.08,.19).translate(0,-.45+i*.22,3.25),0x99a3ab))
+  ]),painted,turbines,TOW_H+.9);
 
   // ROTOR AS ONE MERGED GEOMETRY, so the whole spinning assembly is a single instanced draw
   // however many turbines there are — three separate blade meshes per turbine would be 21
@@ -261,17 +281,27 @@ export function createLandmarks(scene) {
   // per-frame update is just yaw * spin and the blades stay in their own plane.
   const bladeParts = [];
   for (let b = 0; b < 3; b++) {
-    const blade = new THREE.BoxGeometry(0.95, BLADE, 0.28);
-    blade.translate(0, BLADE / 2 + 1.1, 0);
-    blade.rotateZ((b * Math.PI * 2) / 3);
-    bladeParts.push(blade);
+    const section=[ [1.1,.24,0],[4,.66,.03],[13,.47,.23],[19.9,.28,.52],[22.1,.094,.72] ];
+    for(let i=1;i<section.length;i++){
+      const [y0,w0,x0]=section[i-1],[y1,w1,x1]=section[i];
+      const blade=new THREE.BoxGeometry(2,2,.28);
+      const p=blade.attributes.position;
+      for(let j=0;j<p.count;j++){
+        const upper=p.getY(j)>0;
+        p.setXYZ(j,p.getX(j)*(upper?w1:w0)+(upper?x1:x0),upper?y1:y0,p.getZ(j)*(1-(upper?y1:y0)*.032));
+      }
+      blade.computeVertexNormals();
+      blade.rotateZ(b*2*Math.PI/3);
+      bladeParts.push(paint(blade,i===4?0xcf4a31:0xe5e6df));
+    }
   }
-  bladeParts.push(new THREE.CylinderGeometry(1.0, 1.0, 1.5, 8).rotateX(Math.PI / 2));
-  const rotorGeo = mergeGeometries(bladeParts);
-  const rotors = new THREE.InstancedMesh(rotorGeo, white, turbines.length);
+  bladeParts.push(paint(new THREE.SphereGeometry(1.23,12,8).scale(1,1,1.26),0xdee3e3));
+  const rotorGeo=mergeGeometries(bladeParts);
+  const rotors=new THREE.InstancedMesh(rotorGeo,painted,turbines.length);
+  rotors.name='Wind turbine rotor';
   rotors.castShadow = true;
-  rotors.userData.collisionBoxes=Array.from({length:3},(_,i)=>({center:[0,BLADE/2+1.1,0],half:[.475,BLADE/2,.14],angle:i*Math.PI*2/3}));
-  rotors.userData.collisionBoxes.push({center:[0,0,0],half:[1,1,.75],angle:0});
+  rotors.userData.collisionBoxes=Array.from({length:3},(_,i)=>({center:[.21,BLADE/2+1.1,0],half:[.68,BLADE/2,.14],angle:i*Math.PI*2/3}));
+  rotors.userData.collisionBoxes.push({center:[0,0,0],half:[1.23,1.23,1.55],angle:0});
   group.add(rotors);
   const rotorAt = turbines.map((t, i) => ({
     x: t.x, y: t.h + TOW_H + 0.9, z: t.z, yaw: t.yaw,
@@ -434,7 +464,9 @@ export function createLandmarks(scene) {
     add(new THREE.BoxGeometry(7.4, 0.5, 5.6), concrete, 0, 0.25, 0);
     add(new THREE.BoxGeometry(4.6, 3.0, 3.4), brick, 0, 2.0, 0);
     add(new THREE.BoxGeometry(5.0, 0.24, 3.8), dark, 0, 3.62, 0);
-    add(new THREE.BoxGeometry(1.1, 2.0, 0.12), dark, 0.9, 1.5, 1.73);
+    add(mergeGeometries([new THREE.BoxGeometry(1.1,2,.12).translate(.9,1.5,1.73),
+      ...Array.from({length:6},(_,i)=>new THREE.BoxGeometry(1.25,.085,.18).translate(-1,1.8+i*.18,1.73))
+    ]),dark,0,0,0);
     add(mergeGeometries([
       new THREE.CylinderGeometry(0.09, 0.09, 2.9, 5).translate(-1.4, 4.85, 0),
       new THREE.CylinderGeometry(0.09, 0.09, 2.9, 5).translate(1.4, 4.85, 0),
@@ -467,7 +499,15 @@ export function createLandmarks(scene) {
   }
   if (pylons.length) {
     const pylonGeo = mergeGeometries([
-      new THREE.CylinderGeometry(0.30, 1.05, PYL_H, 4).translate(0, PYL_H / 2, 0),
+      // Four splayed rails and crossed steel braces share the original batch.
+      ...Array.from({length:4},(_,i)=>new THREE.BoxGeometry(.24,PYL_H,.24)
+        .rotateZ(.039).translate(.88,PYL_H/2,0).rotateY(i*Math.PI/2)),
+      ...Array.from({length:12},(_,i)=>{
+        const y=2+i%6*4,span=2.85-y*.08;
+        return new THREE.BoxGeometry(.14,Math.hypot(4,span),.14)
+          .rotateZ(Math.atan2(span,4)*(i%2?-1:1)).translate(0,y,0).rotateY(i<6?0:Math.PI/2);
+      }),
+      ...[-1,1].flatMap(s=>[.76,.9].map(f=>new THREE.CylinderGeometry(.24,.18,1,6).translate(s*(f===.76?3.2:2.2),PYL_H*f-.52,0))),
       new THREE.BoxGeometry(7.0, 0.34, 0.34).translate(0, PYL_H * 0.76, 0),
       new THREE.BoxGeometry(5.0, 0.30, 0.30).translate(0, PYL_H * 0.90, 0),
       new THREE.CylinderGeometry(1.5, 1.9, 0.8, 4).translate(0, 0.4, 0),
@@ -500,24 +540,16 @@ export function createLandmarks(scene) {
     // conductor: haze mixes a 1-2 px near-black stroke toward the sky colour, but a dark
     // stroke at half-haze is still a drawn line, and the grid read as crisp ink lines
     // along every distant ridge. A 3 cm wire is physically invisible beyond a couple of
-    // km — so the conductors dissolve entirely by ~3.4 km and the PYLONS carry the line
+    // km — so the conductors dissolve entirely by 2 km and the PYLONS carry the line
     // of the grid from there, which is exactly how a real one reads from the air.
     // The instance onBeforeCompile SHADOWS the prototype ATMO hook (the v8.93 trap), so
     // the shared uniforms are re-merged here or the fog chunk would read zeros.
-    // STEEL-GREY, NOT BLACK. The conductors were 0x353a42 — near-black thread — which is
-    // why they read as ink strokes drawn over the landscape at any range. A real conductor
-    // is bare aluminium over a steel core: pale silver-grey that catches the sky, lighter
-    // than most ground it crosses and barely darker than the sky it hangs against. The
-    // tint follows the time of day, so it goes warm at dusk and dim at night like the rest
-    // of the unlit paint.
-    // 0x9aa1a7, one notch under pure silver: a WebGL line is one pixel wide at every range,
-    // which is already far fatter than a real conductor at 500 m, so brightness is the only
-    // lever left — a full silver read as a bright cable against dark hillside at midday.
-    const wireMat = tintUnlit(new THREE.LineBasicMaterial({ color: 0x9aa1a7, transparent: true }));
+    // Avoid a full pixel of silver on distant slopes. Keep nearby cables visible.
+    const wireMat = tintUnlit(new THREE.LineBasicMaterial({ color: 0x747b80, transparent: true, depthWrite:false }));
     wireMat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, ATMO);
       shader.fragmentShader = shader.fragmentShader.replace('#include <fog_fragment>',
-        '#include <fog_fragment>\n  gl_FragColor.a *= 1.0 - smoothstep(1600.0, 3400.0, vFogDepth);');
+        '#include <fog_fragment>\n  gl_FragColor.a *= mix(.94,.28,smoothstep(80.,600.,vFogDepth)) * (1.-smoothstep(900.,2000.,vFogDepth));');
     };
     const wires = new THREE.LineSegments(wireGeo, wireMat);
     wires.frustumCulled = false;   // one object spanning the island; its bounds are the island
@@ -532,6 +564,7 @@ export function createLandmarks(scene) {
   // Reuse the existing infrastructure network, checking each ground leg separately.
   for(const run of trackRuns) for(let i=1;i<run.length;i++) serviceRoute(run[i-1],run[i]);
   addSiteDetails(group,[...turbines,...masts]);
+  const settlements=createSettlements(scene,[...pylons,...assetGroundStats.sites],assetGroundStats.routePoints);
   assetGroundStats.buildMs=performance.now()-buildStart;
   group.userData.assetGround=assetGroundStats;
   function update(time) {
@@ -561,7 +594,6 @@ export function createLandmarks(scene) {
   // frame rendered before the sim starts.
   update(0);
 
-  return { update, assetGround:assetGroundStats, mastCount: masts.length, turbineCount: turbines.length,
+  return { update, settlements, assetGround:assetGroundStats, mastCount: masts.length, turbineCount: turbines.length,
     pylonCount: pylons.length, gridLegs: legs, farmCount: farms.length };
 }
-

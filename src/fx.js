@@ -20,16 +20,72 @@ const COL_SPRAY = new THREE.Color(0xe4f1f4); // pale, water
 const COL_EXHAUST = new THREE.Color(0x4a4844); // dark, oily — engine smoke, not dust
 
 function makePuffTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,0.9)');
-  grad.addColorStop(0.45, 'rgba(255,255,255,0.42)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
+  const c=document.createElement('canvas');
+  c.width=c.height=128;
+  const g=c.getContext('2d');
+  // Soft lobes with smaller eddies around the rim, generated once.
+  for(let i=0;i<48;i++){
+    const a=2.4*i,r=Math.sqrt(i/48)*36,x=64+Math.cos(a)*r,y=64+Math.sin(a)*r;
+    const size=40-r*.64+7*Math.sin(i*17);
+    const grad=g.createRadialGradient(x,y,0,x,y,size);
+    grad.addColorStop(0,'rgba(255,255,255,.27)');
+    grad.addColorStop(.58,'rgba(255,255,255,.071)');
+    grad.addColorStop(1,'rgba(255,255,255,0)');
+    g.fillStyle=grad;g.fillRect(0,0,128,128);
+  }
+  // Feather the particle footprint and break up the dense centre.
+  const pixels=g.getImageData(0,0,128,128);
+  for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+    const i=4*(y*128+x)+3,d=Math.hypot(x-64,y-64)/64;
+    const folds=.73+.15*Math.sin(.28*x+Math.sin(y*.34)*2)*Math.cos(.22*y)
+      +.09*Math.sin(.72*y+.3*x)*Math.cos(.62*x);
+    pixels.data[i]*=folds*Math.exp(-d*d*3.4);
+  }
+  g.putImageData(pixels,0,0);
   return new THREE.CanvasTexture(c);
+}
+
+// A compact stream of billboards for each blend mode. World-space centres
+// keep fog correct and the camera-facing corners are expanded in view space.
+function puffBatch(group,tex,size,additive){
+  const geo=new THREE.InstancedBufferGeometry();
+  const quad=new THREE.PlaneGeometry(1,1);
+  geo.setIndex(quad.index);
+  for(const name in quad.attributes)geo.setAttribute(name,quad.attributes[name]);
+  const stream=(name,n)=>{
+    const attr=new THREE.InstancedBufferAttribute(new Float32Array(size*n),n);
+    geo.setAttribute(name,attr.setUsage(THREE.DynamicDrawUsage));
+    return attr;
+  };
+  const centre=stream('aCentre',3),scale=stream('aSize',2),rgba=stream('aTint',4);
+  const mat=new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,
+    blending:additive?THREE.AdditiveBlending:THREE.NormalBlending,toneMapped:!additive});
+  mat.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute vec3 aCentre; attribute vec2 aSize; attribute vec4 aTint; varying vec4 vTint;\n'+shader.vertexShader
+      .replace('#include <project_vertex>',`
+        vec4 mvPosition=modelViewMatrix*vec4(aCentre,1.);
+        mvPosition.xy+=mat2(aSize.x,aSize.y,-aSize.y,aSize.x)*position.xy;
+        gl_Position=projectionMatrix*mvPosition;
+        vTint=aTint;`);
+    shader.fragmentShader='varying vec4 vTint;\n'+shader.fragmentShader
+      .replace('#include <color_fragment>','diffuseColor*=vTint;');
+  };
+  const mesh=new THREE.Mesh(geo,mat);
+  mesh.name=additive?'Exhaust flames':'Dust, smoke and spray';
+  mesh.frustumCulled=false;mesh.visible=false;mesh.renderOrder=additive?6:5;group.add(mesh);
+  const pool=Array.from({length:size},()=>({visible:false,position:new THREE.Vector3(),
+    scale:new THREE.Vector3(),material:{rotation:0,opacity:0,color:additive?COL_FLAME:new THREE.Color()}}));
+  function upload(){
+    let n=0;
+    for(const s of pool)if(s.visible){
+      const p=s.position,{rotation:a,color:c,opacity:o}=s.material;
+      centre.setXYZ(n,p.x,p.y,p.z);scale.setXY(n,s.scale.x*Math.cos(a),s.scale.x*Math.sin(a));
+      rgba.setXYZW(n++,c.r,c.g,c.b,o);
+    }
+    mesh.visible=n>0;geo.instanceCount=n;
+    if(n)centre.needsUpdate=scale.needsUpdate=rgba.needsUpdate=true;
+  }
+  return {pool,upload};
 }
 
 export function createFX(scene) {
@@ -38,7 +94,11 @@ export function createFX(scene) {
   const group = new THREE.Group();
   scene.add(group);
 
-  const sprites = [];
+  const mist=puffBatch(group,tex,POOL,false),fire=puffBatch(group,tex,FLAME_POOL,true);
+  const sprites=mist.pool;
+  const gravity=new Float32Array(POOL);
+  const powder=new THREE.Color(0xe4e9ef),splinters=new THREE.Color(0x9f8964);
+  let smokeTime=0,smokeAcc=0;
   const age = new Float32Array(POOL);
   const life = new Float32Array(POOL); // -1 = free slot
   const vel = new Float32Array(POOL * 3);
@@ -54,7 +114,7 @@ export function createFX(scene) {
   const p = new THREE.Vector3();   // scratch: exhaust spawn point, body -> world
 
   // --- flame pool: additive, tiny, gone in a tenth of a second
-  const flames = [];
+  const flames = fire.pool;
   const flAge = new Float32Array(FLAME_POOL);
   const flLife = new Float32Array(FLAME_POOL);   // -1 = free
   const flVel = new Float32Array(FLAME_POOL * 3);
@@ -63,31 +123,7 @@ export function createFX(scene) {
   const flOp = new Float32Array(FLAME_POOL);
   let flCursor = 0;
 
-  for (let i = 0; i < POOL; i++) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, transparent: true, depthWrite: false, opacity: 0,
-    }));
-    s.visible = false;
-    s.renderOrder = 5; // above terrain/water/clouds
-    group.add(s);
-    sprites.push(s);
-    life[i] = -1;
-  }
-
-  for (let i = 0; i < FLAME_POOL; i++) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, transparent: true, depthWrite: false, opacity: 0,
-      blending: THREE.AdditiveBlending, color: COL_FLAME,
-      // not tone mapped, like the sun sprite and the beacon: flame should sit at the top of
-      // the range and bloom, not be pulled back down the ACES curve with the landscape
-      toneMapped: false,
-    }));
-    s.visible = false;
-    s.renderOrder = 6;   // above the smoke, so it is never dimmed by its own exhaust
-    group.add(s);
-    flames.push(s);
-    flLife[i] = -1;
-  }
+  life.fill(-1);flLife.fill(-1);
 
   function spawnFlame(x, y, z, opac, size0, size1, dur, vx, vy, vz) {
     const i = flCursor;
@@ -112,13 +148,7 @@ export function createFX(scene) {
     cursor = (cursor + 1) % POOL; // steal oldest slot when the pool is full
     const s = sprites[i];
     s.position.set(x, y, z);
-    // TINTED AT SPAWN. A SpriteMaterial is unlit, so dust, spray and exhaust smoke were all
-    // drawing their midday colours at every hour — grey-white spray kicking up under a red
-    // sunset. Applied once per puff rather than per frame because there are 200 of these,
-    // each with its own material; a puff lives a second or two, which is far shorter than
-    // any part of the cycle, so it cannot drift far from the light it was born in.
-    // Flame is deliberately NOT here: it is its own light source, and the same treatment
-    // would have a fire turn blue at dusk.
+    gravity[i]=0;
     s.material.color.copy(color).multiply(SURFACE_TINT);
     s.material.rotation = Math.random() * Math.PI * 2;
     s.scale.set(size0, size0, 1);
@@ -154,11 +184,12 @@ export function createFX(scene) {
   //
   // The small constants that survive are there so a narrow contact still makes a plume rather
   // than a point: dust spreads wider than the object dragging through it, just not by 16x.
-  function touchdown(pos, groundType, sink, rad = 1.6) {
+  function touchdown(pos, groundType, sink, rad = 1.6, atSurface=false, fragment=false) {
     const k = Math.min(1, Math.max(0, sink) / 6); // 6 m/s sink = max drama
-    const color = groundType === 'grass' ? COL_DUST : groundType === 'water' ? COL_SPRAY : COL_SMOKE;
+    const color=groundType==='grass'?(pos.y>660?powder:COL_DUST):
+      groundType==='wood'?splinters:groundType==='water'?COL_SPRAY:COL_SMOKE;
     // a wider contact disturbs more ground, so it throws more puffs — but not many more
-    const n = Math.round(6 + k * 5 + Math.min(7, rad * 1.3));
+    const n = fragment?3:Math.round(6 + k * 5 + Math.min(7, rad * 1.3));
     const s0 = 0.35 + rad * 0.30;                  // puff diameter at birth, from the contact
     for (let i = 0; i < n; i++) {
       // evenly spaced around the ring, jittered — clumps left bald patches on one side
@@ -166,10 +197,10 @@ export function createFX(scene) {
       const r = rad * 0.55 + Math.random() * (rad * 0.9 + 1.1);
       const out = (1.4 + Math.random() * 1.8) * (0.55 + rad * 0.2);
       spawn(
-        pos.x + Math.cos(a) * r, pos.y - 1.2 + Math.random() * 0.6, pos.z + Math.sin(a) * r,
-        color, 0.42 + k * 0.18,
-        s0 * (0.85 + Math.random() * 0.3), s0 * (2.6 + k * 1.6),
-        1 + Math.random() * 0.4,
+        pos.x + Math.cos(a) * r, pos.y - (atSurface?0:1.2) + Math.random() * 0.6, pos.z + Math.sin(a) * r,
+        color, fragment?.27:.45+k*.18,
+        s0 * (1.1 + Math.random() * .8), s0 * (4.6 + k * 2.6),
+        1.45 + Math.random() * 0.65,
         Math.cos(a) * out, 0.5 + Math.random() * 1.2, Math.sin(a) * out,
       );
     }
@@ -260,14 +291,25 @@ export function createFX(scene) {
       }
     } else { odAcc = 0; flAcc = 0; }
 
+    if(smokeTime>0 && phys.crashed){
+      smokeTime=Math.max(0,smokeTime-dt);
+      smokeAcc+=dt*8;
+      while(smokeAcc>=1){
+        smokeAcc--;
+        const s=phys.surfaceAt(phys.pos.x,phys.pos.z);
+        if(s.type==='water'){smokeTime=0;break;}
+        spawn(phys.pos.x,phys.pos.y+.56,phys.pos.z,COL_EXHAUST,.34*Math.min(1,smokeTime),
+          .6,4.7,2.1,1.1+Math.random(),2.3+Math.random(),-.5);
+      }
+    }
     if (phys.grounded && phys.speed > 8) {
-      emitAcc += dt * (1 + Math.min(1, (phys.speed - 8) / 32)); // 1-2 puffs/sec
+      emitAcc += dt * (phys.crashed?Math.min(26,phys.speed*.6):1 + Math.min(1, (phys.speed - 8) / 32)); // 1-2 puffs/sec
       while (emitAcc >= 1) {
         emitAcc -= 1;
         const rwy = phys.onRunwaySurface;
         spawn(
           phys.pos.x + (Math.random() - 0.5) * 1.5,
-          phys.pos.y - 1.5,
+          Math.max(0,phys.surfaceAt(phys.pos.x,phys.pos.z).h)+.26,
           phys.pos.z + (Math.random() - 0.5) * 1.5,
           rwy ? COL_SMOKE : COL_DUST,
           rwy ? 0.16 : 0.4,
@@ -292,7 +334,7 @@ export function createFX(scene) {
       const drag = Math.max(0, 1 - dt * 1.6);
       vel[i * 3] *= drag;
       vel[i * 3 + 2] *= drag;
-      vel[i * 3 + 1] = vel[i * 3 + 1] * drag + dt * 0.5; // buoyant drift as it thins
+      vel[i*3+1]=gravity[i]?vel[i*3+1]-dt*gravity[i]:vel[i*3+1]*drag+dt*.5;
       s.position.x += vel[i * 3] * dt;
       s.position.y += vel[i * 3 + 1] * dt;
       s.position.z += vel[i * 3 + 2] * dt;
@@ -324,12 +366,33 @@ export function createFX(scene) {
       const u = 1 - t;
       s.material.opacity = flOp[i] * u * u;
     }
+    mist.upload();fire.upload();
   }
 
   function impact(contact, severity) {
     if (!contact || contact.gap > 1.5) return;
     crashFX.impact(contact,severity);
-    touchdown(contact.point.clone().add(new THREE.Vector3(0,1.2,0)),contact.type,Math.min(8,severity*.3),.65);
+    const v=contact.velocity,p=contact.point,water=contact.type==='water';
+    const k=Math.min(1,severity/30);
+    touchdown(p,contact.type,Math.min(8,severity*.3),.65+k,true);
+    if(water){
+      // A fan of ballistic droplets above a low layer of drifting mist.
+      for(let i=0;i<12+26*k;i++){
+        const a=i*2.4,r=2+Math.random()*(3+k*7),rise=2+Math.random()*(4+k*9);
+        const j=cursor,carry=.07+Math.random()*.22;
+        spawn(p.x,.16,p.z,COL_SPRAY,.75,.44+Math.random()*.86,2.7+k*2.7,2*rise/9.81,
+          Math.cos(a)*r+v.x*carry,rise,Math.sin(a)*r+v.z*carry);
+        gravity[j]=9.81;
+      }
+    }else if(severity>13)smokeTime=Math.max(smokeTime,1.4+3.8*k);
   }
-  return { touchdown, update, impact, crashStats: crashFX.stats, resetCrash: crashFX.reset };
+  function reset(){
+    crashFX.reset();
+    smokeTime=smokeAcc=emitAcc=washAcc=odAcc=flAcc=0;
+    life.fill(-1);flLife.fill(-1);
+    for(const s of sprites)s.visible=false;
+    for(const s of flames)s.visible=false;
+    mist.upload();fire.upload();
+  }
+  return { touchdown, update, impact, crashStats: crashFX.stats, resetCrash: reset };
 }

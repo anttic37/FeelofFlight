@@ -309,10 +309,129 @@ function updateTips(plane) {
   }
 }
 
+// Keep detail fixed to the rest mesh as the wings flex. Torn fragments have
+// their own local coordinate system and keep just the original baked maps.
+function dressSkin(m) {
+  const body=m.name.includes('Fuselage'), wing=m.name.includes('Wing');
+  const fin=m.name.includes('Fin'), stabilizer=m.name.includes('Stabilizer');
+  const compile=m.onBeforeCompile;
+  m.defaultAttributeValues={skinPoint:[0,0,0]};
+  m.customProgramCacheKey=()=> 'skin-2-'+m.name;
+  m.onBeforeCompile=(shader,renderer)=>{
+    compile.call(m,shader,renderer);
+    shader.vertexShader='attribute vec3 skinPoint; varying vec3 vSkin;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvSkin=skinPoint;');
+    shader.fragmentShader=`
+      varying vec3 vSkin;
+      uniform vec3 uAtmSunDir;
+      float sheetHash(vec2 p){
+        vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
+        q+=dot(q,q.yzx+33.33);
+        return fract((q.x+q.y)*q.z);
+      }
+      float sheetNoise(vec2 p){
+        vec2 i=floor(p),f=fract(p);
+        f=f*f*(3.-2.*f);
+        return mix(mix(sheetHash(i),sheetHash(i+vec2(1,0)),f.x),
+                   mix(sheetHash(i+vec2(0,1)),sheetHash(i+1.),f.x),f.y);
+      }
+    `+shader.fragmentShader
+      .replace('#include <color_fragment>',`#include <color_fragment>
+        float wear=0.,trimPaint=0.,change=0.,scuff=0.,grain=0.,silver=0.;
+        vec3 s=vSkin;
+        float x=abs(s.x),y=s.y,z=s.z;
+        float px=max(.0004,length(fwidth(s))*.56);
+        float detail=1.-smoothstep(.032,.13,px);
+        if(dot(s,s)>.001){
+          vec2 uv=${body?'vec2(y,z+.04*y)':fin?'vec2(y,z)':stabilizer?'vec2(x,y-.22*x)':'vec2(x,y-.061*x)'};
+          vec2 panel=uv/vec2(${body?'.59,.46':fin?'.42,.39':stabilizer?'.46,.44':'.67,.68'});
+          vec2 id=floor(panel);
+          vec2 d=abs(fract(panel+.5)-.5);
+          float seam=min(d.x,d.y)*.55;
+          float joint=1.-smoothstep(.001,.0035+px,seam);
+          vec2 pitch=abs(fract(uv/.063+.5)-.5)*.063;
+          float rivet=length(vec2(abs(seam-.016),d.x<d.y?pitch.y:pitch.x));
+          float pin=(1.-smoothstep(.002,.006+px*.4,rivet))*(1.-smoothstep(.007,.023,px));
+          float alloy=fract(sin(dot(id,vec2(23.17,67.31)))*4723.97)-.5;
+          silver=smoothstep(.15,.44,diffuseColor.g);
+          float cut=joint*min(.30,.0032/px)+pin*.37;
+          vec2 brush=${body?'uv':'uv.yx'};
+          grain=(sheetNoise(brush*vec2(7.,155.))-.5)*(1.-smoothstep(.002,.012,px));
+          scuff=(sheetNoise(uv*8.)-.5)*.67+(sheetNoise(brush*vec2(3.,43.))-.5)*detail;
+          change=(alloy*.135+scuff*.093+grain*.12)*silver;
+          diffuseColor.rgb*=1.+change-detail*cut*(.45+.55*silver);
+          ${body?`
+          // A tapered exhaust stain downstream of the six outlets.
+          float run=max(y+3.46,0.);
+          float streak=(z+.218-.041*run)/(.075+.071*run);
+          wear=exp(-streak*streak)*smoothstep(-3.48,-2.62,y)*(1.-smoothstep(-2.2,-.25,y))*smoothstep(.27,.44,x);
+          diffuseColor.rgb*=1.-wear*vec3(.53,.58,.64);
+          float band=abs(y-3.05);
+          trimPaint=1.-smoothstep(.108,.11+px,band);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.014,.032,.077),trimPaint);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.94,.51,.035),trimPaint*smoothstep(.063,.075+px,band));
+          `:wing?`
+          wear=(1.-smoothstep(.86,1.52,x))*smoothstep(-1.75,-1.,y);
+          diffuseColor.rgb*=1.-.24*wear;
+          // Flush inspection covers and yellow identification tips.
+          float port=length(vec2(x-1.48,y+1.52));
+          float rim=1.-smoothstep(.003,.01+px,abs(port-.095));
+          diffuseColor.rgb*=1.-detail*(rim*.52+.16*(1.-smoothstep(.08,.095,port)));
+          trimPaint=smoothstep(5.33,5.34+px,x);
+          diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.012,.029,.064),vec3(.97,.53,.041),smoothstep(5.395,5.4+px,x)),trimPaint);
+          `:fin?`
+          trimPaint=1.-smoothstep(-1.85,-1.835+px,z);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.92,.49,.032),trimPaint);
+          `:''}
+        }`)
+      .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
+        float bare=silver*smoothstep(.09,.45,metalnessFactor)*(1.-trimPaint);
+        roughnessFactor=mix(roughnessFactor,${body?'.108':'.178'}+roughnessFactor*.25-change*.65,bare);
+        roughnessFactor=clamp(roughnessFactor+.21*wear+.10*trimPaint,.118,1.);
+        metalnessFactor=mix(metalnessFactor,.961,bare)*(1.-.76*trimPaint-.26*wear);`)
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        // Slight waviness in rolled sheet, fixed to the airframe.
+        normal=normalize(normal+bare*detail*vec3(scuff*.019,grain*.026+change*.09,0.));`)
+      .replace('#include <lights_fragment_maps>',`#include <lights_fragment_maps>
+        #if defined(USE_ENVMAP) && defined(USE_FOG)
+          // The environment bake is an empty sky dome. Give the metal a
+          // ground hemisphere, soft cloud reflections and a live solar halo
+          // without rendering another camera or adding a second sun disc.
+          vec3 ray=inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);
+          float facing=max(0.,dot(ray,uAtmSunDir));
+          float blur=material.roughness;
+          float sky=smoothstep(-.12-blur*.31,.07+blur*.25,ray.y);
+          vec2 dir=ray.xz/(.37+max(.0,ray.y));
+          float cloud=sheetNoise(dir*3.1)+.46*sheetNoise(dir*8.6+9.);
+          float billow=smoothstep(.64-blur*.38,1.02+blur*.31,cloud);
+          vec3 light=mix(uAtmHazeAway,uAtmHazeToward,facing*facing);
+          vec3 horizon=light*(.47+1.39*billow+1.86*exp(-abs(ray.y)*8.));
+          vec3 reflected=mix(light*vec3(.2,.24,.25)*(.64+.6*cloud),horizon,sky);
+          reflected+=uAtmGlow*pow(facing,31.)*uAtmSunPower*1.72;
+          radiance=mix(radiance,reflected,bare*(.87-.42*wear));
+        #endif`);
+  };
+}
+
 export async function loadPlane(
   url = new URL('../assets/mustang/P51D_Mustang.glb', import.meta.url), onProgress,
 ) {
   const plane = await loadAsset(url, onProgress);
+  // Keep the baked panel maps readable at the grazing angle of the chase view.
+  const skins = new Set();
+  plane.group.traverse(node => {
+    const m=node.material;
+    if (!node.isMesh || !m || !/^P51D_0[12346]_/.test(m.name)) return;
+    node.geometry.setAttribute('skinPoint',node.geometry.attributes.position);
+    if(skins.has(m))return;
+    skins.add(m);
+    dressSkin(m);
+    if(m.normalMap)m.normalScale.multiplyScalar(1.38);
+    if (m.map) m.map.anisotropy=8;
+    if (m.normalMap) m.normalMap.anisotropy=4;
+    if (m.roughnessMap) m.roughness*=.88;
+    if (m.metalnessMap) m.metalness*=.91;
+  });
   normalizeTailwheelRollingGeometry(plane);
   installAssemblies(plane);
   installCollisionParts(plane);

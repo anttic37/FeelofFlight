@@ -85,7 +85,7 @@ const _p3 = [0, 0, 0];
 // coarse = true skips the relief probe (the synchronous startup shell budget).
 // pgx/pgz/prel: probe values supplied by the caller (bakeTile's lattice); when omitted
 // and not coarse, the probe is evaluated here per-vertex.
-export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, prel, coast = true) {
+export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, prel, coast = true, masks, offset=0) {
   const jit = noise2(x * 0.02, z * 0.02);
   const patch = noise2(x * 0.0035 + 40.7, z * 0.0035 + 9.2); // big vegetation patches
   biomeWeights(x, z);
@@ -275,6 +275,12 @@ export function terrainColor(x, z, h, normalY, out, coarse = false, pgx, pgz, pr
   const snowShift = Math.max(-30, Math.min(45, _rel * 600));
   const cover = smooth(snowline - 26 - snowShift, snowline + 40 - snowShift, h)
               * shed * (0.90 + 0.10 * ruffle);
+  if(masks){
+    masks[offset]=Math.round(255*landCover.farm);
+    masks[offset+1]=Math.round(255*landCover.marsh);
+    masks[offset+2]=Math.round(255*cover);
+    masks[offset+3]=Math.round(255*smooth(-.065,.09,_rel));
+  }
   if (cover > 0.004) {
     // deep snow is whiter; the thin fringe keeps more of the ground under it
     set2(cSnow); lerp2(cRockD, (1 - cover) * 0.5);

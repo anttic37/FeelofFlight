@@ -92,7 +92,11 @@ export class HUD {
   // sky is daynight's state: the panel is lit by it, so the instruments belong to the same
   // time of day as everything out the window
   update(phys, input, sky) {
-    this.stall.style.display = phys.stalled ? 'block' : 'none';
+    const stall = !phys.crashed && phys.stalled;
+    if (stall !== this._stallOn) {
+      this._stallOn = stall;
+      this.stall.style.display = stall ? 'block' : 'none';
+    }
     const vy = phys.vel.y;
 
     // north = -Z, heading increases N -> E per contract convention
@@ -107,7 +111,7 @@ export class HUD {
     att.pitchDeg = Math.asin(Math.max(-1, Math.min(1, _fwd.y))) * 180 / Math.PI;
     att.bank = Math.atan2(_right.y, _up.y);
     att.hdg = hdgRad;
-    this.gauges.update(phys, input, att, sky);
+    if (!this.clean) this.gauges.update(phys, input, att, sky);
 
     const gt = phys.gearTransit;
     const gs = (gt > 0.02 && gt < 0.98) ? 'transit' : (phys.gearDown ? 'down' : 'up');
@@ -120,7 +124,7 @@ export class HUD {
     const bk = !!(input && input.brake);
     if (bk !== this._brakeOn) { this._brakeOn = bk; this.brakeChip.className = bk ? 'chip on' : 'chip'; }
 
-    const warn = !phys.gearDown && phys.altitude < 90 && phys.speed < 45 && vy < 0;
+    const warn = !phys.crashed && !phys.grounded && !phys.gearDown && phys.speed < 45 && vy < 0 && phys.altitude < 90;
     if (warn !== this._gearWarnOn) { this._gearWarnOn = warn; this.gearWarn.style.display = warn ? 'block' : 'none'; }
 
     // flaps chip: dim UP / amber 1 / amber 2, blinking while between detents
@@ -137,14 +141,21 @@ export class HUD {
     // overspeed banner (small hysteresis vs flicker); the ASI needle and its
     // digital window turn red on their own inside the gauge panel
     const ov = phys.overspeed ?? 0;
-    const oOn = this._overspdOn ? ov > 0.12 : ov > 0.15;
+    const oOn = !phys.crashed && (this._overspdOn ? ov > 0.12 : ov > 0.15);
     if (oOn !== this._overspdOn) {
       this._overspdOn = oOn;
       this.overspd.style.display = oOn ? 'block' : 'none';
     }
 
     this._updateVignette(phys.gLoad);
-    this._drawMap(phys, hdgRad);
+    // At island scale even 100 m/s moves under one backing pixel in 50 ms.
+    if (!this.clean && (this._pt >= (this._nextMap || 0) ||
+        Math.abs(phys.pos.x-this._mapX)+Math.abs(phys.pos.z-this._mapZ)>30)) {
+      this._drawMap(phys, hdgRad);
+      this._nextMap = this._pt + 50;
+      this._mapX = phys.pos.x;
+      this._mapZ = phys.pos.z;
+    }
   }
 
   // grey-out toward high positive g, red-out below -0.8 g; wall-clock smoothed

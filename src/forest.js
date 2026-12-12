@@ -1,4 +1,4 @@
-import {groundWearAt,assetGroundVersion} from './asset-ground.js';
+import {groundWearAt,assetGroundVersion,groundChanged} from './asset-ground.js';
 import {indexExact} from './index-exact.js';
 import {recordWoodland,flushWoodland,woodlandStats} from './woodland-coverage.js';
 import * as THREE from 'three';
@@ -7,21 +7,48 @@ import {getTerrainSeed} from './heightcore.js';
 import {ATMO} from './atmosphere.js';
 
 const SIZE=320,RADIUS=1780,MAX_CHUNKS=112;
-function geometry(pine){
+function geometry(pine,far=false){
  const pieces=[];
  function add(g,color,x,y,z,sx=1,sy=1,sz=1){
   g=g.index?g.toNonIndexed():g;g.scale(sx,sy,sz);g.translate(x,y,z);
   const c=new THREE.Color(color),data=new Float32Array(g.attributes.position.count*3);
-  for(let i=0;i<data.length;i+=3){data[i]=c.r;data[i+1]=c.g;data[i+2]=c.b;}
+  const pos=g.attributes.position;
+  for(let i=0;i<pos.count;i++){
+   const h=Math.min(1,pos.getY(i)/12.5);
+   const x0=pos.getX(i),z0=pos.getZ(i);
+   const variation=Math.sin(x0*3+z0*7+pos.getY(i)*5);
+   if(y>5){
+    const r=1+variation*.135;
+    pos.setXYZ(i,x+(x0-x)*r,pos.getY(i)+variation*.42,z+(z0-z)*r);
+   }
+   const radial=Math.hypot(x0-x,z0-z);
+   const inner=pine && y===0 ? Math.min(1,radial/(4-2.7*h)):1;
+   const crown=(.6+1.02*h*h+.19*variation)*(.55+.45*inner);
+   data[i*3]=c.r*crown*(.88+.42*h);data[i*3+1]=c.g*crown;data[i*3+2]=c.b*(.85+.36*h);
+  }
   g.setAttribute('color',new THREE.BufferAttribute(data,3));g.deleteAttribute('uv');pieces.push(g);
  }
- add(new THREE.CylinderGeometry(.13,.24,7,5),0x665943,0,3.5,0);
- if(pine){
-  const vertices=[],indices=[],radii=[1.7,3.5,2.8,3.1,2.35,2.55,1.85,1.95,1.15,1.25,.55,.08],sides=11;
+ add(new THREE.CylinderGeometry(.13,.27,8,far?3:5),0x665943,0,3,0);
+ if(!far && !pine)for(let i=0;i<4;i++){
+  const a=i*2.4;
+  add(new THREE.CylinderGeometry(.065,.19,3.9,4,1,true).rotateZ(.69).rotateY(a),
+   0x665339,-1.19*Math.cos(a),4.52+i*.48,1.19*Math.sin(a));
+ }
+ if(far){
+  if(pine){
+   add(new THREE.ConeGeometry(4,8,7),0x40583d,0,6.6,0);
+   add(new THREE.ConeGeometry(2.65,7,7),0x435f40,0,9,0);
+  }else{
+   add(new THREE.IcosahedronGeometry(1,0),0x506c43,0,8.5,0,4.8,4.3,4);
+   add(new THREE.IcosahedronGeometry(1,0),0x597346,.7,10,.4,3.3,3,3.1);
+  }
+ }else if(pine){
+  const vertices=[],indices=[],radii=[1.4,3.45,2.1,3.15,1.72,2.75,1.3,2.1,.9,1.38,.49,.08],sides=11;
   for(let row=0;row<radii.length;row++)for(let side=0;side<sides;side++){
    const angle=side/sides*Math.PI*2+Math.sin(row*2.3)*.12;
-   const jitter=Math.sin(side*13.71+row*7.93),radius=radii[row]*(1+jitter*.19);
-   vertices.push(Math.cos(angle)*radius+Math.sin(row)*.17,2.6+row*.88+jitter*.24,Math.sin(angle)*radius);
+   const jitter=Math.sin(side*13.71+row*7.93),radius=radii[row]*(1+jitter*.23);
+   const droop=row%2 && row<11 ? -.39-.41*jitter : .15*jitter;
+   vertices.push(Math.cos(angle)*radius+Math.sin(row)*.17,2.6+row*.88+droop,Math.sin(angle)*radius);
    if(row<radii.length-1){const a=row*sides+side,b=row*sides+(side+1)%sides;indices.push(a,a+sides,b,b,a+sides,b+sides);}
   }
   const bottom=vertices.length/3;vertices.push(0,2.5,0);
@@ -29,17 +56,99 @@ function geometry(pine){
   for(let side=0;side<sides;side++){indices.push(side,(side+1)%sides,bottom);const a=(radii.length-1)*sides+side,b=(radii.length-1)*sides+(side+1)%sides;indices.push(a,top,b);}
   const crown=new THREE.BufferGeometry();crown.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));crown.setIndex(indices);crown.computeVertexNormals();
   add(crown,0x40583d,0,0,0,1.2,1,1.2);
+  for(let i=0;i<11;i++){
+   const a=i*2.4,r=3.12-i*.2;
+   const bough=new THREE.ConeGeometry(r*.43,r*1.03,5).rotateZ(.86).rotateY(-a);
+   add(bough,i%2?0x405838:0x516a42,Math.cos(a)*r,3.6+i*.63,Math.sin(a)*r);
+  }
  }else{
   add(new THREE.IcosahedronGeometry(1,1),0x49643e,-1.4,7.8,.2,3.2,3.0,3.1);
   add(new THREE.IcosahedronGeometry(1,1),0x526c41,1.4,8.7,-.5,3.2,3.2,3.0);
   add(new THREE.IcosahedronGeometry(1,1),0x5c7647,.1,10.1,.6,2.7,2.5,2.8);
+  for(let i=0;i<8;i++){
+   const a=i*2.4,r=3.1-i*.17;
+   add(new THREE.IcosahedronGeometry(1,0),i%2?0x567344:0x48653c,
+    Math.cos(a)*r,6.1+i*.7,Math.sin(a)*r,1.75,1.6,1.65);
+  }
  }
  const merged=mergeGeometries(pieces);for(const p of pieces)p.dispose();const indexed=indexExact(merged);merged.dispose();return indexed;
+}
+// One reusable patch per type. Local +Y follows the slope, each patch is
+// rooted below the surface and fades by distance in the vertex shader.
+function groundPatch(kind){
+ const pieces=[];
+ function part(g,x,y,z,sx,sy,sz){
+  g=g.index?g.toNonIndexed():g;
+  g.scale(sx,sy,sz);g.translate(x,y,z);g.deleteAttribute('uv');
+  const pos=g.attributes.position,colors=new Float32Array(pos.count*3);
+  for(let i=0;i<pos.count;i++){
+   const t=Math.max(0,Math.min(1,pos.getY(i)/sy));
+   if(kind===2){
+    const u=pos.getX(i)-x,v=pos.getZ(i)-z;
+    pos.setY(i,Math.min(pos.getY(i),sy*.63)+.14*u-.12*v);
+   }
+   const light=.38+.84*t+.13*Math.cos(x*7+z)+.12*Math.sin(pos.getX(i)*7+pos.getZ(i)*3);
+   colors.set([light*(.9+.2*t),light,light*.93],3*i);
+  }
+  if(kind===2)g.computeVertexNormals();
+  g.setAttribute('color',new THREE.BufferAttribute(colors,3));pieces.push(g);
+ }
+ if(kind===4){
+  part(new THREE.CylinderGeometry(.025,.092,1.34,4).rotateX(-1.11),-1.11,.41,-.57,1,1,1);
+  part(new THREE.CylinderGeometry(.02,.07,.79,4).rotateZ(.72),-1.86,.45,0,1,1,1);
+  // Deadwood sits in the same tangent plane as the surrounding undergrowth.
+  part(new THREE.CylinderGeometry(.13,.25,5.4,7).rotateZ(Math.PI/2),0,.15,0,1,1,1);
+  part(new THREE.CylinderGeometry(.035,.105,1.15,5).rotateX(.9),.67,.43,.42,1,1,1);
+ }
+ for(let i=0;i<(kind===0?36:kind===3?28:kind===4?0:7);i++){
+  const a=i*2.4,r=Math.sqrt(i)*(kind===0 ? .52 : .68);
+  const x=r*Math.cos(a),z=r*Math.sin(a),s=.78+.24*Math.cos(i*13.8)-r*.14;
+  if(kind===0){
+   const tuft=new THREE.ConeGeometry(1,1,4,1,true).rotateY(a);
+   const p=tuft.attributes.position;
+   for(let j=0;j<p.count;j++)if(p.getY(j)>0)p.setX(j,.6*Math.sin(a*5));
+   part(tuft,x,s*.28,z,s*.25,s*.88,s*.25);
+  }else if(kind===3){
+   const stalk=.65+s*.72+.25*Math.sin(i*17);
+   // Pairs of arching reed leaves with a broad base and narrow, bent tips.
+   for(const side of [-1,1]){
+    const blade=new THREE.BufferGeometry();
+    blade.setAttribute('position',new THREE.Float32BufferAttribute([
+      -.06,-.12,0,.06,-.12,0,-.045,.56,.05,.045,.56,.05,.06,.95,.31
+    ],3));
+    blade.setIndex([0,1,2,2,1,3,2,3,4,2,1,0,3,1,2,4,3,2]);
+    blade.setAttribute('normal',new THREE.Float32BufferAttribute([
+      0,.72,.69,0,.72,.69,0,.82,.57,0,.82,.57,0,1,0
+    ],3));
+    blade.rotateY(a+side*1.52);
+    part(blade,x*.78,0,z*.78,1,stalk*(side<0?.69:1),1);
+   }
+  }else if(kind===1){
+   part(new THREE.IcosahedronGeometry(1,0),x,s*.39,z,s*1.14,s*.95,s);
+  }else{
+   part(new THREE.IcosahedronGeometry(1,0).rotateY(a),x,0,z,s*1.3,s*.77,s*.91);
+  }
+ }
+ const merged=mergeGeometries(pieces);
+ for(const p of pieces)p.dispose();
+ return merged;
 }
 export function createForest(scene,renderer){
  const off=new URLSearchParams(location.search).get('trees')==='0';
  const chunks=new Map(),pending=new Set(),queue=[],geometries=[geometry(false),geometry(true)];
  const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+ const distant=[geometry(false,true),geometry(true,true)];
+ const patches=[0,1,2,3,4,5].map(groundPatch);
+ const palette=[[0x798243,0xb6a261],[0x3e562e,0x768343],[0x635f55,0x989077],
+   [0x6a6d2d,0xc0a354],[0x554330,0x8c785a],[0x555861,0xabadb1]]
+   .map(pair=>pair.map(c=>new THREE.Color(c)));
+ const groundMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+ groundMat.onBeforeCompile=shader=>{
+  Object.assign(shader.uniforms,ATMO);
+  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    float patchRange=length((modelViewMatrix*instanceMatrix[3]).xyz);
+    transformed*=1.-smoothstep(185.,420.,patchRange);`);
+ };
  // Collapse only the distant silhouettes within haze, avoiding alpha sorting or
  // a transparent full-screen forest pass. Roots stay attached to the ground.
  material.onBeforeCompile=shader=>{
@@ -49,48 +158,113 @@ export function createForest(scene,renderer){
     float range=distance(root.xz,cameraPosition.xz);
     transformed*=1.-smoothstep(1320.,1660.,range);`);
  };
- material.customProgramCacheKey=()=> 'clustered-forest-v1';
+ material.customProgramCacheKey=()=> 'clustered-forest-v2';
  const worker=off?null:new Worker(new URL('./forest-worker.js',import.meta.url),{type:'module'});
  let focus=new THREE.Vector3(),loaded=0,failed=0,disposed=false;
- let lastX=NaN,lastZ=NaN,scheduleDirty=true,groundVersion=assetGroundVersion;
+ let lastX=NaN,lastY=NaN,lastZ=NaN,scheduleDirty=true,groundVersion=assetGroundVersion;
+ const tilt=new THREE.Quaternion(),up=new THREE.Vector3(0,1,0),normal=new THREE.Vector3();
+ function makeGround(points){
+  // This is a separate visual group so small plants never get tree colliders.
+  const group=new THREE.Group();group.name='Meadow, undergrowth and scree';
+  for(let kind=0;kind<patches.length;kind++){
+   let count=0;
+   for(let i=0;i<points.length;i+=9)if(points[i+6]===kind)count++;
+   if(!count)continue;
+   const mesh=new THREE.InstancedMesh(patches[kind],groundMat,count);
+   let n=0;
+   for(let i=0;i<points.length;i+=9){
+    if(points[i+6]!==kind||groundWearAt(points[i],points[i+2])>.08)continue;
+    position.fromArray(points,i);
+    const size=points[i+3];
+    normal.set(-points[i+7],1,-points[i+8]).normalize();
+    tilt.setFromUnitVectors(up,normal);
+    rotation.setFromAxisAngle(up,points[i+4]).premultiply(tilt);
+    scale.setScalar(size);
+    mesh.setMatrixAt(n,matrix.compose(position,rotation,scale));
+    mesh.setColorAt(n++,color.lerpColors(...palette[kind],points[i+5]));
+   }
+   mesh.count=n;mesh.receiveShadow=true;mesh.matrixAutoUpdate=false;
+   mesh.userData.kind=kind;
+   if(n)group.add(mesh);else mesh.dispose();
+  }
+  scene.add(group);return group;
+ }
+ function detail(group,range){
+  const data=group.userData;
+  const far=range>(data.far?780:900);
+  for(const m of group.children){
+   m.castShadow=range<430;
+   if(data.far!==far)m.geometry=(far?distant:geometries)[m.userData.species];
+  }
+  data.far=far;
+  const near=range<660 && focus.y<data.maxGround+430;
+  if(!data.cover&&data.ground.length&&near)data.cover=makeGround(data.ground);
+  if(data.cover){
+   data.cover.visible=near;
+   // Only solid clumps within the shadow map. Grass fades too early to cast.
+   for(const m of data.cover.children)m.castShadow=m.userData.kind!==0&&range<385;
+  }
+ }
  const matrix=new THREE.Matrix4(),position=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3(),color=new THREE.Color();
  if(worker){
   worker.postMessage({type:'seed',seed:getTerrainSeed()});
-  worker.onmessage=({data})=>{scheduleDirty=true;pending.delete(data.key);if(data.error){failed++;console.warn('Forest chunk:',data.error);return;}recordWoodland(data.key,data.trees);queue.push(data);};
+  worker.onmessage=({data})=>{scheduleDirty=true;pending.delete(data.key);if(data.error){failed++;console.warn('Forest chunk:',data.error);return;}queue.push(data);};
   worker.onerror=()=>{failed++;pending.clear();};
  }
  function wanted(x,z){return Math.hypot((x+.5)*SIZE-focus.x,(z+.5)*SIZE-focus.z)<RADIUS;}
- function install({key,trees}){
+ function install({key,trees,ground=new Float32Array(0)}){
   const [x,z]=key.split(':').map(Number);if(!wanted(x,z)||chunks.has(key))return;
   const originalTrees=trees,kept=[];
   for(let i=0;i<trees.length;i+=7)if(groundWearAt(trees[i],trees[i+2])<.12)for(let j=0;j<7;j++)kept.push(trees[i+j]);
   trees=new Float32Array(kept);
+  recordWoodland(key,trees);
   const group=new THREE.Group();group.userData.originalTrees=originalTrees;group.matrixAutoUpdate=false;group.name='Clustered woodland';group.userData.forestChunk=key;
   for(let species=0;species<2;species++){
    let count=0;for(let i=0;i<trees.length;i+=7)if(trees[i+6]===species)count++;
    if(!count)continue;
    const mesh=new THREE.InstancedMesh(geometries[species],material,count);let n=0;
+   mesh.userData.species=species;
    for(let i=0;i<trees.length;i+=7){if(trees[i+6]!==species)continue;
     position.fromArray(trees,i);rotation.setFromAxisAngle(THREE.Object3D.DEFAULT_UP,trees[i+4]);
     const s=trees[i+3],t=trees[i+5];scale.set(s*(.92+t*.16),s*(.9+t*.25),s);
-    mesh.setMatrixAt(n,matrix.compose(position,rotation,scale));color.setRGB(.83+t*.22,.88+t*.16,.79+t*.2);mesh.setColorAt(n++,color);
+    mesh.setMatrixAt(n,matrix.compose(position,rotation,scale));
+    const maturity=Math.max(0,Math.min(1,(s-1.08)*1.8));
+    color.setRGB(.77+t*.58,.91+t*.28,.98-t*.24);
+    color.r*=1-.38*maturity;color.g*=1-.23*maturity;
+    mesh.setColorAt(n++,color);
    }
    mesh.matrixAutoUpdate=false;mesh.computeBoundingSphere();mesh.receiveShadow=true;group.add(mesh);
   }
+  group.userData.ground=ground;
+  group.userData.maxGround=0;
+  for(let i=1;i<ground.length;i+=9)group.userData.maxGround=Math.max(group.userData.maxGround,ground[i]);
+  detail(group,Math.hypot((x+.5)*SIZE-focus.x,(z+.5)*SIZE-focus.z));
   group.userData.treeCount=trees.length/7;scene.add(group);chunks.set(key,group);loaded++;
  }
- function remove(group){scene.remove(group);for(const m of group.children)m.dispose();}
+ function remove(group){
+  for(const g of [group,group.userData.cover])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
+ }
  function update(pos){
   if(off||disposed)return;focus.copy(pos);flushWoodland(renderer);
   if(groundVersion!==assetGroundVersion){
-   groundVersion=assetGroundVersion;
-   for(const [key,group] of chunks){queue.push({key,trees:group.userData.originalTrees});remove(group);}chunks.clear();scheduleDirty=true;
+   // A late road should never remove the whole resident forest. Swap only
+   // affected chunks as their replacement reaches the upload queue.
+   for(const [key,group] of chunks)if(groundChanged(key,groundVersion)){
+    queue.push({key,trees:group.userData.originalTrees,ground:group.userData.ground,replace:group});
+   }
+   groundVersion=assetGroundVersion;scheduleDirty=true;
   }
-  if(pos.x===lastX&&pos.z===lastZ&&!scheduleDirty&&!queue.length)return;
-  lastX=pos.x;lastZ=pos.z;scheduleDirty=false;
-  for(const [key,group] of chunks){const [x,z]=key.split(':').map(Number);if(!wanted(x,z)){remove(group);chunks.delete(key);}else for(const mesh of group.children)mesh.castShadow=Math.hypot((x+.5)*SIZE-pos.x,(z+.5)*SIZE-pos.z)<430;}
+  if(pos.x===lastX&&pos.z===lastZ&&Math.abs(pos.y-lastY)<3&&!scheduleDirty&&!queue.length)return;
+  lastX=pos.x;lastY=pos.y;lastZ=pos.z;scheduleDirty=false;
+  for(const [key,group] of chunks){const [x,z]=key.split(':').map(Number);if(!wanted(x,z)){remove(group);chunks.delete(key);}else detail(group,Math.hypot((x+.5)*SIZE-pos.x,(z+.5)*SIZE-pos.z));}
   // Upload at most one chunk per frame; worker scans never block flight input.
-  if(queue.length)install(queue.shift());
+  if(queue.length){
+   const next=queue.shift();
+   if(next.replace && chunks.get(next.key)===next.replace){
+    remove(next.replace);chunks.delete(next.key);
+   }
+   install(next);
+  }
   const cx=Math.floor(pos.x/SIZE),cz=Math.floor(pos.z/SIZE),candidates=[];
   for(let x=cx-6;x<=cx+6;x++)for(let z=cz-6;z<=cz+6;z++){
    const key=x+':'+z;if(wanted(x,z)&&!chunks.has(key)&&!pending.has(key)&&!queue.some(c=>c.key===key))candidates.push({x,z,key,d:Math.hypot((x+.5)*SIZE-pos.x,(z+.5)*SIZE-pos.z)});
@@ -99,7 +273,6 @@ export function createForest(scene,renderer){
   for(const c of candidates){if(pending.size+queue.length>=3||chunks.size+pending.size+queue.length>=MAX_CHUNKS)break;pending.add(c.key);worker.postMessage(c);}
  }
  function stats(){return {coverage:woodlandStats(),off,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
- function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();for(const g of geometries)g.dispose();material.dispose();}
+ function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();groundMat.dispose();}
  return {update,stats,dispose};
 }
-

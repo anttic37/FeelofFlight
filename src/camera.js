@@ -246,6 +246,10 @@ export class ChaseCam {
     this.pos.copy(phys.pos).addScaledVector(fwd, -13).addScaledVector(WORLD_UP, 4);
     this.velC.set(0, 0, 0);
     this.look.copy(phys.pos);
+    // Teleports start a new horizon for _aim's roll damping.
+    this.camera.position.copy(this.pos);
+    this.camera.up.copy(WORLD_UP);
+    this.camera.lookAt(this.look);
     this.orbitYaw = 0;
     this.orbitPitch = 0;
     this.accLagSm = 0;

@@ -68,8 +68,12 @@ const SMOOTH_K = PARAMS.get('smooth') != null ? +PARAMS.get('smooth') : 1;
 // ?nohist=0 restores temporal reconstruction, ?cloudres= overrides the scale, and the
 // tuning panel (P) has it as the "cloud res" slider.
 const NO_HISTORY = PARAMS.get('nohist') !== '0';
-const CLOUD_RES = Math.min(1, Math.max(0.25,
-  +(PARAMS.get('cloudres')) || (NO_HISTORY ? 0.30 : 1)));
+// Improve the silhouette on smaller displays without multiplying work at 4K.
+function cloudResolution(renderer) {
+  const height=renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+  const scale=NO_HISTORY ? THREE.MathUtils.clamp(460/height,.30,.39) : 1;
+  return THREE.MathUtils.clamp(+PARAMS.get('cloudres') || scale,.25,1);
+}
 
 // our world: +X east, +Y up, -Z north (so +Z is south)
 // ECEF at lat 0 lon 0: +X is up through the surface, +Y east, +Z north
@@ -523,7 +527,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     new PrecomputedTexturesLoader().load(DEFAULT_PRECOMPUTED_TEXTURES_URL, resolve, undefined, reject);
   });
 
-  const clouds = new CloudsEffect(camera, { resolutionScale: CLOUD_RES });
+  const clouds = new CloudsEffect(camera, { resolutionScale: cloudResolution(renderer) });
   clouds.transmittanceTexture = textures.transmittanceTexture;
   clouds.irradianceTexture = textures.irradianceTexture;
   clouds.scatteringTexture = textures.scatteringTexture;
@@ -629,7 +633,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // blobs sit on empty background, so the same coverage that gave a fair-weather sky
   // before now puts the camera inside a cloud. Re-tuned by sweeping: 0.20 gives rounded,
   // varied, well-separated cumulus; 0.27 starts closing the gaps; 0.34 is overcast.
-  clouds.coverage = 0.19;
+  clouds.coverage = 0.206;
   clouds.localWeatherRepeat.set(WEATHER_REPEAT, WEATHER_REPEAT);
   // WIND HAS TO COME OUT OF THE WEATHER MAP NOW, and this is the price of baking
   // the island cap into it. localWeatherOffset accumulates velocity * dt in TILE
@@ -661,15 +665,15 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // brightness off the interior; the two anisotropy lobes at 0.22 / -0.38 are a much weaker
   // forward lobe than the stock 0.7, so a cloud stops flaring white the moment the sun gets
   // behind it and keeps its form instead.
-  clouds.scatteringCoefficient = 0.76;
+  clouds.scatteringCoefficient = 0.79;
   clouds.absorptionCoefficient = 0.09;
   clouds.scatterAnisotropy1 = 0.22;
   clouds.scatterAnisotropy2 = -0.38;
   clouds.scatterAnisotropyMix = 0.5;
   // more sky fill, less bounce off the ground — an island is mostly sea, and sea returns very
   // little upward compared to the land this defaulted for
-  clouds.skyLightScale = 1.18;
-  clouds.groundBounceScale = 0.56;
+  clouds.skyLightScale = 1.22;
+  clouds.groundBounceScale = 0.48;
 
   // WHAT THE UNDERLYING SHAPE ACTUALLY IS, since it took setting shapeAmount to zero to
   // see it: the weather map is 2D. A cloud is that 2D footprint EXTRUDED vertically and
@@ -732,7 +736,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // needed. The artifact was invisible before only because the clouds were too
   // small and far to show it.
   clouds.clouds.maxIterationCount = 410;
-  clouds.clouds.minStepSize = 65;
+  clouds.clouds.minStepSize = 49;
   clouds.clouds.maxStepSize = 120;
   // RANGE IS NOT THE CAMERA'S FAR PLANE. Capping this at 12-15 km to "match" the
   // far plane was wrong reasoning: the far plane clips scene GEOMETRY, while the
@@ -747,7 +751,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // across it. Raise the cap radius and this has to come back up with it.
   clouds.clouds.maxRayDistance = 18000;
   // ...and the step has to be allowed to grow again, or the iteration budget
-  // runs out at 65 m a step and the cut simply moves closer instead.
+  // runs out at the shortest step and the cut simply moves closer instead.
   // Growth was never what caused the combing — maxStepSize 1000 was, and that
   // stays capped at 120.
   clouds.clouds.perspectiveStepScale = 1.005;
@@ -872,9 +876,9 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     // Watch the bar against the masked sea, which sits at 0.07: drive it near zero and the
     // sea makes faint cloud too, which draws a thin haze line along the whole horizon at
     // cloud-base height — a full-width straight edge, and a nasty one to diagnose.
-    { channel: 'r', altitude: 640, height: 430, densityScale: 0.26,
-      weatherExponent: 0.75, shapeAlteringBias: 0.32, coverageFilterWidth: 0.70,
-      shapeAmount: 0.75, shapeDetailAmount: 0.78, shadow: true, profile: BASE_SOFT },
+    { channel: 'r', altitude: 640, height: 515, densityScale: 0.23,
+      weatherExponent: 0.79, shapeAlteringBias: 0.38, coverageFilterWidth: 0.69,
+      shapeAmount: 0.77, shapeDetailAmount: 0.73, shadow: true, profile: BASE_SOFT },
     // THE DEEP ONE. 1820 m of it, and a high exponent so only the strongest cells survive to
     // fill it — that combination is what builds masses rather than curtains. Depth alone
     // cannot do it: every layer draws on the same weather field and so inherits the same
@@ -895,8 +899,8 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     // 0.97/0.55/1.14 px. BOTH_TAPER measures no better and is worse from above (1.79). So
     // the beard is a density problem, not a depth problem, and this is the first thing to
     // suspect if the layer ever grows one.
-    { channel: 'r', altitude: 2490, height: 1140, densityScale: 0.125,
-      weatherExponent: 2.45, shapeAlteringBias: 0.67, coverageFilterWidth: 0.505,
+    { channel: 'r', altitude: 2220, height: 1430, densityScale: 0.115,
+      weatherExponent: 2.22, shapeAlteringBias: 0.67, coverageFilterWidth: 0.505,
       shapeAmount: 1.0, shapeDetailAmount: 0.87, shadow: true, profile: BASE_SOFT },
     // A thin sheet on its own channel, so it is decorrelated from the two below and drifts
     // across them instead of sitting directly on top. Low bias because it is shallow: the
@@ -933,7 +937,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     // the same reason it was set there — with the sheet gated back onto the island the clamp
     // has nothing left to cut.
     { channel: 'g', altitude: 6610, height: 600, densityScale: 0.26,
-      weatherExponent: 2.55, shapeAlteringBias: 0.46, coverageFilterWidth: 0.78,
+      weatherExponent: 2.55, shapeAlteringBias: 0.46, coverageFilterWidth: 0.75,
       shapeAmount: 1.0, shapeDetailAmount: 0.79, shadow: true, profile: BOTH_TAPER },
   ];
   // Names for the tuning panel, so its sections match what the layers actually are now

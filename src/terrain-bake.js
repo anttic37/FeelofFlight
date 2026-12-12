@@ -7,7 +7,8 @@ export function bakeOwnedTile(tile, res = 96) {
   const count = (res + 1) ** 2, n = tileVertexCount(res) * 3;
   const p = new Float32Array(n), c = new Float32Array(n), normal = new Float32Array(n);
   const coastShade = new Float32Array(count);
-  bakeTile(tile.x0, tile.z0, tile.size, res, 0, p, c, 0, normal, coastShade);
+  const masks = new Uint8Array(count * 4);
+  bakeTile(tile.x0, tile.z0, tile.size, res, 0, p, c, 0, normal, coastShade, masks);
   const positions = p.slice(0, count * 3), colors = c.slice(0, count * 3), normals = normal.slice(0, count * 3);
   const parentHeights = new Float32Array(count);
   const cell = tile.size / res, parentCell = cell * 2;
@@ -25,5 +26,5 @@ export function bakeOwnedTile(tile, res = 96) {
     parentHeights[i] = u + v <= 1 ? a + (b - a) * u + (cc - a) * v
       : d + (cc - d) * (1 - u) + (b - d) * (1 - v);
   }
-  return { positions, colors, normals, parentHeights, coastShade };
+  return { positions, colors, normals, parentHeights, coastShade, masks };
 }

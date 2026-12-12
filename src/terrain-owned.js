@@ -54,6 +54,7 @@ export function createOwnedTerrain(scene, renderer) {
     g.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
     g.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
     g.setAttribute('coastShade', new THREE.BufferAttribute(data.coastShade, 1));
+    g.setAttribute('landMasks', new THREE.BufferAttribute(data.masks, 4, true));
     // GPU index buffers belong to their geometry. Sharing BufferAttributes
     // would let eviction dispose a buffer still bound by another tile's VAO.
     // Keep one allocation per tile, updating its prefix for each stitch mask.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>flighfeel</title>
+<title>Feel of Flight</title>
 <style>
   html, body { margin: 0; padding: 0; overflow: hidden; background: #0a0e14; height: 100%; }
   canvas { display: block; }
@@ -42,6 +42,15 @@
   #help { position: absolute; top: 14px; left: 16px; padding: 9px 13px; font-size: 11.5px; line-height: 1.75; color: rgba(210,232,250,0.82); }
   #help kbd { background: rgba(140,190,240,0.16); border: 1px solid rgba(160,210,255,0.25); border-radius: 4px; padding: 0 5px; font-family: inherit; }
   #help { max-width: calc(100vw - 206px); box-sizing: border-box; }
+  #ui.clean :is(#help,#panel,#minimap,#brand,#camera-tools) { display:none; }
+  #msg { width:max-content; max-width:88vw; text-align:center; font-size:clamp(13px,1.3vw,20px); line-height:1.55; top:17%; }
+  #chips .chip { background:rgba(9,19,30,.66); color:#c0d2df; }
+  @media(max-width:600px) {
+    #panel { transform:translateX(-50%) scale(calc((100vw - 12px) / 1023px)); }
+    #help { display:none; }
+    #ui #camera-tools { display:none; }
+    #minimap { width:92px; height:92px; }
+  }
   #paused { top: 130px; }
   #camera-tools { position: absolute; right: 16px; top: 196px; width: 234px; padding: 10px; pointer-events: auto; }
   #camera-tools .camera-label { font-size: 10px; letter-spacing: 2px; color: #b5cce1; margin-bottom: 7px; }
@@ -102,8 +111,8 @@
 </style>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/",
+  "three": "./assets/three-r164/build/three.module.min.js",
+  "three/addons/": "./assets/three-r164/examples/jsm/",
   "postprocessing": "https://cdn.jsdelivr.net/npm/postprocessing@6.39.1/build/index.js",
   "@takram/three-clouds": "https://cdn.jsdelivr.net/npm/@takram/three-clouds@0.7.6/build/index.js",
   "@takram/three-atmosphere": "https://cdn.jsdelivr.net/npm/@takram/three-atmosphere@0.19.1/build/index.js",
@@ -135,7 +144,7 @@
   <div id="msg"></div>
   <div id="help" class="panel">
     <kbd>S</kbd> pull up &nbsp; <kbd>W</kbd> nose down &nbsp; <kbd>A</kbd>/<kbd>D</kbd> roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> rudder<br>
-    <kbd>X</kbd>/<kbd>Z</kbd> throttle &nbsp; <kbd>G</kbd> gear &nbsp; <kbd>F</kbd> flaps &nbsp; <kbd>Space</kbd> brake &nbsp; <kbd>T</kbd> next runway<br>
+    <kbd>X</kbd>/<kbd>Z</kbd> throttle &nbsp; <kbd>G</kbd> gear &nbsp; <kbd>F</kbd> flaps &nbsp; <kbd>Space</kbd> brake &nbsp; <kbd>T</kbd> next runway &nbsp; <kbd>L</kbd> landing practice &nbsp; <kbd>H</kbd> clean view<br>
     <kbd>R</kbd> reset &nbsp; <kbd>C</kbd> chase feel &nbsp; <kbd>V</kbd> chase / close / wing &nbsp; <kbd>B</kbd> free cam &nbsp; <kbd>P</kbd> tuning &nbsp; <kbd>Esc</kbd> pause &nbsp; <kbd>I</kbd> invert &nbsp; <kbd>M</kbd> mute &nbsp; mouse drag orbit &nbsp; wheel or <kbd>+</kbd>/<kbd>−</kbd> zoom &nbsp; gamepad
   </div>
   <div id="camera-tools" class="panel" aria-label="Camera controls">

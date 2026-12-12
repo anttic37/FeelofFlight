@@ -17,7 +17,7 @@ export function recordWoodland(key,trees){
  written.add(key);treesRecorded+=trees.length/7;
  for(let t=0;t<trees.length;t+=7){
   const x=trees[t],z=trees[t+2],size=trees[t+3];
-  const radius=Math.max(9,10.5*size),contact=5.5*size;
+  const radius=Math.max(10,13*size),contact=6.6*size;
   const loX=Math.max(0,Math.floor((x-radius+SPAN/2)/STEP)),hiX=Math.min(RES-1,Math.floor((x+radius+SPAN/2)/STEP));
   const loZ=Math.max(0,Math.floor((z-radius+SPAN/2)/STEP)),hiZ=Math.min(RES-1,Math.floor((z+radius+SPAN/2)/STEP));
   minX=Math.min(minX,loX);maxX=Math.max(maxX,hiX);minZ=Math.min(minZ,loZ);maxZ=Math.max(maxZ,hiZ);

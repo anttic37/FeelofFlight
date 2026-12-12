@@ -11,7 +11,7 @@ import { ATMO } from './atmosphere.js';
 // with no animals in it reads as a model of a place rather than a place, and the
 // cure is cheap: a few dozen specks that soar, circle and scatter.
 //
-// Everything is ONE draw call. A bird is two triangles; the wings flap in the
+// Everything is ONE draw call. The tapered wings flap in the
 // vertex shader off a per-instance phase, so nothing is rebuilt per frame and the
 // only upload is the instance matrices.
 //
@@ -40,15 +40,22 @@ const STARTLE_R = 55;
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 
-// A bird from above: two triangles meeting at the spine, swept back, with the tips
-// lifted into a shallow dihedral so a gliding bird is never a perfectly flat line.
+// Local +Z follows the flock. Keep the centreline stable while the tips flex.
 function birdGeometry() {
-  const g = new THREE.BufferGeometry();
-  const t = 0.06;                       // tip rise, in half-spans
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
-    0, 0, 0.20, -1, t, 0.0, 0, 0, -0.25,   // left wing
-    0, 0, 0.20, 0, 0, -0.25, 1, t, 0.0,   // right wing
-  ]), 3));
+  const g = new THREE.BufferGeometry(),pts=[],tints=[];
+  function tri(a,b,c,shade){
+    pts.push(...a,...b,...c);
+    for(let i=0;i<3;i++)tints.push(shade,shade,shade);
+  }
+  for(const s of [-1,1]){
+    const root=[0,0,.2],back=[0,0,-.17],elbow=[s*.45,.09,.16],
+      wrist=[s*.55,.08,-.09],tip=[s,.018,-.22],neck=[0,.03,.38],rib=[s*.082,-.062,.026];
+    tri(root,back,elbow,1);tri(elbow,back,wrist,.85);tri(elbow,wrist,tip,.45);
+    tri(neck,rib,back,.91);tri(neck,root,rib,1);
+    tri(back,[s*.14,.018,-.37],[0,.015,-.32],.77);
+  }
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(tints,3));
   g.computeVertexNormals();
   return g;
 }
@@ -61,7 +68,7 @@ export function createBirds(scene) {
     // shades the FLAPPED wing correctly for free — a stored normal attribute would
     // still describe the rest pose. Lambert, not Basic: a bird has to go dark at
     // dusk with everything else, and against a bright sky it is a silhouette anyway.
-    new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true, side: THREE.DoubleSide }),
+    new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors:true, flatShading: true, side: THREE.DoubleSide }),
     CAP);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false;    // they move under us every frame
@@ -90,7 +97,7 @@ export function createBirds(scene) {
   // tip, plus a slight fold inward — the shortening is what sells it as a wing
   // rather than a bending plank.
   float w = abs( transformed.x );
-  float f = sin( aFlap.x ) * aFlap.y;
+  float f = sin( aFlap.x - w * .56 ) * aFlap.y;
   transformed.y += f * pow( w, 1.3 ) * 0.55;
   transformed.x *= 1.0 - 0.18 * abs( f ) * w;
 }`);

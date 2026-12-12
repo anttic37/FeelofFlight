@@ -14,13 +14,14 @@ attribute float side;
 attribute float age;
 attribute float intensity;
 attribute vec3 dir;
-varying float vAlpha;
+varying float vAlpha, vSide;
 void main() {
   vec3 wp = position;
   vec3 perp = cross(cameraPosition - wp, dir);
   float pl = length(perp);
   perp = pl > 1e-4 ? perp / pl : vec3(0.0, 1.0, 0.0);
-  wp += perp * (side * 0.5 * mix(0.30, 0.05, age));
+  vSide=side;
+  wp += perp * (side * 0.5 * mix(0.18, 0.65, age));
   // gentler falloff (was 1.5): with a longer ribbon a steep curve faded the
   // tail out early and gave back the length the extra history points bought
   vAlpha = intensity * pow(1.0 - age, 1.15);
@@ -35,9 +36,9 @@ void main() {
 // reaches this without trails.js knowing daynight exists.
 const FRAG = `
 uniform vec3 uTint;
-varying float vAlpha;
+varying float vAlpha, vSide;
 void main() {
-  gl_FragColor = vec4(vec3(0.72, 0.93, 1.0) * uTint, vAlpha * 0.85);
+  gl_FragColor = vec4(vec3(0.72, 0.93, 1.0) * uTint, vAlpha * (1.0-smoothstep(.04,1.0,abs(vSide))) * .92);
 }`;
 
 let ribbonMat = null;
