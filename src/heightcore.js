@@ -1,5 +1,8 @@
 import { fbm as fbm_, noise2 as noise2_, pnoise2 as pnoise2_ } from './noise.js';
 
+import {localAxes,alpineStrip,chooseBasin,basinHeight,inBasin} from './island-sites.js';
+export let BASIN=null;
+
 // Every unsigned 32-bit seed uses the same procedural island generator.
 // Set the seed before sampling in the main thread and in each worker.
 // Terrain, biome masks, runways and water depth then share deterministic data.
@@ -41,8 +44,11 @@ export function setTerrainSeed(seed) {
   SH_A3 = 0.09 + 0.17 * h01(SEED * 0.071 + 3.2); SH_P3 = Math.PI * 2 * h01(SEED * 0.073 + 6.5);
   SH_A4 = 0.05 + 0.12 * h01(SEED * 0.079 + 2.6); SH_P4 = Math.PI * 2 * h01(SEED * 0.083 + 4.1);
   SH_A5 = 0.03 + 0.08 * h01(SEED * 0.089 + 8.3); SH_P5 = Math.PI * 2 * h01(SEED * 0.097 + 1.9);
+  BASIN=null;
   generateIsland();
+  alpineStrip(genTerrainHeight,RUNWAYS,PEAK);
   rebuildDerived();
+  BASIN=chooseBasin(genTerrainHeight,RUNWAYS,PEAK);
 }
 export function getTerrainSeed() { return SEED; }
 // Shared seeded noise keeps terrain geometry and biome painting in sync.
@@ -921,13 +927,23 @@ export function biomeWeights(x, z) {
 }
 
 export function heightAt(x, z) {
-  return applyRunwayFlattening(x, z, baseHeightGen(x, z));
+  const h=applyRunwayFlattening(x,z,baseHeightGen(x,z));
+  return BASIN?basinHeight(BASIN,x,z,h):h;
 }
 
 // reused result object — callers copy fields, never retain the reference
 const _surf = { h: 0, type: 'grass' };
 export function surfaceAt(x, z) {
   const h = heightAt(x, z);
+  if(inBasin(BASIN,x,z)&&h<BASIN.h){
+    _surf.h=BASIN.h;_surf.type='water';return _surf;
+  }
+  if(BASIN&&h<BASIN.h-46&&Math.abs(x-BASIN.x)<340&&Math.abs(z-BASIN.z)<340){
+    const {u,v}=localAxes(BASIN,x,z);
+    if(Math.abs(u)<66&&v>=10&&v<=320){
+      _surf.h=BASIN.h-46;_surf.type='water';return _surf;
+    }
+  }
   _surf.h = h;
   _surf.type = onRunway(x, z) ? 'runway' : h <= 0.05 ? 'water' : 'grass';
   return _surf;
@@ -936,5 +952,3 @@ export function surfaceAt(x, z) {
 // Initialize only after all sampler constants exist. Fresh imports are usable
 // immediately, and seed 0 follows exactly the same path as every other seed.
 setTerrainSeed(0);
-
-

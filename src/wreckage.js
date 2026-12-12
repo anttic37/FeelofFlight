@@ -317,9 +317,9 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null) 
     }
     const surf=surfaceAt(pos.x,pos.z),type=surf.type;
     let touching=scenerySupport;
-    if(type==='water'&&pos.y<.1){
+    if(type==='water'&&pos.y<Math.max(0,surf.h)+.1){
       if(p.vel.y<-3&&p.hitCd===0&&hits.length<3){hits.push({pos:pos.clone(),type,mag:Math.min(6,-p.vel.y*.7),mass:p.mass});p.hitCd=.65;}
-      pos.y=Math.max(pos.y,-.15);p.vel.y=Math.max(0,p.vel.y);p.vel.multiplyScalar(Math.exp(-3*dt));w.multiplyScalar(Math.exp(-3*dt));touching=true;
+      pos.y=Math.max(pos.y,Math.max(0,surf.h)-.15);p.vel.y=Math.max(0,p.vel.y);p.vel.multiplyScalar(Math.exp(-3*dt));w.multiplyScalar(Math.exp(-3*dt));touching=true;
     }else{
       // Contact at oriented corners: tangential impulses create angular motion.
       // Several sequential contacts let flat fragments settle without balancing

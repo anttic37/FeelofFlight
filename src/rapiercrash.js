@@ -310,7 +310,8 @@ export function createRapierCrash(plane) {
   const step = (phys, dt) => {
     if (pending) { pending = false; build(phys); }
     if (!ready) return false;
-    if (phys.surfaceAt(phys.pos.x,phys.pos.z).type === 'water' && phys.pos.y < 3) { end(); return false; }
+    const below=phys.surfaceAt(phys.pos.x,phys.pos.z);
+    if (below.type === 'water' && phys.pos.y < Math.max(0,below.h)+3) { end(); return false; }
     if (Math.abs(phys.pos.x-groundX)>SPAN*.42 || Math.abs(phys.pos.z-groundZ)>SPAN*.42){updateGround(phys);groundJob=null;}
     phys.wreckAge += dt;
     hitCooldown = Math.max(0,hitCooldown-dt);

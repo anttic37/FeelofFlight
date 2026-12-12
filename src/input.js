@@ -47,6 +47,9 @@ export class Input {
       if (e.code === 'KeyV' && this.onView) this.onView();
       if (e.code === 'KeyT' && this.onRunwaySpawn) this.onRunwaySpawn();
       if (e.code === 'KeyL') this.onApproach?.();
+      if(e.code==='KeyJ')this.onDisplay?.();
+      if(e.code==='KeyK')this.onGroundCamera?.();
+      if(e.code==='Slash'||e.key==='?')this.onHelp?.();
       if (e.code === 'KeyH') this.onCleanView?.();
       if (e.code === 'KeyB' && this.onFreeCam) this.onFreeCam();
       if (e.code === 'KeyP' && this.onTweak) this.onTweak();

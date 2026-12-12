@@ -1,4 +1,5 @@
-import { getTerrainSeed, heightAt, nearCorridor, runwayInfluence, RUNWAYS } from './heightcore.js';
+import {reserved} from './island-sites.js';
+import { BASIN,getTerrainSeed, heightAt, nearCorridor, runwayInfluence, RUNWAYS } from './heightcore.js';
 import { landcoverAt } from './landcover.js';
 
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -7,7 +8,7 @@ function offset(p,yaw,x,z) {
   return {x:p.x+c*x+s*z,z:p.z-s*x+c*z};
 }
 function approach(x,z) {
-  if(nearCorridor(x,z)||runwayInfluence(x,z)>.001)return true;
+  if(reserved(BASIN,x,z)||nearCorridor(x,z)||runwayInfluence(x,z)>.001)return true;
   for(const r of RUNWAYS){
     const dx=x-r.x,dz=z-r.z;
     const past=Math.abs(dx*r._s+dz*r._c)-r.length*.5;
@@ -43,6 +44,7 @@ export function planSettlements(obstacles=[],tracks=[]) {
   for(const o of obstacles)reserve(o,25);
   for(const path of tracks)for(const p of path)reserve(p,10);
   function dry(p,h,route=false){
+    if(reserved(BASIN,p.x,p.z))return false;
     if(route&&h>86)return true;
     const dx=heightAt(p.x+8,p.z)-h,dz=heightAt(p.x,p.z+8)-h;
     landcoverAt(p.x,p.z,h,8/Math.hypot(8,dx,dz),cover);

@@ -67,7 +67,7 @@ function syntheticBake(tile, res = 96) {
     const c = Math.fround(h(ix * pc, (iz + 1) * pc)), d = Math.fround(h((ix + 1) * pc, (iz + 1) * pc));
     parentHeights[i] = u + v <= 1 ? a + (b - a) * u + (c - a) * v : d + (c - d) * (1 - u) + (b - d) * (1 - v);
   }
-  return { positions, colors, normals, parentHeights, coastShade: new Float32Array(n * n).fill(1) };
+  return { positions, colors, normals, parentHeights, masks: new Uint8Array(n*n*4), coastShade: new Float32Array(n * n).fill(1) };
 }
 globalThis.__ownedRuntimeBake = syntheticBake;
 globalThis.__ownedRuntimeThree = THREE;
@@ -99,6 +99,7 @@ function checkScene() {
   const leaves = terrain.debugLeaves(), occupied = new Int8Array(4096);
   assert.equal(scene.children.filter(m => m.visible).length, leaves.length);
   for (const t of leaves) {
+    assert.equal(t.mesh.geometry.attributes.landMasks.count,t.mesh.geometry.attributes.position.count);
     assert.ok(t.mesh.visible); assert.ok(Number.isFinite(t.alpha) && t.alpha >= 0 && t.alpha <= 1);
     assert.ok(!t.mesh.geometry.disposed, 'Disposed geometry remained visible');
     const priorOwner = gpuIndexOwners.get(t.mesh.geometry.index);

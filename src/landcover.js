@@ -1,4 +1,5 @@
-import { seededNoise2 as noise, smooth, biomeWeights, _wF, _wD, RUNWAYS, runwayInfluence, nearCorridor } from './heightcore.js';
+import {localAxes} from './island-sites.js';
+import { BASIN,seededNoise2 as noise, smooth, biomeWeights, _wF, _wD, RUNWAYS, runwayInfluence, nearCorridor } from './heightcore.js';
 
 // World-anchored habitat and meadow regions. Habitat controls tree generation;
 // woodland floor coverage is derived from accepted tree positions, not habitat.
@@ -39,6 +40,11 @@ export function landcoverAt(x,z,h,normalY,out) {
     }
     out.farm=open*smooth(12,31,h)*(1-smooth(150,260,h))*smooth(.953,.994,normalY)
       *smooth(.16,.53,1-district*.83-warp*.28)*(1-smooth(.05,.46,out.marsh));
+  }
+  if(BASIN&&Math.abs(x-BASIN.x)<480&&Math.abs(z-BASIN.z)<480){
+    const {u,v}=localAxes(BASIN,x,z);
+    const outside=smooth(136,220,Math.max(Math.abs(u),Math.abs(v-30)*.49));
+    out.farm*=outside;out.marsh*=outside;
   }
   return out;
 }

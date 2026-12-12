@@ -30,7 +30,8 @@ import { createWreckage } from './wreckage.js';
 import { SoundFX } from './sound.js';
 import { Input } from './input.js';
 import { HUD } from './hud.js';
-import { setTerrainSeed, islandInfo } from './heightcore.js';
+import {localPoint} from './island-sites.js';
+import { BASIN,setTerrainSeed, islandInfo } from './heightcore.js';
 import { fbm1 } from './noise.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -181,7 +182,7 @@ const input = new Input();
 // The physics root and chase camera remain steady. Secondary movement affects
 // only the child visual root. ?motion=off disables it without changing physics.
 input.flightMotion = new URLSearchParams(location.search).get('motion') === 'off' ? 0 : 1;
-const chase = new ChaseCam(camera, heightAt, renderer.domElement);
+const chase = new ChaseCam(camera, (x,z)=>Math.max(0,surfaceAt(x,z).h), renderer.domElement);
 // THE OVERLAY SCENE. Additive in-air effects live here, not in the world, because
 // the cloud composite multiplies them away — see the overlay note in volclouds.js.
 // Same camera, drawn after the clouds.
@@ -201,7 +202,7 @@ try{await wreckage.prepare(plane,renderer,camera);}
 finally{for(const [object,visible] of effectWarmup)object.visible=visible;}
 let flightProbes, intactProbes;
 const sound = new SoundFX();
-const hud = new HUD();
+const hud = new HUD(()=>world.landmarks.sights?.sites);
 
 function syncPlaneToPhysics() {
   plane.group.position.copy(phys.pos);
@@ -225,11 +226,22 @@ function updateWingFlex(dt) {
   if (od > 0.02) input.wingFlexSm += Math.sin(phys.time * 71.3) * od * 0.035;
 }
 
+const damStart=new URLSearchParams(location.search).get('start')==='dam';
 function reset(message) {
   fx.resetCrash();
   sound.resetImpacts();
   wreckage.restore(plane); // reattach any sheared-off parts before flying again
   phys.reset();
+  if(damStart&&BASIN){
+    const p=localPoint(BASIN,0,840);
+    let y=Math.max(BASIN.h+102,heightAt(p.x,p.z)+92);
+    for(let v=80;v<840;v+=40){
+      const q=localPoint(BASIN,0,v);
+      y=Math.max(y,heightAt(q.x,q.z)+72);
+    }
+    phys.resetTo({...p,y,yaw:Math.atan2(BASIN.s,BASIN.c),speed:61,grounded:false,gearDown:false});
+    phys.quat.setFromEuler(new THREE.Euler(.045,Math.atan2(BASIN.s,BASIN.c),0,'YXZ'));
+  }
   input.resetFlight(0.65);
   updatePlaneVisual(plane, input, phys, 0);
   syncPlaneToPhysics();
@@ -244,10 +256,36 @@ input.onReset = () => reset('RESET');
 input.onMute = () => hud.msg(sound.toggleMute() ? 'MUTED' : 'SOUND ON', 1200);
 input.onGear = () => { if (!paused && !chase.free && !phys.crashed) phys.toggleGear(); };
 input.onFlaps = () => { if (!paused && !chase.free && !phys.crashed) phys.setFlaps((phys.flapSetting + 1) % 3); };
-input.onCleanView = () => {
-  hud.clean = !hud.clean;
-  document.getElementById('ui').classList.toggle('clean', hud.clean);
+const ui=document.getElementById('ui');
+let display=0,hidden=false;
+function setDisplay(next,ground=false){
+  display=next;
+  hud.minimal=next===1;
+  hud.clean=hidden||next===2;
+  chase.direct(ground?'ground':next===2?'auto':'off');
+  ui.classList.toggle('clean',hud.clean);
+  ui.classList.toggle('minimal',hud.minimal);
+  ui.classList.remove('guide');
+  for(const button of ui.querySelectorAll('[data-display]'))button.setAttribute('aria-pressed',String(+button.dataset.display===next));
+  if(!phys.crashed&&!hidden)hud.msg(ground?'GROUND CAMERA · K TO RETURN':['SIMULATOR','MINIMAL','CINEMA · J TO RETURN'][next],1200);
+}
+input.onDisplay=()=>{hidden=false;setDisplay((display+1)%3);};
+input.onCleanView=()=>{
+  hidden=display!==2&&!hidden;
+  setDisplay(display===2?0:display);
 };
+input.onGroundCamera=()=>{
+  hidden=false;
+  setDisplay(chase.director==='ground'?0:2,chase.director!=='ground');
+};
+input.onHelp=()=>{
+  if(hud.clean){hidden=false;setDisplay(0);}
+  ui.classList.add('quiet');
+  ui.classList.toggle('guide');
+};
+for(const button of ui.querySelectorAll('[data-display]')){
+  button.addEventListener('click',()=>{hidden=false;setDisplay(+button.dataset.display);button.blur();});
+}
 input.onCamera = () => hud.msg(`CHASE FEEL ${chase.cycleTightness()}`, 1200);
 const syncCameraButtons = () => {
   for (const button of document.querySelectorAll('[data-camera-view]')) {
@@ -260,6 +298,7 @@ const syncCameraButtons = () => {
   if (hint) hint.textContent = chase.free ? 'Free: WASD move · Scroll changes speed' : 'Drag to orbit · Scroll to change distance';
 };
 const selectCamera = (index) => {
+  if(display===2)setDisplay(0);
   if (chase.free) { chase.toggleFree(phys); input.freeCam = false; }
   const name = chase.setView(index, phys);
   syncCameraButtons();
@@ -383,7 +422,7 @@ if (new URLSearchParams(location.search).get('bloom') !== '0') {
   // water and the sun sprite itself — measured: grass, sky and snow pixels come
   // out identical to a direct render, so the pass costs nothing in contrast.
   const bloom = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight), 0.19, 0.5, 1.25);
+    new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.52, 1.19);
   composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
   composer.addPass(bloom);
@@ -420,7 +459,8 @@ let cloudsUp = false, readyFired = false, readyFrames = 0;
 const prepStatus = (t) => { const el = document.getElementById('prep-status'); if (el) el.textContent = t; };
 const markReady = () => {
   if (readyFired) return; readyFired = true;
-  hud.msg('G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
+  setTimeout(()=>ui.classList.add('quiet'),8800);
+  if(!hud.clean)hud.msg(damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');
@@ -500,9 +540,9 @@ function collisionStep(dt,controls,wreck=false){
  if(wreck)phys.wreckUpdate(dt);else phys.update(dt,controls);
  const probes=wreck?(phys.wreckContacts||flightProbes):flightProbes;
  let first=null;
- // Tallest scenery is 118m. Broad altitude rejection keeps cruise inexpensive.
+ // Ground obstacles are local. Traffic also occupies three high-altitude lanes.
  const nearGround=Math.min(collisionPrevious.y-heightAt(collisionPrevious.x,collisionPrevious.z),phys.pos.y-heightAt(phys.pos.x,phys.pos.z))<170;
- const candidates=nearGround?collisionWorld.near(collisionPrevious,phys.pos,12):[];
+ const candidates=nearGround||(phys.pos.y>1290&&phys.pos.y<1640)?collisionWorld.near(collisionPrevious,phys.pos,12):[];
  if(candidates.length)for(const c of probes){
   probeStart.fromArray(c).applyQuaternion(collisionRotation).add(collisionPrevious);
   probeEnd.fromArray(c).applyQuaternion(phys.quat).add(phys.pos);
@@ -542,7 +582,7 @@ function collisionStep(dt,controls,wreck=false){
   if(firstFraction<Infinity){
    phys.pos.copy(collisionPrevious).lerp(phys.pos,Math.max(0,firstFraction-.001));
    const end=phys.quat.clone();phys.quat.copy(collisionRotation).slerp(end,firstFraction);
-   phys.crashed=firstType==='water'?'splashed into the sea':'airframe struck the terrain';
+   phys.crashed=firstType==='water'?'hit the water':'airframe struck the terrain';
   }
  }
 }
@@ -639,13 +679,15 @@ window.__ff = {
     chase.update(dt, phys, input);
     if (!chase.free && !paused) trails.update(dt, phys);
     if (!chase.free && !paused) fx.update(dt, phys);
-    world.update(chase.free ? chase.camera.position : phys.pos, simTime += (!chase.free && !paused ? dt : 0));
+    world.update(chase.free ? chase.camera.position : phys.pos, simTime += (!chase.free && !paused ? dt : 0),phys.wind);
     hud.update(phys, input, dayNight.state);
   },
   render() { draw(); },
 };
 
 reset();
+const layout=new URLSearchParams(location.search).get('view');
+if(layout==='minimal'||layout==='cinema')setDisplay(layout==='minimal'?1:2);
 
 const clock = new THREE.Clock();
 let simTime = 0;
@@ -738,7 +780,7 @@ renderer.setAnimationLoop(() => {
   }
   // stream terrain around the CAMERA in free flight, or you fly a few km out and the
   // island stops loading under you
-  world.update(chase.free ? chase.camera.position : phys.pos, simTime);
+  world.update(chase.free ? chase.camera.position : phys.pos, simTime,phys.wind);
   updatePlaneShadowCulling();
   planeBlob.update(phys.pos, _maxVisAGL, phys.quat, phys.surfaces);
   sound.update(dt, phys);

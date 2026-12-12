@@ -637,7 +637,7 @@ export class FlightModel {
     const w = this.angVel;
 
     if (this.grounded) {
-      if (surf.type === 'water') this.crashed = 'rolled into the sea';
+      if (surf.type === 'water') this.crashed = contact>1?'rolled into the reservoir':'rolled into the sea';
       this.gLoad = 1;
       this.stalled = false;
 
@@ -766,7 +766,7 @@ export class FlightModel {
       const rightG = t.v3.set(1, 0, 0).applyQuaternion(this.quat);
       const bankG = Math.atan2(rightG.y, Math.hypot(rightG.x, rightG.z));
       const sink = -this.vel.y;
-      if (surf.type === 'water') this.crashed = 'splashed into the sea';
+      if (surf.type === 'water') this.crashed = contact>1?'splashed into the reservoir':'splashed into the sea';
       else if (this.pos.y < contact - 1.5) this.crashed = 'hit the ground'; // slammed a slope
       else if (this.gearTransit <= 0.9) this.crashed = 'belly landing';
       else if (!s.wingPort || !s.wingStarboard) this.crashed = 'missing main gear';

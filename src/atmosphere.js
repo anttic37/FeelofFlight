@@ -153,6 +153,7 @@ export function patchAerialPerspective() {
   #else
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
   #endif
+  fogFactor += (1.0-fogFactor)*.086*uAtmSunPower*smoothstep(360.,4400.,vFogDepth);
   // forward scattering: haze warms and brightens toward the sun. The wide term
   // is the general glow, the tight one is the flare right around it.
   float fwd = clamp(vFogMu, 0.0, 1.0);

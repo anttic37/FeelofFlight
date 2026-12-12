@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { getTerrainSeed, heightAt, nearCorridor, runwayInfluence } from './heightcore.js';
-import { groundPad, commitGround, paintLane, groundWearAt } from './asset-ground.js';
+import { mapFarms, groundPad, commitGround, paintLane, groundWearAt } from './asset-ground.js';
 
 // One coloured mesh per architectural style. All distances in metres,
 // ridge along X, front door facing local +Z, plinth embedded below grade.
 function building(kind,width,depth){
-  const barn=kind==='barn',inn=kind==='inn',small=kind==='cottage';
-  const wall=barn?0xa04430:inn?0xddba79:small?0xb55940:0xeee1c3;
-  const slate=barn?0x595c5e:small?0x41494b:inn?0x674335:0x9f4f35;
+  const barn=kind==='barn',church=kind==='church',inn=kind==='inn'||church,small=kind==='cottage';
+  const wall=church?0xb7ae9c:barn?0xa04430:inn?0xddba79:small?0xb55940:0xeee1c3;
+  const slate=church?0x39464a:barn?0x595c5e:small?0x41494b:inn?0x674335:0x9f4f35;
   const wood=0xefe3c9,trim=0x56493a,window=0x25394a;
   const a=width/2,b=depth/2,h=barn?5.7:inn?6.6:small?3.2:4.1;
   const peak=h+(barn?4:3);
@@ -93,7 +93,19 @@ function building(kind,width,depth){
     face(window,[x,h+.29,.57*s],[x,h+.29,-.57*s],[x,h+1.4,-.57*s],[x,h+1.4,.57*s]);
   }
   box(slate,0,peak-.11,0,width+1,.18,.27);
-  if(!barn){
+  if(church){
+    const x=-a+2.5;
+    box(wall,x,.3,0,5,14,5);
+    for(const s of [-1,1]){
+      box(window,x,10.6,s*2.52,1.3,2.7,.1);
+      box(window,x+s*2.52,10.6,0,.1,2.7,1.3);
+      const d=2.95*s,tip=[x,23,0];
+      face(slate,[x-d,14,d],[x+d,14,d],tip);
+      face(slate,[x+d,14,d],[x+d,14,-d],tip);
+    }
+    box(trim,x,13.8,0,5.6,.38,5.6);
+    box(trim,x,22,0,.18,2.7,.18);box(trim,x,23.9,0,1.4,.15,.15);
+  }else if(!barn){
     box(0x955842,-a*.59,h,1,.85,peak-h+.81,.85);
     box(trim,-a*.59,peak+.78,1,1,.2,1);
   }
@@ -106,7 +118,7 @@ function building(kind,width,depth){
 }
 
 // Windbreaks and garden hedges sit on the back of individual house lots.
-function plantGardens(scene,buildings){
+function plantGardens(scene,buildings,roads){
   const plants=[];
   for(const p of buildings){
     if(p.kind==='barn')continue;
@@ -120,6 +132,20 @@ function plantGardens(scene,buildings){
       if(Math.abs(h-p.y)>3)continue;
       const r=1.6+.38*Math.cos(x)+((i===0||i===count-1)&&p.tint>.89?1.14:0);
       plants.push({x,y:h+r*.43,z,r});
+    }
+  }
+  // Sparse hedgerows beside lanes. The wear atlas includes driveways.
+  for(const path of roads){
+    for(let i=3;i<path.length-3;i++){
+      const p=path[i],a=path[i-1],len=Math.hypot(p.x-a.x,p.z-a.z);
+      if(len<5||Math.sin(p.x*.017+p.z*.038)<.65)continue;
+      for(let j=0;j<4;j++){
+        const d=6.9+.43*Math.sin(p.x+j),t=j*.23;
+        const x=p.x+(a.x-p.x)*t+(p.z-a.z)*d/len,z=p.z+(a.z-p.z)*t-(p.x-a.x)*d/len;
+        if(groundWearAt(x,z)>.085||nearCorridor(x,z)||runwayInfluence(x,z)>.001)continue;
+        const r=.73+.58*Math.abs(Math.sin(z));
+        plants.push({x,y:heightAt(x,z)+r*.26,z,r});
+      }
     }
   }
   if(!plants.length)return;
@@ -153,6 +179,8 @@ export function createSettlements(scene,obstacles,tracks){
     worker.terminate();
     const start=performance.now();
     const {roads,drives,buildings,towns}=data;
+    const church=buildings.find(b=>b.kind==='inn');
+    if(church)church.kind='church';
     const group=new THREE.Group();
     group.name='Villages and farmsteads';
     group.userData.collisionObstacle=true;
@@ -181,6 +209,10 @@ export function createSettlements(scene,obstacles,tracks){
       const lots=buildings.filter(p=>p.kind===kind);
       const mesh=new THREE.InstancedMesh(building(kind,lots[0].width,lots[0].depth),mat,lots.length);
       mesh.name=kind;
+      if(kind==='church'){
+        const bound=(x,y,z,w,h,d)=>new THREE.Box3(new THREE.Vector3(x-w/2,y,z-d/2),new THREE.Vector3(x+w/2,y+h,z+d/2));
+        mesh.userData.solidBounds=[bound(0,-2,0,17,11.6,12),bound(-5.5,9,0,5.6,6,5.6),bound(-5.5,15,0,3.8,4,3.8),bound(-5.5,19,0,1.9,5.7,1.9)];
+      }
       for(const [i,p] of lots.entries()){
         dummy.position.set(p.x,p.y,p.z);dummy.rotation.y=p.yaw;
         dummy.scale.set(.98+.07*Math.cos(p.z),.97+.1*Math.sin(p.x),1);dummy.updateMatrix();
@@ -194,10 +226,11 @@ export function createSettlements(scene,obstacles,tracks){
     }
     for(const path of roads)paintLane(path,3.6,.68);
     for(const path of drives)paintLane(path,2.4,.51);
-    plantGardens(scene,buildings);
+    plantGardens(scene,buildings,roads);
+    mapFarms(towns,buildings);
     commitGround();
     scene.add(group);
-    Object.assign(stats,{ready:true,towns,buildings,links:roads.length-towns.length-towns.reduce((n,t)=>n+t.farms,0),
+    Object.assign(stats,{ready:true,towns,roads,buildings,links:roads.length-towns.length-towns.reduce((n,t)=>n+t.farms,0),
       batches:group.children.length,installMs:performance.now()-start});
   };
   worker.postMessage({seed:getTerrainSeed(),obstacles:obstacles.map(({x,z})=>({x,z})),tracks});

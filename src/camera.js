@@ -37,6 +37,12 @@ export class ChaseCam {
     this.look = new THREE.Vector3();
     this.fov = 62;
     this.time = 0;
+    this.director='off';
+    this.shot=-1;
+    this.shotTime=0;
+    this.tripod=new THREE.Vector3();
+    this.course=new THREE.Vector3();
+    this.side=new THREE.Vector3();
     this.gLagSm = 0;   // smoothed G-pull camera lag
     this.accLagSm = 0; // smoothed speed-change lag (accel back, decel closer)
     this._prevSpeed = 0;
@@ -185,6 +191,7 @@ export class ChaseCam {
   // where it was aimed — so the toggle is a continuation of the shot rather than a
   // teleport, and toggling back drops you into the spring from behind the aeroplane.
   toggleFree(phys) {
+    this.shot=-1;
     this.free = !this.free;
     if (this.free) {
       this.freePos.copy(this.camera.position);
@@ -241,6 +248,7 @@ export class ChaseCam {
   }
 
   snap(phys) {
+    this.shot=-1;
     const t = this._t;
     const fwd = t.fwd.set(0, 0, -1).applyQuaternion(phys.quat);
     this.pos.copy(phys.pos).addScaledVector(fwd, -13).addScaledVector(WORLD_UP, 4);
@@ -356,6 +364,61 @@ export class ChaseCam {
     );
   }
 
+  direct(mode){
+    this.director=mode;
+    this.shot=-1;
+  }
+
+  _film(dt,phys){
+    const t=this._t,p=phys.pos,ground=this.director==='ground';
+    const moving=phys.speed>20;
+    const course=this.course.copy(phys.vel);
+    if(!moving)course.set(0,0,-1).applyQuaternion(phys.quat);
+    course.y=0;
+    if(course.lengthSq()<.001)course.set(0,0,-1);
+    course.normalize();
+    const right=this.side.set(-course.z,0,course.x);
+    const fixed=this.shot===1||this.shot===3;
+    if(this.shot<0||(fixed?(this.shotTime>5.4||this.shotTime>3&&this.tripod.distanceTo(p)>440):this.shotTime>7.5)){
+      this.shot=ground?3:(this.shot+1)%4;
+      this.shotTime=0;
+      const ahead=moving?clamp(phys.speed*2.7,80,265):24;
+      const sideOffset=this.shot===1?-32:clamp((p.y-this.heightAt(p.x,p.z))*.42,47,190);
+      this.tripod.copy(p).addScaledVector(course,ahead).addScaledVector(right,sideOffset);
+      const floor=this.heightAt(this.tripod.x,this.tripod.z);
+      this.tripod.y=this.shot===3?floor+3.4:Math.max(floor+7,p.y+phys.vel.y*2.3+12);
+    }
+    const age=this.shotTime+=dt;
+    const pass=this.shot===1||this.shot===3;
+    if(pass)t.des.copy(this.tripod);
+    else{
+      const k=this.shot===0?-1:1;
+      t.des.copy(p).addScaledVector(course,-26+1.85*age)
+        .addScaledVector(right,k*(11+age*1.7)).addScaledVector(WORLD_UP,k<0?6+age*.64:3.2);
+    }
+    // Ease around the plane, then lock the camera in world space for the pass.
+    this._followOffset(t.des,p,pass?5.8:2.9,pass?4.3:2.7,dt);
+    if(pass&&age>1.12){
+      const lock=clamp((age-1.12)/.77,0,1);
+      this.pos.lerp(t.des,lock*lock*(3-2*lock));
+    }
+    const eye=this.camera.position.copy(this.pos);
+    const dist=eye.distanceTo(p);
+    if(dist>34){
+      for(let i=1;i<=7;i++){
+        const f=i/8,x=p.x+(eye.x-p.x)*f,z=p.z+(eye.z-p.z)*f;
+        eye.y=Math.max(eye.y,p.y+(this.heightAt(x,z)+.9-p.y)/f);
+      }
+    }
+    this._constrainEye(p,2);
+    this.pos.copy(eye);
+    this.look.copy(p);
+    this._aim(p,WORLD_UP,dt);
+    const target=clamp(2*Math.atan2(24,Math.max(1,dist))*180/Math.PI,4,58);
+    this.fov+=(target-this.fov)*(1-Math.exp(-dt*(target>this.fov?11:5)));
+    this.camera.fov=this.fov;this.camera.updateProjectionMatrix();
+  }
+
   update(dt, phys, input) {
     dt = Number.isFinite(dt) ? clamp(dt, 0, 0.05) : 0;
     const t = this._t;
@@ -366,6 +429,11 @@ export class ChaseCam {
       this.pos.add(travel); this.look.add(travel);
     }
     this._anchor.copy(phys.pos); this._haveAnchor = true;
+    if(this.director!=='off'&&!phys.crashed){
+      this._film(input?.paused?0:dt,phys);
+      this._haveVel=false;this._prevSpeed=phys.speed;
+      return;
+    }
     this._updateHead(dt, phys);
     const fwd = t.fwd.set(0, 0, -1).applyQuaternion(phys.quat);
     const planeUp = t.up.set(0, 1, 0).applyQuaternion(phys.quat);

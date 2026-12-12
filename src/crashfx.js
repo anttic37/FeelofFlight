@@ -55,7 +55,7 @@ export function createCrashFX(scene) {
       const p=fragments[i];p.age+=dt;
       if(p.age<p.life){
         p.v.multiplyScalar(Math.exp(-dt*.46));p.v.y-=9.81*dt;p.p.addScaledVector(p.v,dt);
-        const s=phys.surfaceAt(p.p.x,p.p.z),water=s.type==='water',floor=(water?-.25:s.h)+.04;
+        const s=phys.surfaceAt(p.p.x,p.p.z),water=s.type==='water',floor=(water?Math.max(0,s.h)-.25:s.h)+.04;
         if(p.p.y<floor){p.p.y=floor;p.v.y=water?0:Math.abs(p.v.y)*.18;p.v.x*=Math.exp(-dt*(water?5:3));p.v.z*=Math.exp(-dt*(water?5:3));p.spin*=Math.exp(-dt*4);}
         p.q.premultiply(rotation.setFromAxisAngle(p.axis,p.spin*dt));
         dummy.position.copy(p.p);dummy.quaternion.copy(p.q);dummy.scale.copy(p.size).multiplyScalar(Math.min(1,(p.life-p.age)*2));

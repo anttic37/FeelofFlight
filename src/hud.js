@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { heightAt } from './world.js';
 import { RUNWAYS } from './runways.js';
+import { OD_GAIN } from './physics.js';
 import { Gauges } from './gauges.js';
 
 // Minimap projection: north (-Z) is map up, east (+X) is map right — matching
@@ -61,7 +62,7 @@ function bakeIslandMap() {
 }
 
 export class HUD {
-  constructor() {
+  constructor(getSites=()=>[]) {
     this.gauges = new Gauges(document.getElementById('gauges'));
     this.gearChip = document.getElementById('gear-chip');
     this.brakeChip = document.getElementById('brake-chip');
@@ -75,6 +76,8 @@ export class HUD {
     this.map = document.getElementById('minimap');
     this.mapCtx = this.map.getContext('2d');
     this._bake = bakeIslandMap();
+    this.getSites=getSites;
+    this.readout=['speed','height','power'].map(k=>document.getElementById('mini-'+k));
     this._msgTimer = null;
     this._gearState = '';
     this._brakeOn = false;
@@ -111,7 +114,16 @@ export class HUD {
     att.pitchDeg = Math.asin(Math.max(-1, Math.min(1, _fwd.y))) * 180 / Math.PI;
     att.bank = Math.atan2(_right.y, _up.y);
     att.hdg = hdgRad;
-    if (!this.clean) this.gauges.update(phys, input, att, sky);
+    if(this.minimal&&!this.clean&&this._pt>=(this.nextReading??0)){
+      const power=phys.crashed?0:phys.throttle*(1+OD_GAIN*(phys.overdrive||0));
+      const values=[phys.airspeed*3.6,Math.max(0,phys.altitude),power*100];
+      this.readout.forEach((element,i)=>{
+        const value=String(Math.round(values[i]));
+        if(element.textContent!==value)element.textContent=value;
+      });
+      this.nextReading=this._pt+70;
+    }
+    if (!this.clean&&!this.minimal) this.gauges.update(phys, input, att, sky);
 
     const gt = phys.gearTransit;
     const gs = (gt > 0.02 && gt < 0.98) ? 'transit' : (phys.gearDown ? 'down' : 'up');
@@ -186,6 +198,11 @@ export class HUD {
     const g = this.mapCtx, s = MAP_S / (MAP_HALF * 2);
     g.clearRect(0, 0, MAP_S, MAP_S);
     g.drawImage(this._bake, 0, 0);
+    for(const p of this.getSites()??[]){
+      const x=MAP_S/2+p.x*s,y=MAP_S/2+p.z*s;
+      g.save();g.translate(x,y);g.rotate(Math.PI/4);g.fillStyle='#ffdb87';g.strokeStyle='#453926';g.lineWidth=2;
+      g.fillRect(-4,-4,8,8);g.strokeRect(-4,-4,8,8);g.restore();
+    }
     const px = Math.min(MAP_S - 8, Math.max(8, MAP_S / 2 + pos.x * s));
     const py = Math.min(MAP_S - 8, Math.max(8, MAP_S / 2 + pos.z * s));
     g.save();

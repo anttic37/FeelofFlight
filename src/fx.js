@@ -220,24 +220,19 @@ export function createFX(scene) {
           washAcc -= 1;
           // trail it ASTERN: spawned under the nose the plume is hidden by the
           // aircraft itself, and the puff spends its bright early life there
-          const sp = Math.max(1, phys.speed);
-          const back = 6 + Math.random() * 14;
-          const bx = phys.pos.x - (phys.vel.x / sp) * back;
-          const bz = phys.pos.z - (phys.vel.z / sp) * back;
-          const s = phys.surfaceAt(bx, bz);
-          const water = s.type === 'water';
-          const gy = water ? 0.1 : Math.max(0, s.h);
-          spawn(
-            bx + (Math.random() - 0.5) * 11,
-            gy + 0.4 + Math.random() * 0.9,
-            bz + (Math.random() - 0.5) * 11,
-            water ? COL_SPRAY : (s.type === 'runway' ? COL_SMOKE : COL_DUST),
-            // the u^1.5 fade eats most of this, so it starts high on purpose
-            (water ? 1.0 : 0.9) * k,
-            2.6 + Math.random() * 1.6, 10 + Math.random() * 5,
-            0.9 + Math.random() * 0.7,
-            (Math.random() - 0.5) * 3, (water ? 1.8 : 1.1) + Math.random(), (Math.random() - 0.5) * 3,
-          );
+          const speed=Math.max(1,Math.hypot(phys.vel.x,phys.vel.z));
+          const fx=phys.vel.x/speed,fz=phys.vel.z/speed;
+          const back=5+Math.random()*12,side=Math.random()<.5?-1:1;
+          const offset=side*(1.3+Math.random()*3.8);
+          const bx=phys.pos.x-fx*back+fz*offset,bz=phys.pos.z-fz*back-fx*offset;
+          const s=phys.surfaceAt(bx,bz),water=s.type==='water',paved=s.type==='runway';
+          const snow=!water&&!paved&&s.h>660;
+          const spread=side*(1.8+Math.random()*2.9);
+          const alpha=water?.79:paved?.13:snow?.67:.51;
+          spawn(bx,Math.max(0,s.h)+.32+Math.random()*.42,bz,
+            water?COL_SPRAY:paved?COL_SMOKE:snow?powder:COL_DUST,
+            alpha*k,1.55+Math.random(),7+Math.random()*4,.8+Math.random()*.66,
+            spread*fz-fx, (water?2.3:1.2)+Math.random(), -spread*fx-fz);
         }
       } else washAcc = 0;
     } else washAcc = 0;
@@ -322,6 +317,8 @@ export function createFX(scene) {
       emitAcc = 0;
     }
 
+    const drag=Math.exp(-dt*1.6);
+    const driftX=(phys.wind?.x||0)*(1-drag),driftZ=(phys.wind?.z||0)*(1-drag);
     for (let i = 0; i < POOL; i++) {
       if (life[i] < 0) continue;
       age[i] += dt;
@@ -331,9 +328,9 @@ export function createFX(scene) {
         s.visible = false;
         continue;
       }
-      const drag = Math.max(0, 1 - dt * 1.6);
-      vel[i * 3] *= drag;
-      vel[i * 3 + 2] *= drag;
+      const drift=gravity[i]?.12:.8;
+      vel[i*3]=vel[i*3]*drag+driftX*drift;
+      vel[i*3+2]=vel[i*3+2]*drag+driftZ*drift;
       vel[i*3+1]=gravity[i]?vel[i*3+1]-dt*gravity[i]:vel[i*3+1]*drag+dt*.5;
       s.position.x += vel[i * 3] * dt;
       s.position.y += vel[i * 3 + 1] * dt;
@@ -380,7 +377,7 @@ export function createFX(scene) {
       for(let i=0;i<12+26*k;i++){
         const a=i*2.4,r=2+Math.random()*(3+k*7),rise=2+Math.random()*(4+k*9);
         const j=cursor,carry=.07+Math.random()*.22;
-        spawn(p.x,.16,p.z,COL_SPRAY,.75,.44+Math.random()*.86,2.7+k*2.7,2*rise/9.81,
+        spawn(p.x,Math.max(0,p.y)+.16,p.z,COL_SPRAY,.75,.44+Math.random()*.86,2.7+k*2.7,2*rise/9.81,
           Math.cos(a)*r+v.x*carry,rise,Math.sin(a)*r+v.z*carry);
         gravity[j]=9.81;
       }

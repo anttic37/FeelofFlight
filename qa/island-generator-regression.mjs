@@ -1,6 +1,7 @@
 // Dependency-free generator regression. Run with Node 22+ from any directory.
-// Height/paint/surface digests reflect the continuous coastal profile.
-// Runway-layout and biome digests remain unchanged from the previous generator.
+// Frozen terrain and layout fingerprints include the alpine strips and basin.
+// Validate elevated water and bridge clearance separately at metre scale.
+import {localPoint} from '../src/island-sites.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -12,40 +13,39 @@ const SELF = fileURLToPath(import.meta.url);
 const DEFAULT_SRC = resolve(dirname(SELF), '../src');
 const SEEDS = [1, 2, 1234, 4294967295];
 const ANCHORS = ['HILLS_C', 'DESERT_C', 'FOREST_C', 'MTN_A', 'MTN_B', 'PEAK'];
-// Populated from the pre-cleanup generator; no retired generator is needed to run tests.
 const BASELINE = {
   "1": {
-    "count": 1979,
-    "heights": "ceb60e116cf64996aca11ed01928ff160131d0a8d458cf1cca22be5a1cf1975b",
-    "weights": "df22b780b38dde624b9ab2ac90b4937bf23e45244edc3711543e15c3cfe90537",
-    "colors": "e91951e8f5f6f58f5222ac88732ea4eb32b08c229e0cc56c5b91517afb22d146",
-    "surfaces": "3fee25f105f54f704f0f29735887909a3f2eb17549c934e5309731c50a665339",
-    "layout": "372f37521fa68151faac913702e9b4e3d75d26d77cd34e2d8879d22d890cac98",
+    "count": 1988,
+    "heights": "5cc7bf924bab2c6aa62dcf80824513970892864ec7060016d0a55e5e0bc4fd91",
+    "weights": "ac0f871750f12bff696a7f3a1818753b54147f03651d54355d39774631e405eb",
+    "colors": "9775787dd44caa0a9b62326b08c111263acf2919ba9e200042428a62c751be18",
+    "surfaces": "802c4566304bd558e6d614309189ba5bf0f70449f4cd2648e3c6b968ced0894c",
+    "layout": "806bb8e3dc94e97fcd0eaf1bc65039f45514917feabf850f7d10960ee4748c88",
     "bounds": [
       -20,
       1026.8079833062238
     ],
-    "strips": 4
+    "strips": 5
   },
   "2": {
-    "count": 1979,
-    "heights": "9fe163e30199c70c8699a7a07cd537fc387d2f21e30e2775ab7864942679be27",
-    "weights": "cfa9d48af1972d89518bf4d30c1219e4cee6a7e13b7561384759ecd27dce257f",
-    "colors": "350be74c6c01aa6d46d671c0e06880b0d9ab6ca48bc6ddd3e13ff8089de5f010",
-    "surfaces": "30d5b59ad284ff39c51bfa1af61cedb4a2948123dfd08f1a48d8e645385d27ef",
-    "layout": "619ba1b2c29a521759fdc1acd95c27cf41f729c9c6fd6754d1f90f4eb55be127",
+    "count": 1988,
+    "heights": "cfccea9928338ba8291596ab26b0b3a8e1eca77105b6c9a2cf0e9364a1e15a1d",
+    "weights": "c6e5013c91a3a4a6c707c4581a8216430e67560f9b652bc051af127252419cd4",
+    "colors": "0a1c4174e26bf089ea531e0458d7d5eb9038cbc20a6871cae110199ab09e09f3",
+    "surfaces": "276a8c889379ce07986dcb5e49a12b66bb66d5b054ed1f053fb5a91cdb5fac05",
+    "layout": "ca41599c9d16ae9b1422c9515615c993b48b869fd4715593d4831390d2163231",
     "bounds": [
       -25.420893187723035,
       1020.9001238854443
     ],
-    "strips": 4
+    "strips": 5
   },
   "1234": {
     "count": 1979,
-    "heights": "5e345e52bff91dd35896a6718adfbff7c1e9cbc34cdf83fe746cd8d5e8023dee",
+    "heights": "d8adf2e7f723239ad138333de2d58779c55f8e81f8b577a2c1ad1b52b05bfe1d",
     "weights": "045f52173ddde45abc111e1987fdebe7976f82331f610a4f9ca1a3d58809ebb8",
-    "colors": "39747d2956d0940aa5d67276ed769070e38c80c97efdbed8c229aba19376994b",
-    "surfaces": "74573835836df5400f2b9b1c41d45240509ccd4b49a44002039858e717d01418",
+    "colors": "6f9a73d54dd408a03f39f463a21c4a63a9841d7cc19a00d20e4343600dd432db",
+    "surfaces": "311af0c29b3237c57ed4fb7778e4c76199413d3c547a6c92cca69b8435785604",
     "layout": "2eac9dd18b3990d01f6b301d8cf8eec91c97cbd094bf934a0910b721a21ceb41",
     "bounds": [
       -37.69112413979575,
@@ -55,10 +55,10 @@ const BASELINE = {
   },
   "4294967295": {
     "count": 2006,
-    "heights": "1379bb7d77c2084acccb6afcb0a6bd16094e4169296cd1f54054553d6896808b",
+    "heights": "f1f0e0b2f2d7c81e40ae1a41c076a58203c14e6991fd9bb75b80ae79384ccdff",
     "weights": "f39586845ded91a8731f3a7b3bda067859faa54a02b75254c5e8f2661e4e8f57",
-    "colors": "e180754b3ec8e8d9641cfc054f3b3e114f6d66deec3d3b01f3cc1e278d5e84f8",
-    "surfaces": "41e7758d6baeb77c949113dd28fadb9b8c9a77a2186bd613009d2668c23a9e66",
+    "colors": "6eb253e228b8e7fd7d5f512bd35e2e11cf86f20cf01780c4eb48fd2c9ea35cb3",
+    "surfaces": "f01907fe2c32ff1192513441dcd482055ba155c9d9365069847865cb80d3449e",
     "layout": "d56e4e4f5a1c002a8ab81989ba4e1e7e0bdc3e3ffbe9d38125309a28398bdff4",
     "bounds": [
       -20,
@@ -118,6 +118,19 @@ function snapshot(core, colors, seed, initialize = true) {
     assert(Number.isFinite(runway.x) && Number.isFinite(runway.z));
     assert.equal(core.surfaceAt(runway.x, runway.z).type, 'runway');
   }
+  const basin=core.BASIN;
+  assert.ok(basin,'Missing reservoir');
+  for(const [v,level] of [[-90,0],[180,-46]]){
+    const p=localPoint(basin,0,v);
+    const s=core.surfaceAt(p.x,p.z);
+    assert.equal(s.type,'water');
+    assert.equal(s.h,basin.h+level);
+    assert.ok(core.heightAt(p.x,p.z)<s.h);
+  }
+  for(const u of [-140,140]){
+    const p=localPoint(basin,u,-110);
+    assert.ok(core.heightAt(p.x,p.z)>basin.h,'Reservoir rim below water');
+  }
   const layout = {
     anchors: Object.fromEntries(ANCHORS.map(name => [name, clone(core[name])])),
     runways,
@@ -169,7 +182,7 @@ if (!isMainThread) {
     assert.deepEqual(initial, zero, 'Default module state must be the generated seed-zero island');
     for (const seed of SEEDS) {
       const output = snapshot(core, colors, seed);
-      assert.deepEqual(output, BASELINE[seed], `Seed ${seed} differs from the continuous-coast baseline`);
+      assert.deepEqual(output, BASELINE[seed], `Seed ${seed} differs from the island baseline`);
       assert.deepEqual(await isolated(src, seed), output, `Worker differs at seed ${seed}`);
       assert.deepEqual(snapshot(core, colors, 0), zero, `Seed ${seed} leaked state into seed zero`);
       assert.deepEqual(snapshot(core, colors, seed), output, `Seed ${seed} is not deterministic`);

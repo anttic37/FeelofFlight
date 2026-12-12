@@ -1,0 +1,71 @@
+import * as T from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {ATMO} from './atmosphere.js';
+
+// Cutout branch fans on the outside of each crown. One reusable texture
+// per species, no sorting, no shadow pass and no per-tree animation on CPU.
+function canopy(pine){
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=192;
+ const c=canvas.getContext('2d');
+ let seed=pine?77:121;
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ function line(x,y,u,v,w){
+  c.strokeStyle='#655d40';c.lineWidth=w;c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.stroke();
+ }
+ line(96,192,96,12,5);
+ for(let i=0;i<32;i++){
+  const y=188-i*5.2,x=96+(i%2?-1:1)*(pine?y*.39:65)*(.57+.5*rand());
+  line(96,y,x,y-25,3);
+  for(let j=0;j<28;j++){
+   const k=rand(),u=96+(x-96)*k,v=y-25*k;
+   const shade=.55+rand()*.45;
+   c.fillStyle='rgb('+[pine?82:119,pine?117:145,65].map(x=>Math.round(x*shade)).join(',')+')';
+   c.beginPath();c.ellipse(u+(rand()-.5)*23,v+(rand()-.5)*22,pine?3:6,pine?14:9,(rand()-.5)*2,0,Math.PI*2);c.fill();
+  }
+ }
+ const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;
+ const cards=[];
+ for(let i=0;i<25;i++){
+  const k=i/25,a=i*2.39996,r=pine?3.84-k*2.93:3.74-Math.pow(k,4)*2;
+  const g=new T.PlaneGeometry(pine?3.8-k*1.6:3.4,pine?3.6:3.5);
+  // A shallow fold keeps the silhouette readable even side-on.
+  const pos=g.attributes.position;
+  pos.setZ(0,.68);pos.setZ(3,.58);g.computeVertexNormals();
+  g.rotateZ(.6*(rand()-.5)).rotateX((pine?2.12:.45)+rand()*.83).rotateY(a).translate(Math.sin(a)*r,(pine?3.3+k*8:6.1+k*5.8),Math.cos(a)*r);
+  cards.push(g);
+ }
+ const geometry=mergeGeometries(cards);cards.forEach(g=>g.dispose());
+ return {geometry,tex};
+}
+export function foliage(){
+ const wind={value:new T.Vector3()},models=[canopy(false),canopy(true)];
+ for(const m of models){
+  m.material=new T.MeshStandardMaterial({map:m.tex,alphaTest:.43,side:T.DoubleSide,roughness:1});
+  m.material.onBeforeCompile=s=>{
+   Object.assign(s.uniforms,ATMO,{breeze:wind});
+   s.vertexShader='uniform vec3 breeze;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    vec3 base=instanceMatrix[3].xyz;
+    float phase=dot(base.xz,vec2(.07,.1))+breeze.z*1.8;
+    transformed.xz+=breeze.xy*uv.y*(.11*sin(phase)+.045*sin(phase*2.3+position.y));
+    transformed.xz*=1.-.43*smoothstep(220.,408.,distance(base,cameraPosition));`);
+   s.fragmentShader=s.fragmentShader.replace('#include <alphatest_fragment>',`
+    diffuseColor.a*=1.-smoothstep(325.,425.,vFogDepth);
+    #include <alphatest_fragment>`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+    totalEmissiveRadiance+=diffuseColor.rgb*uAtmSunPower*(.08+.7*pow(max(0.,vFogMu),5.));`);
+  };
+ }
+ function attach(group){
+  const out=new T.Group();out.name='Wind in the crowns';
+  for(const trees of group.children){
+   const {geometry,material}=models[trees.userData.species];
+   const mesh=new T.InstancedMesh(geometry,material,trees.count);
+   mesh.instanceMatrix=trees.instanceMatrix;mesh.instanceColor=trees.instanceColor;
+   mesh.receiveShadow=true;mesh.computeBoundingSphere();out.add(mesh);
+  }
+  return out;
+ }
+ return {attach,wind,update(t,w){
+  const scale=1/Math.max(5,Math.hypot(w?.x??0,w?.z??0));
+  wind.value.set((w?.x??0)*scale,(w?.z??0)*scale,t);
+ },dispose(){for(const m of models){m.geometry.dispose();m.material.dispose();m.tex.dispose();}}};
+}

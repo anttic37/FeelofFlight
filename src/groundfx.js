@@ -1,4 +1,5 @@
-import {assetGroundUniform} from './asset-ground.js';
+import {FIELD_GLSL} from './fields.js';
+import {fieldsUniform,assetGroundUniform} from './asset-ground.js';
 import {woodlandUniform} from './woodland-coverage.js';
 import {getTerrainSeed} from './heightcore.js';
 import * as THREE from 'three';
@@ -30,6 +31,8 @@ const NOISE_GLSL = `
 uniform float uGroundTime;
 uniform sampler2D uWoodlandCoverage;
 uniform sampler2D uAssetGround;
+uniform sampler2D uFields;
+${FIELD_GLSL}
 uniform float uLandscapeSeed;
 uniform sampler2D uDetailTex;
 uniform float uBumpScale;
@@ -139,7 +142,7 @@ const WOODLAND_GLSL = `
   float remote=smoothstep(780.,1600.,length(vViewPosition));
   forestFloor=mix(forestFloor,vec3(.058,.096,.043)*(.78+.46*litter),remote);
   diffuseColor.rgb=mix(diffuseColor.rgb,forestFloor,floorCover*.86);
-  diffuseColor.rgb*=1.-woodland.g*.35*inside;
+  diffuseColor.rgb*=1.-woodland.g*.47*inside;
 }
 `;
 
@@ -147,6 +150,8 @@ const WOODLAND_GLSL = `
 // The terrain remains the only depth surface, including the wet patches.
 const DISTRICTS_GLSL = `
 float gWet=0.;
+vec2 assetUV=(vGWPos.xz+8192.)/16384.;
+float wear=texture2D(uAssetGround,assetUV).r*smoothstep(2.,5.,vGWPos.y);
 {
   vec2 p=vGWPos.xz;
   float h=vGWPos.y;
@@ -154,44 +159,39 @@ float gWet=0.;
   float nearDetail=1.-smoothstep(2.,11.,pixel);
   float relief=vLandMasks.a;
   if(vLandMasks.r>.015){
-    // Divide a district into offset strips with unequal subdivisions.
-    // A broad warp follows rolling ground and avoids an island-wide grid.
-    vec2 local=mat2(.847,.532,-.532,.847)*p;
-    vec2 bend=vec2(gnoise(p*.0019),gnoise(p*.0023+12.));
-    local+=bend*84.+vec2(.24,-.31)*h;
-    float row=floor(local.y/182.);
-    vec3 stripRand=gCellRand(vec2(row,uLandscapeSeed*.031));
-    vec2 span=vec2(165.+164.*stripRand.x,182.);
-    vec2 q=(local+vec2(stripRand.y*364.,0.))/span;
-    vec3 r=gCellRand(floor(q)+uLandscapeSeed*.009);
-    vec2 f=fract(q)*span;
-    float divide=span.x*(.34+.3*r.y);
-    float split=step(.51,r.z);
-    float lot=step(divide,f.x)*split;
-    vec2 sides=min(f,span-f);
-    sides.x=mix(sides.x,min(sides.x,abs(f.x-divide)),split);
-    float border=min(sides.x,sides.y);
-    float crop=fract(r.x+lot*.43);
+    vec2 farms=texture2D(uFields,assetUV).rg;
+    float border,crop,along,turn;
+    fieldParcel(p,h,uLandscapeSeed,border,crop,along,turn);
     vec3 stubble=vec3(.39,.273,.097);
     vec3 pasture=vec3(.108,.199,.061);
     vec3 soil=vec3(.205,.129,.072);
     vec3 field=mix(pasture,vec3(.236,.279,.087),smoothstep(.1,.49,crop));
     field=mix(field,stubble,smoothstep(.50,.68,crop));
     field=mix(field,soil,smoothstep(.82,.93,crop));
-    float along=mix(local.x,local.y,step(.52,r.y));
-    float harvest=sin(along*.79)*.065+sin(along*1.58)*.026;
-    field*=1.+harvest*(1.-smoothstep(1.2,4.2,pixel))*smoothstep(3.,10.,border);
-    float clump=gnoise(p*.12);
-    float aa=clamp(pixel*.75,.42,15.);
-    float ditch=1.-smoothstep(.4,.9+aa,border);
-    float bank=1.-smoothstep(.6,3.+aa+(bend.x-.5)*3.,border+clump*1.7);
-    float track=(1.-smoothstep(.38,1.+aa,abs(border-5.3)))*nearDetail*smoothstep(.50,.64,r.y);
-    field=mix(field,vec3(.31,.22,.124),track*.62);
-    field=mix(field,vec3(.056,.097,.032)*(.65+.7*clump),bank*(1.-smoothstep(4.,15.,pixel)));
-    field=mix(field,vec3(.023,.043,.039),ditch*.72*nearDetail);
-    float cropMask=smoothstep(.14,.79,vLandMasks.r)*smoothstep(.945,.989,vGWNrm.y);
-    diffuseColor.rgb=mix(diffuseColor.rgb,field,cropMask*.74);
-    gWet=ditch*cropMask*nearDetail*.29;
+    float bloomCrop=smoothstep(.22,.31,crop)*(1.-smoothstep(.35,.43,crop));
+    field=mix(field,vec3(.46,.395,.067),bloomCrop*(.73+.24*gnoise(p*.043)));
+    float aa=clamp(pixel*.6,.35,9.);
+    float clump=gnoise(p*.121);
+    float headland=smoothstep(3.,10.,border);
+    float rows=sin(along*.79)*.061+sin(along*1.58)*.021;
+    float wheel=abs(abs(mod(along+12.,24.)-12.)-.94);
+    float tracks=(1.-smoothstep(.15,.43+aa,wheel))*(1.-smoothstep(.32,1.55,pixel));
+    field*=1.+headland*(rows*(1.-smoothstep(1.,3.7,pixel))-.13*tracks)*smoothstep(.08,.38,crop);
+    float margin=border+(clump-.5)*1.7;
+    float ditch=(1.-smoothstep(.18,.7+aa,margin))*nearDetail;
+    float verge=1.-smoothstep(.55,3.8+aa,margin);
+    float bank=verge*(1.-smoothstep(3.,10.,pixel));
+    field=mix(field,vec3(.105,.156,.048)*(.71+.63*clump),bank*.83);
+    field*=1.-ditch*(.14+.24*turn);
+    float paddock=smoothstep(.15,.66,farms.g);
+    field=mix(field,vec3(.125,.206,.067)*(.82+.34*clump),paddock);
+    float cultivated=smoothstep(.06,.68,farms.r+(turn-.5)*.23);
+    float cropMask=smoothstep(.145,.75,vLandMasks.r)*smoothstep(.952,.989,vGWNrm.y)
+                  *(1.-smoothstep(.025,.205,wear));
+    // Outlying plots return to meadow while the more sheltered valleys are tilled.
+    cropMask*=.13+.87*cultivated;
+    diffuseColor.rgb=mix(diffuseColor.rgb,field,cropMask*.8);
+    gWet=ditch*cropMask*.29*(1.-paddock);
   }
   if(vLandMasks.g>.015){
     vec2 warp=vec2(gnoise(p*.022+21.),gnoise(p*.017+9.));
@@ -214,7 +214,7 @@ float gWet=0.;
     vec2 warp=vec2(gnoise(face*.014),gnoise(face*.022+17.));
     float folds=gnoise(face*vec2(.057,.026)+warp*1.68);
     float chips=gnoise(face*.105+warp*1.95);
-    float broken=(chips-.5)*(1.-smoothstep(.9,4.7,pixel));
+    float broken=(chips-.5)*(1.-smoothstep(1.7,6.2,pixel));
     float seam=1.-smoothstep(.14,.49,folds+broken*.2);
     float loose=broken*.69+(folds-.5)*.68;
     float pack=vLandMasks.b;
@@ -227,10 +227,14 @@ float gWet=0.;
     // Broad broken ledges on a tilted vertical projection. Keep their edges
     // several pixels wide, even at grazing angles.
     float joint=gnoise(vec2(dot(p,vec2(.047,.036))+warp.x*1.6,h*.022-folds*.44));
-    float ledge=smoothstep(.35,.61,strata+.37*(joint-.5));
+    float ledge=smoothstep(.32,.65,strata+.37*(joint-.5));
+    // Keep snow in pockets between shelves instead of blurring across the cliff.
+    float fissure=(1.-smoothstep(.06,.27,abs(joint-.44)))*nearDetail;
+    snow*=1.-crag*(.16+.48*fissure)*(.9-.65*ledge);
+    granite*=1.-fissure*.22;
     granite*=(1.+loose*.31+((ledge-.5)*.37+(joint-.5)*.43)*nearDetail)*(1.-seam*.34*nearDetail);
     vec3 ice=mix(vec3(.49,.633,.773),vec3(.865,.901,.94),smoothstep(.25,1.,drift));
-    ice*=1.+loose*.10-.085*relief;
+    ice*=1.+loose*.13-.105*relief-.065*seam-.08*crag;
     float amount=alpine*max(smoothstep(.035,.34,pack),crag);
     diffuseColor.rgb=mix(diffuseColor.rgb,mix(granite,ice,snow),amount*.84);
   }
@@ -455,6 +459,7 @@ export function injectGroundFX(material, { detail = true, clouds = true, splat =
     Object.assign(shader.uniforms, ATMO);
     shader.uniforms.uGroundTime = uGroundTime;
     shader.uniforms.uWoodlandCoverage = woodlandUniform;
+    shader.uniforms.uFields=fieldsUniform;
     shader.uniforms.uAssetGround = assetGroundUniform;
     shader.uniforms.uLandscapeSeed = {value:getTerrainSeed()%65536};
     shader.uniforms.uDetailTex = uDetailTex;
@@ -544,9 +549,6 @@ export function initGroundFX(renderer) {
 // Same ground pass and lighting as the landscape, with no decal geometry.
 const ASSET_GLSL = `
 {
- vec2 assetUV=(vGWPos.xz+8192.)/16384.;
- float inside=step(0.,assetUV.x)*step(assetUV.x,1.)*step(0.,assetUV.y)*step(assetUV.y,1.);
- float wear=texture2D(uAssetGround,assetUV).r*inside*smoothstep(2.,5.,vGWPos.y);
  if(wear>.001){
  gWet*=1.-smoothstep(.06,.32,wear);
  float grain=gnoise(vGWPos.xz*.8);

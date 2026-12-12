@@ -39,6 +39,8 @@ export function createCollisionWorld(scene){
     if(tree){
      insert(mesh,index,new THREE.Box3(new THREE.Vector3(-.24,0,-.24),new THREE.Vector3(.24,8,.24)),null,'tree trunk',entries);
      insert(mesh,index,new THREE.Box3(new THREE.Vector3(-2.7,4,-2.7),new THREE.Vector3(2.7,11.5,2.7)),null,'tree canopy',entries);
+    }else if(mesh.userData.solidBounds){
+     for(const bound of mesh.userData.solidBounds)insert(mesh,index,bound,null,mesh.name,entries);
     }else if(mesh.userData.collisionBoxes){for(const part of mesh.userData.collisionBoxes){local.makeRotationZ(part.angle||0);local.setPosition(new THREE.Vector3(...part.center).applyMatrix4(local));insert(mesh,index,new THREE.Box3(new THREE.Vector3(...part.half).negate(),new THREE.Vector3(...part.half)),local,'turbine blade',entries,true);}}
     else insert(mesh,index,box,null,mesh.name||mesh.parent?.userData.collisionLabel||root.userData.collisionLabel||'structure',entries,!!root.userData.collisionMutable);
    }

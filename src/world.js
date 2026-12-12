@@ -328,7 +328,7 @@ export function createWorld(scene, renderer) {
   const forest = createForest(scene,renderer);
 
   // keep the sun (and its shadow box) and sky centered on the plane
-  function update(planePos, time = 0) {
+  function update(planePos, time = 0, wind) {
     // raw time, no wrap: value noise isn't periodic, so a wrap would visibly
     // reshuffle the cloud shadows; drift offsets stay float32-tiny for hours
     uGroundTime.value = time;
@@ -353,12 +353,12 @@ export function createWorld(scene, renderer) {
     }
     sky.position.set(planePos.x, 0, planePos.z);
     terrain.update(planePos);
-    forest.update(planePos);
+    forest.update(planePos,time,wind);
     scatter.update(planePos, time);
-    birds.update(planePos, time);
+    birds.update(planePos,time,wind,landmarks.settlements);
     runways.update(time);
     water.update(time);
-    landmarks.update(time);
+    landmarks.update(time,planePos,wind);
   }
 
   // the atmosphere handles go out so daynight.js can drive them; everything else here is

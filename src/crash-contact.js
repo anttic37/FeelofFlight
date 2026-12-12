@@ -8,12 +8,12 @@ export function crashContact(phys, contacts = phys.wreckContacts) {
     r.fromArray(c).applyQuaternion(phys.quat);
     point.copy(phys.pos).add(r);
     const surface = phys.surfaceAt(point.x, point.z);
-    const type = surface.type, height = type === 'water' ? 0 : surface.h;
+    const type = surface.type, height = type === 'water' ? Math.max(0,surface.h) : surface.h;
     const gap = point.y - height;
     if (!best || gap < best.gap) best = { point: point.clone().setY(height + .05), lever: r.clone(), gap, type };
   }
   const p = best.point, e = .75;
-  const sample = (x,z) => { const s = phys.surfaceAt(x,z); return s.type === 'water' ? 0 : s.h; };
+  const sample = (x,z) => { const s = phys.surfaceAt(x,z); return s.type === 'water' ? Math.max(0,s.h) : s.h; };
   best.normal = new THREE.Vector3((sample(p.x-e,p.z)-sample(p.x+e,p.z))/(2*e),1,
     (sample(p.x,p.z-e)-sample(p.x,p.z+e))/(2*e)).normalize();
   const omega = phys.angVel.clone().applyQuaternion(phys.quat);

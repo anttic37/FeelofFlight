@@ -1,3 +1,7 @@
+import {reserved} from './island-sites.js';
+import {createScenery} from './scenery.js';
+import {createLife} from './living-world.js';
+import {BASIN} from './heightcore.js';
 import {assetFooting,groundPad,serviceRoute,addSiteDetails,assetGroundStats} from './asset-ground.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -29,6 +33,7 @@ const flat = { flatShading: true, roughness: 1 };
 // with the strip it belongs to.
 const APPROACH_LEN = 5200;
 function inApproach(x, z) {
+  if(reserved(BASIN,x,z))return true;
   for (const r of RUNWAYS) {
     const dx = x - r.x, dz = z - r.z;
     const lx = dx * r._c - dz * r._s;          // across the strip
@@ -353,7 +358,7 @@ export function createLandmarks(scene) {
       // A PYLON IN THE SEA IS WORSE THAN NO LINE AT ALL, and a route that clips a bay would
       // plant several. Abandon the whole run rather than place them: there is always another
       // pairing, and a grid with one missing leg still reads as a grid.
-      if (h < 4) return false;
+      if (h < 4||reserved(BASIN,x,z)) return false;
       // never inside the approach to a strip — runwayInfluence is what the rest of this file
       // uses to keep tall things away from short final
       if (runwayInfluence(x, z) > 0.02) return false;
@@ -375,7 +380,7 @@ export function createLandmarks(scene) {
         const wy = p.y + (q.y - p.y) * t - sag * Math.sin(Math.PI * t);
         const gx = p.x + (q.x - p.x) * t, gz = p.z + (q.z - p.z) * t;
         const gh = heightAt(gx, gz);
-        if (wy - gh < WIRE_CLEAR) return false;
+        if (reserved(BASIN,gx,gz)||wy - gh < WIRE_CLEAR) return false;
         // NO LOW WIRE OVER AN AIRFIELD, EVER. Pylons were already forbidden inside
         // runwayInfluence, but the CONDUCTOR was not — so the final span simply leapt
         // from the last legal pylon clean across the strip. Measured on seed 777: 14
@@ -564,10 +569,15 @@ export function createLandmarks(scene) {
   // Reuse the existing infrastructure network, checking each ground leg separately.
   for(const run of trackRuns) for(let i=1;i<run.length;i++) serviceRoute(run[i-1],run[i]);
   addSiteDetails(group,[...turbines,...masts]);
-  const settlements=createSettlements(scene,[...pylons,...assetGroundStats.sites],assetGroundStats.routePoints);
+  const obstacles=[...pylons,...assetGroundStats.sites];
+  const sights=createScenery(scene,obstacles,inApproach);
+  const life=createLife(scene,sights);
+  const settlements=createSettlements(scene,[...obstacles,...sights.sites],assetGroundStats.routePoints);
   assetGroundStats.buildMs=performance.now()-buildStart;
   group.userData.assetGround=assetGroundStats;
-  function update(time) {
+  function update(time,focus,wind) {
+    sights.update(time);
+    if(focus)life.update(time,focus,wind,settlements);
     for (let i = 0; i < rotorAt.length; i++) {
       const t = rotorAt[i];
       qy.setFromAxisAngle(UP, t.yaw);
@@ -594,6 +604,6 @@ export function createLandmarks(scene) {
   // frame rendered before the sim starts.
   update(0);
 
-  return { update, settlements, assetGround:assetGroundStats, mastCount: masts.length, turbineCount: turbines.length,
+  return { update, sights, life, settlements, assetGround:assetGroundStats, mastCount: masts.length, turbineCount: turbines.length,
     pylonCount: pylons.length, gridLegs: legs, farmCount: farms.length };
 }

@@ -1,12 +1,47 @@
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
-import {heightAt,runwayInfluence} from './heightcore.js';
+import {reserved} from './island-sites.js';
+import {BASIN,heightAt,runwayInfluence} from './heightcore.js';
 import {ATMO} from './atmosphere.js';
 const RES=4096,SPAN=16384,CELL=SPAN/RES;
 const data=new Uint8Array(RES*RES);
 const texture=new THREE.DataTexture(data,RES,RES,THREE.RedFormat);
 texture.minFilter=texture.magFilter=THREE.LinearFilter;texture.generateMipmaps=false;texture.needsUpdate=true;
 export const assetGroundUniform={value:texture};
+// Farmland and grazing use a small, static map independent of road detail.
+const GRID=512, STEP=SPAN/GRID;
+const fields=new Uint8Array(GRID*GRID*2);
+const parcels=new THREE.DataTexture(fields,GRID,GRID,THREE.RGFormat);
+parcels.minFilter=parcels.magFilter=THREE.LinearFilter;
+parcels.needsUpdate=true;
+export const fieldsUniform={value:parcels};
+export function mapFarms(towns,buildings){
+ function stamp(x,z,radius,channel){
+  const u=x/STEP+GRID/2-.5,v=z/STEP+GRID/2-.5,r=radius/STEP;
+  changed(x,z,radius+STEP);
+  for(let j=Math.max(0,Math.ceil(v-r));j<=Math.min(GRID-1,v+r);j++)
+  for(let i=Math.max(0,Math.ceil(u-r));i<=Math.min(GRID-1,u+r);i++){
+   const k=2*(j*GRID+i)+channel,d=((u-i)**2+(v-j)**2)/(r*r);
+   fields[k]=Math.max(fields[k],Math.round(255*Math.min(1,1.42*(1-d))));
+  }
+ }
+ for(const p of towns)stamp(p.x,p.z,625,0);
+ for(const p of buildings)if(p.kind==='barn'){
+  stamp(p.x,p.z,485,0);
+  if(p.end)stamp(p.x-28*Math.sin(p.yaw),p.z-28*Math.cos(p.yaw),73,1);
+ }
+ parcels.needsUpdate=true;
+}
+export function grainSite(x,z){
+ const u=x/STEP+GRID/2-.5,v=z/STEP+GRID/2-.5;
+ const i=Math.floor(u),j=Math.floor(v),k=2*(j*GRID+i);
+ if(i<0||j<0||i>=GRID-1||j>=GRID-1)return false;
+ const a=u-i,b=v-j;
+ function sample(n){
+  return (1-b)*((1-a)*fields[n]+a*fields[n+2])+b*((1-a)*fields[n+GRID*2]+a*fields[n+GRID*2+2]);
+ }
+ return sample(k)>115&&sample(k+1)<45;
+}
 export let assetGroundVersion=0;
 const revisions=new Map();
 function changed(x,z,radius){
@@ -15,7 +50,7 @@ function changed(x,z,radius){
   revisions.set(i+':'+j,assetGroundVersion+1);
 }
 export function groundChanged(key,since){return (revisions.get(key)||0)>since;}
-export const assetGroundStats={pads:0,routes:0,rejected:0,routePoints:[],sites:[],bytes:data.byteLength};
+export const assetGroundStats={pads:0,routes:0,rejected:0,routePoints:[],sites:[],bytes:data.byteLength+fields.byteLength};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function groundWearAt(x,z){const ix=Math.floor((x+SPAN/2)/CELL),iz=Math.floor((z+SPAN/2)/CELL);return ix<0||iz<0||ix>=RES||iz>=RES?0:data[iz*RES+ix]/255;}
 export function groundPad(x,z,rx=15,rz=rx,yaw=0,strength=.68){
@@ -62,7 +97,7 @@ export function serviceRoute(a,b){
  const start=index(a),goal=index(b),cache=new Map();
  function point(i){if(!cache.has(i)){const x=ox+(i%nx)*step,z=oz+Math.floor(i/nx)*step;cache.set(i,{x,z,h:heightAt(x,z),blocked:runwayInfluence(x,z)>.02});}return cache.get(i);}
  function legal(p,q){const len=Math.hypot(q.x-p.x,q.z-p.z);if(Math.abs(q.h-p.h)>len*.34)return false;
-  for(let i=0;i<=4;i++){const t=i/4,x=p.x+(q.x-p.x)*t,z=p.z+(q.z-p.z)*t,h=heightAt(x,z);if(h<5||runwayInfluence(x,z)>.02||Math.abs(h-(p.h+(q.h-p.h)*t))>3)return false;}return true;}
+  for(let i=0;i<=4;i++){const t=i/4,x=p.x+(q.x-p.x)*t,z=p.z+(q.z-p.z)*t,h=heightAt(x,z);if(h<5||reserved(BASIN,x,z)||runwayInfluence(x,z)>.02||Math.abs(h-(p.h+(q.h-p.h)*t))>3)return false;}return true;}
  const scores=new Map([[start,0]]),parents=new Map(),open=[start],closed=new Set();let found=false;
  for(let iter=0;open.length&&iter<2600;iter++){
   let best=0,bestScore=Infinity;for(let j=0;j<open.length;j++){const p=point(open[j]),f=scores.get(open[j])+Math.hypot(p.x-b.x,p.z-b.z);if(f<bestScore){bestScore=f;best=j;}}

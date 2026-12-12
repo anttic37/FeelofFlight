@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Feel of Flight</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23132535'/%3E%3Cpath fill='%23ffdc8a' d='M16 3Q18 3 18 12L29 17V20L18 17L17 25L21 27V29L16 28L11 29V27L15 25L14 17L3 20V17L14 12Q14 3 16 3'/%3E%3C/svg%3E">
 <style>
   html, body { margin: 0; padding: 0; overflow: hidden; background: #0a0e14; height: 100%; }
   canvas { display: block; }
@@ -42,6 +43,20 @@
   #help { position: absolute; top: 14px; left: 16px; padding: 9px 13px; font-size: 11.5px; line-height: 1.75; color: rgba(210,232,250,0.82); }
   #help kbd { background: rgba(140,190,240,0.16); border: 1px solid rgba(160,210,255,0.25); border-radius: 4px; padding: 0 5px; font-family: inherit; }
   #help { max-width: calc(100vw - 206px); box-sizing: border-box; }
+  #help,#camera-tools { transition:opacity .55s; }
+  #ui.quiet:not(.guide) #help { opacity:0; }
+  #ui.quiet:not(.guide) #camera-tools:not(:hover):not(:focus-within) { opacity:0; }
+  #ui.clean :is(#stall,#gearwarn,#overspd) { display:none !important; }
+  #compact { display:none; }
+  #ui.minimal #panel,#ui.minimal #brand,#ui.minimal:not(.guide) :is(#help,#camera-tools) { display:none; }
+  #ui.minimal #minimap { top:16px; }
+  #ui.minimal:not(.clean) #compact { display:flex; position:absolute; left:50%; transform:translateX(-50%); bottom:22px;
+    background:linear-gradient(125deg,#0b1825da,#14232ccd); padding:11px 0; border-radius:10px;
+    box-shadow:0 6px 24px #05131e32; font-variant-numeric:tabular-nums; }
+  #compact span { padding:0 clamp(12px,2vw,24px); color:#b9d1df; font-size:10px; white-space:nowrap; letter-spacing:1px; }
+  #compact span+span { border-left:1px solid #9bbad044; }
+  #compact b { font-size:21px; font-weight:500; color:white; letter-spacing:0; }
+  #compact span:last-child b { color:#ffd58b; }
   #ui.clean :is(#help,#panel,#minimap,#brand,#camera-tools) { display:none; }
   #msg { width:max-content; max-width:88vw; text-align:center; font-size:clamp(13px,1.3vw,20px); line-height:1.55; top:17%; }
   #chips .chip { background:rgba(9,19,30,.66); color:#c0d2df; }
@@ -133,6 +148,11 @@
 <div id="ui">
   <div id="brand">F L I G H F E E L</div>
   <canvas id="minimap" class="panel" width="280" height="280"></canvas>
+  <div id="compact" class="panel">
+    <span><b id="mini-speed">0</b> KM/H</span>
+    <span><b id="mini-height">0</b> M AGL</span>
+    <span><b id="mini-power">0</b> %</span>
+  </div>
   <div id="panel">
     <div id="chips"><span id="gear-chip" class="chip">GEAR UP</span><span id="flap-chip" class="chip">FLAPS UP</span><span id="brake-chip" class="chip">BRAKE</span></div>
     <canvas id="gauges"></canvas>
@@ -145,6 +165,7 @@
   <div id="help" class="panel">
     <kbd>S</kbd> pull up &nbsp; <kbd>W</kbd> nose down &nbsp; <kbd>A</kbd>/<kbd>D</kbd> roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> rudder<br>
     <kbd>X</kbd>/<kbd>Z</kbd> throttle &nbsp; <kbd>G</kbd> gear &nbsp; <kbd>F</kbd> flaps &nbsp; <kbd>Space</kbd> brake &nbsp; <kbd>T</kbd> next runway &nbsp; <kbd>L</kbd> landing practice &nbsp; <kbd>H</kbd> clean view<br>
+    <kbd>J</kbd> simulator / minimal / cinema &nbsp; <kbd>K</kbd> ground camera &nbsp; <kbd>?</kbd> controls<br>
     <kbd>R</kbd> reset &nbsp; <kbd>C</kbd> chase feel &nbsp; <kbd>V</kbd> chase / close / wing &nbsp; <kbd>B</kbd> free cam &nbsp; <kbd>P</kbd> tuning &nbsp; <kbd>Esc</kbd> pause &nbsp; <kbd>I</kbd> invert &nbsp; <kbd>M</kbd> mute &nbsp; mouse drag orbit &nbsp; wheel or <kbd>+</kbd>/<kbd>−</kbd> zoom &nbsp; gamepad
   </div>
   <div id="camera-tools" class="panel" aria-label="Camera controls">
@@ -158,6 +179,11 @@
       <button type="button" id="camera-closer" title="Move camera closer (+)">+ Closer</button>
       <button type="button" id="camera-farther" title="Move camera farther away (−)">− Farther</button>
       <button type="button" id="camera-frame" title="Restore this view's default distance and angle">Reframe</button>
+    </div>
+    <div class="camera-row" aria-label="Flight displays">
+      <button type="button" data-display="0" aria-pressed="true">Simulator</button>
+      <button type="button" data-display="1" aria-pressed="false">Minimal</button>
+      <button type="button" data-display="2" aria-pressed="false">Cinema</button>
     </div>
     <div class="camera-hint">Drag to orbit · Scroll to change distance</div>
   </div>

@@ -7,7 +7,7 @@ import { SURFACE_TINT } from './atmosphere.js';
 // cross(viewDir, segDir) using the built-in cameraPosition uniform; segment
 // directions are computed CPU-side into a 'dir' attribute every frame.
 
-const N = 118; // history points, one per frame — the ribbon's length in time
+const N = 86, STEP = 1/50; // 1.7 seconds at every render rate
 
 const VERT = `
 attribute float side;
@@ -21,10 +21,9 @@ void main() {
   float pl = length(perp);
   perp = pl > 1e-4 ? perp / pl : vec3(0.0, 1.0, 0.0);
   vSide=side;
-  wp += perp * (side * 0.5 * mix(0.18, 0.65, age));
-  // gentler falloff (was 1.5): with a longer ribbon a steep curve faded the
-  // tail out early and gave back the length the extra history points bought
-  vAlpha = intensity * pow(1.0 - age, 1.15);
+  float width=mix(.13,.74,sqrt(age))*(.97+.1*sin(age*19.));
+  wp+=perp*(side*.5*width);
+  vAlpha=intensity*pow(1.-age,1.42);
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`;
 
@@ -38,7 +37,7 @@ const FRAG = `
 uniform vec3 uTint;
 varying float vAlpha, vSide;
 void main() {
-  gl_FragColor = vec4(vec3(0.72, 0.93, 1.0) * uTint, vAlpha * (1.0-smoothstep(.04,1.0,abs(vSide))) * .92);
+  gl_FragColor = vec4(vec3(0.83, 0.93, 1.0) * uTint, vAlpha * (1.0-smoothstep(.04,1.0,abs(vSide))) * .64);
 }`;
 
 let ribbonMat = null;
@@ -94,6 +93,10 @@ class Ribbon {
     this.mesh = new THREE.Mesh(geo, getRibbonMat());
     this.mesh.frustumCulled = false; // verts are world-space, bounds never updated
     this.mesh.renderOrder = 4;
+    this.mesh.visible=false;
+    this.mesh.material.forceSinglePass=true;
+    this.phase=this.ttl=0;
+    for(const a of [this.posA,this.dirA,this.intA])a.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.mesh);
   }
 
@@ -105,18 +108,39 @@ class Ribbon {
       this.centers[ci + 2] = p.z;
       this.intens[i] = 0;
     }
-    this.push(p, 0);
+    this.phase=this.ttl=0;
+    this.mesh.visible=false;
   }
 
-  push(p, val) {
-    const c = this.centers, w = this.intens;
-    // Respawns/teleports must not connect two distant locations with one bright
-    // ribbon. Normal flight and the continuous fragment handoff stay below this.
-    if((p.x-c[0])**2+(p.y-c[1])**2+(p.z-c[2])**2>2500)this.reset(p);
-    c.copyWithin(3, 0, (N - 1) * 3);
-    c[0] = p.x; c[1] = p.y; c[2] = p.z;
-    w.copyWithin(1, 0, N - 1);
-    w[0] = val;
+  push(p,val,dt,wind) {
+    const c=this.centers,w=this.intens;
+    if(dt>.25||(p.x-c[0])**2+(p.y-c[1])**2+(p.z-c[2])**2>2500)this.reset(p);
+    if(val>.004){
+      if(this.ttl<=0)this.reset(p);
+      this.ttl=N*STEP;
+    }else if((this.ttl-=dt)<=0){
+      this.mesh.visible=false;
+      return;
+    }
+    this.mesh.visible=true;
+    // Index zero stays attached to the live wing. Commit every time boundary
+    // crossed since the previous frame, including multiple samples on slow frames.
+    const wx=(wind?.x||0)*.62,wz=(wind?.z||0)*.62;
+    for(let i=3;i<c.length;i+=3){
+      c[i]+=wx*dt;c[i+1]-=.72*dt;c[i+2]+=wz*dt;
+    }
+    this.phase+=Math.min(.25,dt);
+    while(this.phase+1e-9>=STEP){
+      this.phase-=STEP;
+      const t=1-this.phase/dt;
+      c.copyWithin(6,3,(N-1)*3);
+      w.copyWithin(2,1,N-1);
+      c[3]=c[0]+(p.x-c[0])*t+wx*this.phase;
+      c[4]=c[1]+(p.y-c[1])*t-.72*this.phase;
+      c[5]=c[2]+(p.z-c[2])*t+wz*this.phase;
+      w[1]=w[0]+(val-w[0])*t;
+    }
+    c[0]=p.x;c[1]=p.y;c[2]=p.z;w[0]=val;
     const pos = this.posA.array, dir = this.dirA.array, inten = this.intA.array;
     let dx = 0, dy = 0, dz = 1; // carried into degenerate (stationary) segments
     for (let i = 0; i < N; i++) {
@@ -168,7 +192,7 @@ export class WingTrails {
         const body=tip.crashBody,speed=body?body.vel.length():phys.speed;
         const fade=Math.exp(-Math.max(0,phys.wreckAge||0)/1.1);
         const strength=body?.asleep?0:this.crashStrength*THREE.MathUtils.smoothstep(speed,8,45)*fade;
-        ribbon.push(tip.getWorldPosition(this._p),strength);
+        ribbon.push(tip.getWorldPosition(this._p),strength,dt,phys.wind);
       }
       return;
     }
@@ -184,11 +208,11 @@ export class WingTrails {
       );
       target = Math.max(0, target);
     }
-    this.smoothed += (target - this.smoothed) * Math.min(1, dt * 7);
+    this.smoothed += (target - this.smoothed) * (1-Math.exp(-dt*7));
     for(const [tip,ribbon] of [[this.tipL,this.l],[this.tipR,this.r]]){
       const body=tip.crashBody;
       const strength=body?(body.asleep?0:.55*THREE.MathUtils.smoothstep(body.vel.length(),8,45)*Math.exp(-body.age/1.1)):this.smoothed;
-      ribbon.push(tip.getWorldPosition(this._p),strength);
+      ribbon.push(tip.getWorldPosition(this._p),strength,dt,phys.wind);
     }
   }
 }

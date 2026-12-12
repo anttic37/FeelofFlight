@@ -1,4 +1,5 @@
-import {groundWearAt,assetGroundVersion,groundChanged} from './asset-ground.js';
+import {foliage} from './foliage.js';
+import {grainSite,groundWearAt,assetGroundVersion,groundChanged} from './asset-ground.js';
 import {indexExact} from './index-exact.js';
 import {recordWoodland,flushWoodland,woodlandStats} from './woodland-coverage.js';
 import * as THREE from 'three';
@@ -88,10 +89,29 @@ function groundPatch(kind){
     pos.setY(i,Math.min(pos.getY(i),sy*.63)+.14*u-.12*v);
    }
    const light=.38+.84*t+.13*Math.cos(x*7+z)+.12*Math.sin(pos.getX(i)*7+pos.getZ(i)*3);
-   colors.set([light*(.9+.2*t),light,light*.93],3*i);
+   if(kind===7&&y>.5)colors.set([3.8,1.9,.56],3*i);
+   else colors.set([light*(.9+.2*t),light,light*.93],3*i);
   }
   if(kind===2)g.computeVertexNormals();
   g.setAttribute('color',new THREE.BufferAttribute(colors,3));pieces.push(g);
+ }
+ // Only emit the outward blade faces; no bases hidden underground.
+ function blade(n){
+  const vertices=[];
+  for(let j=0;j<n;j++){
+   const a=2*Math.PI*j/n,b=2*Math.PI*(j+1)/n;
+   vertices.push(Math.sin(a),-.5,Math.cos(a),Math.sin(b),-.5,Math.cos(b),0,.5,0);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  g.computeVertexNormals();return g;
+ }
+ if(kind===6||kind===7){
+  for(let i=0;i<24;i++){
+   const x=(i%8-3.5)*.49,z=(Math.floor(i/8)-1)*.52+.08*Math.sin(i),h=.67+.14*Math.sin(i*17);
+   part(blade(3),x,h*.44,z,.12,h*1.3,.095);
+   if(kind===7&&i%3===0)part(new THREE.OctahedronGeometry(1),x,h,z,.14,.08,.14);
+  }
  }
  if(kind===4){
   part(new THREE.CylinderGeometry(.025,.092,1.34,4).rotateX(-1.11),-1.11,.41,-.57,1,1,1);
@@ -100,14 +120,14 @@ function groundPatch(kind){
   part(new THREE.CylinderGeometry(.13,.25,5.4,7).rotateZ(Math.PI/2),0,.15,0,1,1,1);
   part(new THREE.CylinderGeometry(.035,.105,1.15,5).rotateX(.9),.67,.43,.42,1,1,1);
  }
- for(let i=0;i<(kind===0?36:kind===3?28:kind===4?0:7);i++){
+ for(let i=0;i<(kind===0?36:kind===3?28:kind>=6||kind===4?0:7);i++){
   const a=i*2.4,r=Math.sqrt(i)*(kind===0 ? .52 : .68);
   const x=r*Math.cos(a),z=r*Math.sin(a),s=.78+.24*Math.cos(i*13.8)-r*.14;
   if(kind===0){
-   const tuft=new THREE.ConeGeometry(1,1,4,1,true).rotateY(a);
+   const tuft=blade(4).rotateY(a);
    const p=tuft.attributes.position;
    for(let j=0;j<p.count;j++)if(p.getY(j)>0)p.setX(j,.6*Math.sin(a*5));
-   part(tuft,x,s*.28,z,s*.25,s*.88,s*.25);
+   tuft.computeVertexNormals();part(tuft,x,s*.28,z,s*.25,s*.88,s*.25);
   }else if(kind===3){
    const stalk=.65+s*.72+.25*Math.sin(i*17);
    // Pairs of arching reed leaves with a broad base and narrow, bent tips.
@@ -138,16 +158,20 @@ export function createForest(scene,renderer){
  const chunks=new Map(),pending=new Set(),queue=[],geometries=[geometry(false),geometry(true)];
  const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
  const distant=[geometry(false,true),geometry(true,true)];
- const patches=[0,1,2,3,4,5].map(groundPatch);
+ const crowns=foliage();
+ const patches=[0,1,2,3,4,5,6,7].map(groundPatch);
  const palette=[[0x798243,0xb6a261],[0x3e562e,0x768343],[0x635f55,0x989077],
-   [0x6a6d2d,0xc0a354],[0x554330,0x8c785a],[0x555861,0xabadb1]]
+   [0x6a6d2d,0xc0a354],[0x554330,0x8c785a],[0x555861,0xabadb1],[0xad9443,0xe9c579],[0x97a353,0x849144]]
    .map(pair=>pair.map(c=>new THREE.Color(c)));
+ patches.forEach((g,k)=>g.setAttribute('bend',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(k>=6?2:[0,3].includes(k)?1:0),1)));
  const groundMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
  groundMat.onBeforeCompile=shader=>{
-  Object.assign(shader.uniforms,ATMO);
+  Object.assign(shader.uniforms,ATMO,{breeze:crowns.wind});
+  shader.vertexShader='uniform vec3 breeze; attribute float bend;\n'+shader.vertexShader;
   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
     float patchRange=length((modelViewMatrix*instanceMatrix[3]).xyz);
-    transformed*=1.-smoothstep(185.,420.,patchRange);`);
+    transformed.xz+=bend*breeze.xy*.15*max(0.,position.y)*sin(breeze.z*2.7+dot(instanceMatrix[3].xz,vec2(.14,.125))+position.x*.61);
+    transformed*=1.-smoothstep(185.,420.,patchRange*(bend>1.5?1.72:1.));`);
  };
  // Collapse only the distant silhouettes within haze, avoiding alpha sorting or
  // a transparent full-screen forest pass. Roots stay attached to the ground.
@@ -173,7 +197,10 @@ export function createForest(scene,renderer){
    const mesh=new THREE.InstancedMesh(patches[kind],groundMat,count);
    let n=0;
    for(let i=0;i<points.length;i+=9){
-    if(points[i+6]!==kind||groundWearAt(points[i],points[i+2])>.08)continue;
+    if(points[i+6]!==kind)continue;
+    if(kind===6&&!grainSite(points[i],points[i+2]))continue;
+    const wear=groundWearAt(points[i],points[i+2]);
+    if(wear>(kind===0||kind===7?.19:.08))continue;
     position.fromArray(points,i);
     const size=points[i+3];
     normal.set(-points[i+7],1,-points[i+8]).normalize();
@@ -197,12 +224,23 @@ export function createForest(scene,renderer){
    if(data.far!==far)m.geometry=(far?distant:geometries)[m.userData.species];
   }
   data.far=far;
-  const near=range<660 && focus.y<data.maxGround+430;
+  const dx=Math.max(0,Math.abs(focus.x-data.cx)-SIZE/2);
+  const dz=Math.max(0,Math.abs(focus.z-data.cz)-SIZE/2);
+  const gap=Math.hypot(dx,dz,Math.max(0,focus.y-data.maxGround));
+  const near=gap<430;
+  if(near&&group.children.length&&!data.leaves){data.leaves=crowns.attach(group);scene.add(data.leaves);}
+  if(data.leaves)data.leaves.visible=near;
   if(!data.cover&&data.ground.length&&near)data.cover=makeGround(data.ground);
   if(data.cover){
    data.cover.visible=near;
    // Only solid clumps within the shadow map. Grass fades too early to cast.
-   for(const m of data.cover.children)m.castShadow=m.userData.kind!==0&&range<385;
+   for(const m of data.cover.children){
+    const kind=m.userData.kind;
+    m.castShadow=kind>0&&kind<6&&range<385;
+    // Cull each patch class when even the nearest edge has faded.
+    const extra=kind>=6?248:425;
+    m.visible=gap<extra;
+   }
   }
  }
  const matrix=new THREE.Matrix4(),position=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3(),color=new THREE.Color();
@@ -236,15 +274,18 @@ export function createForest(scene,renderer){
    mesh.matrixAutoUpdate=false;mesh.computeBoundingSphere();mesh.receiveShadow=true;group.add(mesh);
   }
   group.userData.ground=ground;
+  group.userData.cx=(x+.5)*SIZE;group.userData.cz=(z+.5)*SIZE;
   group.userData.maxGround=0;
+  for(let i=1;i<trees.length;i+=7)group.userData.maxGround=Math.max(group.userData.maxGround,trees[i]+23);
   for(let i=1;i<ground.length;i+=9)group.userData.maxGround=Math.max(group.userData.maxGround,ground[i]);
   detail(group,Math.hypot((x+.5)*SIZE-focus.x,(z+.5)*SIZE-focus.z));
   group.userData.treeCount=trees.length/7;scene.add(group);chunks.set(key,group);loaded++;
  }
  function remove(group){
-  for(const g of [group,group.userData.cover])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
+  for(const g of [group,group.userData.cover,group.userData.leaves])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
  }
- function update(pos){
+ function update(pos,time=0,wind){
+  crowns.update(time,wind);
   if(off||disposed)return;focus.copy(pos);flushWoodland(renderer);
   if(groundVersion!==assetGroundVersion){
    // A late road should never remove the whole resident forest. Swap only
@@ -273,6 +314,6 @@ export function createForest(scene,renderer){
   for(const c of candidates){if(pending.size+queue.length>=3||chunks.size+pending.size+queue.length>=MAX_CHUNKS)break;pending.add(c.key);worker.postMessage(c);}
  }
  function stats(){return {coverage:woodlandStats(),off,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
- function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();groundMat.dispose();}
+ function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();groundMat.dispose();crowns.dispose();}
  return {update,stats,dispose};
 }

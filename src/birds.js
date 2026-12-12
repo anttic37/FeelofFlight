@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { heightAt } from './heightcore.js';
+import { heightAt,surfaceAt } from './heightcore.js';
 import { ATMO } from './atmosphere.js';
 
 // ---------------------------------------------------------------------------
@@ -162,20 +162,36 @@ export function createBirds(scene) {
   let last = -1;
   let live = 0, coloursReady = false;
 
-  function update(planePos, time = 0) {
+  let fields;
+  function update(planePos, time = 0, wind, settlements) {
     const dt = last < 0 ? 0 : Math.min(0.1, Math.max(0, time - last));
     last = time;
 
     let n = 0;
-    for (const f of flocks) {
-      if (f.c.distanceTo(planePos) > DESPAWN) placeFlock(f, planePos);
+    if(!fields&&settlements?.ready)fields=settlements.buildings.filter(p=>p.kind==='barn'&&p.end);
+    for (const [i,f] of flocks.entries()) {
+      if(i<3&&fields?.length){
+        if(!f.field||f.field.distanceTo(planePos)>DESPAWN){
+          const p=fields.find((p,k)=>k%3===i&&Math.hypot(p.x-planePos.x,p.z-planePos.z)<DESPAWN*.8);
+          f.field=null;
+          if(p){
+            f.field=new THREE.Vector3(p.x-49*Math.sin(p.yaw),p.y+13,p.z-49*Math.cos(p.yaw));
+            f.c.copy(f.field);f.fade=0;
+          }
+        }
+        if(f.field&&f.c.distanceTo(f.field)>85)f.heading=Math.atan2(f.field.x-f.c.x,f.field.z-f.c.z);
+      }
+      if (!f.field && f.c.distanceTo(planePos) > DESPAWN) placeFlock(f, planePos);
       f.fade = Math.min(1, f.fade + dt / FADE_S);
 
       // STARTLE. The flock breaks outward and beats hard, then re-forms. Measured
       // against the flock centre rather than per bird: a flock scatters as a unit,
       // and one bird reacting while its neighbours glide on looks like a bug.
       const near = f.c.distanceTo(planePos);
-      if (near < STARTLE_R) f.startle = 1;
+      if (near < (f.field?92:STARTLE_R)){
+        if(f.field)f.heading=Math.atan2(f.c.x-planePos.x,f.c.z-planePos.z);
+        f.startle=1;
+      }
       f.startle = Math.max(0, f.startle - dt * 0.45);
 
       f.heading += f.turn * dt * (1 + f.startle * 2.2);
@@ -183,10 +199,10 @@ export function createBirds(scene) {
       const sp = f.speed * (1 + f.startle * 1.6);
       f.c.x += Math.sin(f.heading) * sp * dt;
       f.c.z += Math.cos(f.heading) * sp * dt;
-      // Climb while soaring, dive while fleeing, and never below the ridge.
-      f.c.y += (f.climb - f.startle * 9) * dt;
-      const ground = Math.max(0, heightAt(f.c.x, f.c.z));
-      const floor = ground + 18, ceil = ground + 240;
+      f.c.x+=(wind?.x??0)*dt*.32;f.c.z+=(wind?.z??0)*dt*.32;
+      const ground=Math.max(0,surfaceAt(f.c.x,f.c.z).h);
+      const floor=ground+(f.field?10:18),ceil=ground+240;
+      f.c.y+=dt*(f.field?f.startle*17+(floor+3-f.c.y)*.45:f.climb-f.startle*9);
       if (f.c.y < floor) f.c.y = floor;
       if (f.c.y > ceil) f.c.y = ceil;
 
@@ -201,6 +217,7 @@ export function createBirds(scene) {
         pos.set(f.c.x + b.o.x * push + Math.cos(f.orbitPh + b.bob) * f.orbit * 0.35,
           f.c.y + b.o.y * push + Math.sin(b.bob) * 1.6 + f.startle * 6,
           f.c.z + b.o.z * push + Math.sin(f.orbitPh + b.bob) * f.orbit * 0.35);
+        if(f.field)pos.y=Math.max(pos.y,Math.max(0,surfaceAt(pos.x,pos.z).h)+2.4);
         // Face the flock's heading, banked into the turn — a soaring bird is
         // always leaning, and a level one reads as a paper dart.
         const s = b.span * f.fade;

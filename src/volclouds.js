@@ -223,16 +223,14 @@ function renderWeatherMap(renderer, target, seed, smooth = SMOOTH_K) {
       // one, or a tight pair, and the spacing histogram stops having a spike at the cell
       // pitch. cover is per DRAW, so it is a third of what it was for the same total.
       //
-      // The 5x5 neighbourhood is not optional with full jitter — a blob centred at 0.95
-      // with radius 0.85 reaches 1.8 cells, so a 3x3 search clips blobs at the cell
-      // boundary and puts back straight edges of a different kind. Cost is irrelevant:
-      // this bakes once into a 4096 texture, it is not a per-frame path.
+      // Centres in cells two steps away are at least 1.05 cells from f.
+      // Even the largest radius is .85, so only the nearest nine cells contribute.
       float blobs(vec2 uv, float freq, float s, float cover, float rMin, float rMax) {
         vec2 p = uv * freq;
         vec2 i = floor(p), f = fract(p);
         float m = 0.0;
-        for (int y = -2; y <= 2; ++y) {
-          for (int x = -2; x <= 2; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+          for (int x = -1; x <= 1; ++x) {
             vec2 g = vec2(float(x), float(y));
             for (int k = 0; k < 3; ++k) {
               vec3 h = hash33(i + g, vec2(freq), s + float(k) * 19.73);
@@ -240,6 +238,7 @@ function renderWeatherMap(renderer, target, seed, smooth = SMOOTH_K) {
               vec2 c = g + 0.05 + h.xy * 0.9;           // jittered centre, full cell
               float r = mix(rMin, rMax, fract(h.z * 7.31 + float(k) * 0.41));
               float d = length(f - c) / r;
+              if (d >= 1.) continue;
               m = smax(m, 1.0 - smoothstep(0.35, 1.0, d), 0.12); // soft round falloff
             }
           }
@@ -279,10 +278,10 @@ function renderWeatherMap(renderer, target, seed, smooth = SMOOTH_K) {
         // so layer 3 draws on genuinely bigger footprints instead of the same ones
         float g = smax(big * 1.00, mid * 0.55, 0.16);
 
-        // b: cirrus. Smooth and broad, stretched along one axis so it streaks.
-        // per-axis periods MUST match the per-axis frequencies, or the map does not join
-        float b = vn(vec2(q.x * 5.0,  q.y * 17.0), vec2(5.0,  17.0)) * 0.6
-                + vn(vec2(q.x * 11.0, q.y * 31.0), vec2(11.0, 31.0)) * 0.4;
+        // Only broad footprints support a deep cloud. Break up their crowns
+        // without extruding every low puff into a thin vertical column.
+        float crown = vn(q * 86., vec2(86.));
+        float b = smax(big, mid * .72, .16) * (.89 + .15*crown);
 
         // a: PER-COLUMN CLOUD TOP, and the alpha channel exists for exactly this.
         // The library's maxLayerHeights is a vec4 — ONE top per layer, globally. Since
@@ -483,10 +482,10 @@ function applyIslandCap(renderer, weather, repeat) {
           ? m * t
           // MULTIPLY by (1 - t), and hold the quiet districts down while we are here.
           : m * (1.0 - t) * mix(uQuiet, 1.0, smoothstep(0.0, 0.58, cl));
-        // b (veil) left alone by both passes, and so is a (per-column cloud top) — the
+        // All layers share the island mask except a (per-column cloud top) — the
         // add pass MUST write 0 there or dst + 1.0 saturates the channel to white and
         // every column gets the same top again, silently undoing the lid fix.
-        gl_FragColor = vec4(v, v, uAdd > 0.5 ? 0.0 : 1.0, uAdd > 0.5 ? 0.0 : 1.0);
+        gl_FragColor = vec4(v, v, v, uAdd > 0.5 ? 0.0 : 1.0);
       }`,
     depthTest: false, depthWrite: false,
     blending: THREE.CustomBlending,
@@ -774,168 +773,17 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // faces, no banding, just slightly softer self-shadowing.
   clouds.shadow.mapSize.set(1024, 1024);
 
-  // Four layers, used as size classes. Only three weather channels carry a
-  // distribution — measured over the generated texture: r is sparse blobs (mean
-  // 0.27), g sparser (0.16), b a smooth full-range bell (0.50). The a channel is
-  // a constant 1.0, NOT a distribution: point a layer at it and you get
-  // permanent overcast. weatherExponent thins a channel out, but note that
-  // thinning the smooth b field yields FEWER, LARGER slabs rather than small
-  // puffs, so b is only good for the high veil.
-  //
-  // The convective classes share ONE base altitude, because they should: in a
-  // real cumulus field every cloud condenses at the same lifting condensation
-  // level and they differ only in how far they climb. That is what makes the
-  // bases line up flat while the tops vary — and it is where the size range
-  // comes from. Two of them ride the same r channel on purpose: the strongest
-  // cells of a field are exactly the ones that build deepest.
-  //
-  // Keep the depths WELL under the blob widths. Real fair-weather cumulus are
-  // far wider than they are deep — flat-bottomed lozenges with bumpy tops — and
-  // a weather blob here is a few km across, so depths of a few hundred metres
-  // are what read as cloud. Push a ribbon-shaped blob up past a kilometre and it
-  // stops being a cloud and becomes a curtain. Tops run 880/1040/1240 m off a
-  // 620 m base: enough spread to see, flat enough to look right.
-  //
-  // shapeDetailAmount is back to the library's own 1.0. It was cut to 0.45 because at
-  // full strength the deck read as lace instead of mass — but that was against the
-  // library's tessellated cellular weather map, where every cell already touched its
-  // neighbours and the fine erosion had only thin walls to chew through. On the blob map
-  // the clouds are solid bodies with space around them, so full detail carves surface
-  // texture rather than holes, and it also removes the sprayed dust that was hanging
-  // around the edges. Costs nothing measurable: 6.92 ms against 7.09 at 0.45.
-  //
-  // Worth remembering as a general point — a value tuned against one weather field is not
-  // transferable to another. Half the numbers in this file were re-derived when the map
-  // changed and this one was simply missed.
-  // DENSITY MUST REACH ZERO AT THE CEILING. This is the one that kept producing
-  // "sliced" clouds. A profile of (linear -0.6, constant 1.0) looks like a taper
-  // and reads like one in the code, but it still leaves 0.4 density at the top of
-  // the layer — and the layer ends there, so every cloud gets cut flat across.
-  // Seen from below you rarely notice; from above the whole field is slabs.
-  // Ending at exactly 0 is what gives them rounded tops. A linear ramp beats an
-  // exponential here: the exponential spends most of its range near zero, which
-  // thins the cloud out from the base up and puts the boxiness back.
-  const TOP_TAPER = [0, 0, -1.0, 1.0];
-  // ...BUT A KNIFE-EDGE BASE IS ITS OWN ARTIFACT, and it is the one that survived
-  // everything else. Full density at h=0 makes the underside a mathematical plane,
-  // and a plane seen at a shallow angle is a perfectly straight line — so from low
-  // altitude the deck ends in horizontal razor edges that run the width of the
-  // frame, plus rectangular shelves where a distant layer saturates through its
-  // whole depth. Visible in the raymarch's own alpha buffer as straight-sided red
-  // strips while the near cumulus cores are correctly lobed.
-  //
-  // A*exp(b*h) + m*h + c with A = -1, b = -14, c = 1, m = -1: zero at both ends,
-  // but the rise happens in the bottom 19% of the layer instead of instantly, so
-  // the base is soft over ~50-95 m and the plane stops being a plane. That is still
-  // short enough to read as a flat cumulus base from level flight, which is the
-  // reason TOP_TAPER existed. It peaks at 0.74 rather than 1.0, and the missing
-  // optical depth is welcome: it is saturation that was drawing the edges.
+  // Density profiles taper the tops and soften the lower transition.
   const BASE_SOFT = [-1, -14, -1, 1];
-  // Zero at BOTH ends, for the deepest layer. A top-only taper leaves full
-  // density on the layer floor, which is right for a flat cumulus base — but on
-  // a layer this deep the cells that only just clear the coverage threshold then
-  // hang below it as thin full-strength columns, and the big clouds grew a beard
-  // of tendrils. Fading the base as well lets those marginal cells stay faint.
-  // The flat-based look still comes from the two shallower layers, which carry
-  // most of the sky.
   const BOTH_TAPER = [-1, -2.4, -0.909, 1];
-  // THREE LAYERS, NOT FOUR, AND EVERY NUMBER HERE WAS SET BY EYE FROM THE PANEL rather than
-  // derived. That is the point of the panel, and it is worth saying plainly: the previous set
-  // was reasoned out one constraint at a time and this one beat it in a couple of minutes of
-  // dragging. Where the old reasoning still explains WHY a control does what it does it is
-  // kept below, because that is what makes the next pass quick — but it no longer explains
-  // these particular values, and it should not be read as if it does.
-  //
-  // The cirrus veil is gone: too high to fly among, and it was the one layer that had to be
-  // held on a knife edge (its threshold sat deliberately just below zero, so any nudge to
-  // global coverage turned the upper sky to fizzy mush). The library's uniforms are vec4, so
-  // four slots always exist — the unused one is simply left at zero density below.
-  //
-  //   640-1070    small puffs, the layer you climb through
-  //   2490-3630   the deep one, where the masses build
-  //   6610-7210   a thin sheet above them
-  //
-  // NOTE THE ROLES SWAPPED. The deep layer used to be the third; it is now the second, so
-  // the profiles below no longer line up with the reasoning that named them — see the
-  // profile note on each.
+  // Three active layers. The fourth slot is disabled below.
   const LAYERS = [
-    // SEPARATION comes from the exponent. At 1.0 the surviving coverage is a connected
-    // carpet whose arms extrude into long chained masses; raising it keeps only each blob's
-    // core, so clouds come out discrete with sky between them. This layer runs BELOW 1.0 on
-    // purpose — it is the low scatter, and letting it connect up is what makes it read as a
-    // broken field near the ground rather than as separate puffs floating in a row.
-    // SIZE COMES FROM THE PER-LAYER BAR, not from global coverage and not from
-    // localWeatherRepeat. Rearranging the library's threshold, a layer produces nothing
-    // unless weather^exponent > (1 - cfw - coverage*heightScale)/(1 - cfw), so
-    // coverageFilterWidth is per-layer coverage: raising it lowers the bar, each cell's
-    // above-bar region widens, and in the lifted districts neighbours merge. Global coverage
-    // does the same to EVERY layer at once, which is why it is the blunt one.
-    // ...and density has to come BACK when cfw goes up, because peak density is
-    // coverage * heightScale / cfw — a wider filter spreads the same coverage over a longer
-    // ramp and THINS the cloud. Raise cfw alone and it reads as less cloud, not more.
-    // Watch the bar against the masked sea, which sits at 0.07: drive it near zero and the
-    // sea makes faint cloud too, which draws a thin haze line along the whole horizon at
-    // cloud-base height — a full-width straight edge, and a nasty one to diagnose.
-    { channel: 'r', altitude: 640, height: 515, densityScale: 0.23,
-      weatherExponent: 0.79, shapeAlteringBias: 0.38, coverageFilterWidth: 0.69,
-      shapeAmount: 0.77, shapeDetailAmount: 0.73, shadow: true, profile: BASE_SOFT },
-    // THE DEEP ONE. 1820 m of it, and a high exponent so only the strongest cells survive to
-    // fill it — that combination is what builds masses rather than curtains. Depth alone
-    // cannot do it: every layer draws on the same weather field and so inherits the same
-    // footprint, so making one taller without thinning the field just extrudes it upward.
-    // THE BIAS HAS TO RISE WITH THE DEPTH. shapeAlteringFunction is 1 - (2*hf^bias - 1)^2,
-    // peaking at hf = 0.5^(1/bias) — a tenth of the way up at 0.3, a third at 0.62. That peak
-    // is where the coverage boost is strongest, so a tall layer at a low bias crams its width
-    // into the bottom tenth and tapers away above: a pancake with a spike, not a tower. 0.67
-    // puts the widest part just over a third up, which is where a cumulus actually carries it.
-    // PROFILE: this is now the deep layer but it keeps BASE_SOFT, which was chosen for the
-    // shallow ones — full density on the floor, softened over the bottom ~19%. The both-ends
-    // taper exists precisely for depth like this, since cells that only just clear the
-    // threshold otherwise hang below as thin full-strength columns and grow a beard of
-    // tendrils. Checked rather than assumed before leaving it: masking cloud by what
-    // disappears when the layers are zeroed, then measuring each image column's underside
-    // against the median of its 41-column neighbourhood, no column on seed 3282622387 hangs
-    // more than 10 px below its neighbours from 900 m, 1400 m or 2600 m — mean deviation
-    // 0.97/0.55/1.14 px. BOTH_TAPER measures no better and is worse from above (1.79). So
-    // the beard is a density problem, not a depth problem, and this is the first thing to
-    // suspect if the layer ever grows one.
-    { channel: 'r', altitude: 2220, height: 1430, densityScale: 0.115,
-      weatherExponent: 2.22, shapeAlteringBias: 0.67, coverageFilterWidth: 0.505,
-      shapeAmount: 1.0, shapeDetailAmount: 0.87, shadow: true, profile: BASE_SOFT },
-    // A thin sheet on its own channel, so it is decorrelated from the two below and drifts
-    // across them instead of sitting directly on top. Low bias because it is shallow: the
-    // widest part wants to be near the floor when there are only 600 m to play with.
-    // PROFILE: BOTH_TAPER, which reaches zero at the base as well as the ceiling. Chosen
-    // originally for a deep layer and inherited here, but it happens to be right for a high
-    // sheet for a different reason — the stock profile sits at 0.25 density on the floor, so
-    // a thin layer gets sliced off flat along its underside and squared off at the end of
-    // every streak, which is what hard cut edges near the horizon look like.
-    // 0.78, AND THE ONLY HARD CONSTRAINT ON THIS NUMBER IS THAT IT STAY BELOW 1 - coverage.
-    // The library's coverage stage is
-    //   factor  = 1 - coverage * shapeAlteringFunction(heightFraction, bias)
-    //   density = remapClamped(mix(localWeather, 1, cfw), factor, factor + cfw)
-    // so the layer produces nothing unless weather^exponent > (1 - cfw - coverage*hs)/(1 - cfw).
-    // At the shipped cfw 0.88 against coverage 0.19 that numerator is 0.12 - 0.19*hs, which
-    // goes NEGATIVE for hs > 0.6316 — at bias 0.46 that is heightFraction 0.029..0.622, 59%
-    // of the layer's 600 m. Over that span the bar is below zero, so the layer passed density
-    // at weather = 0: it had stopped reading the weather map at all, and therefore escaped the
-    // island cap, which works by writing r and g in that map (applyIslandCap, and its uFloor
-    // 0.08 cannot hold a bar that is already negative). What that looked like is worth
-    // recording because it is NOT the obvious failure: shapeAmount 1.0 erodes the 0.0795 that
-    // cleared the bar down to a ~0.0044 peak, so it was never a solid lid — it was a faint
-    // veil over the whole world at 6.6-7.2 km, thickening into a band a few degrees above the
-    // horizon where the 18 km ray clamp shortens the crossing through the sheet. Exactly the
-    // knife-edge the old cirrus veil was deleted for (see the note above LAYERS), which is why
-    // the coverage note at the top of this file says the veil's filter width has to track
-    // coverage — this layer inherited the veil's job and stopped tracking.
-    // 0.78 puts the bar back at (1 - 0.19 - 0.78)/0.22 = 0.136 at the height where hs peaks,
-    // higher everywhere else, so g^2.55 has to beat it: g > 0.46 at best, 0.51 over most of
-    // the layer — the big-class cores only, which the cap's multiply then confines to the
-    // island. DENSITY DELIBERATELY UNCHANGED at 0.26: peak density is coverage*hs/cfw, so
-    // narrowing the filter RAISES the peak (0.216 -> 0.244). The put-density-back note on the
-    // first layer is about WIDENING and runs the other way. maxRayDistance stays at 18000 for
-    // the same reason it was set there — with the sheet gated back onto the island the clamp
-    // has nothing left to cut.
+    { channel: 'r', altitude: 640, height: 440, densityScale: 0.21,
+      weatherExponent: 0.81, shapeAlteringBias: 0.37, coverageFilterWidth: 0.71,
+      shapeAmount: 0.8, shapeDetailAmount: 0.74, shadow: true, profile: BASE_SOFT },
+    { channel: 'b', altitude: 2070, height: 1030, densityScale: 0.125,
+      weatherExponent: 1.58, shapeAlteringBias: 0.54, coverageFilterWidth: 0.62,
+      shapeAmount: 0.93, shapeDetailAmount: 0.83, shadow: true, profile: [-1,-7,-1,1] },
     { channel: 'g', altitude: 6610, height: 600, densityScale: 0.26,
       weatherExponent: 2.55, shapeAlteringBias: 0.46, coverageFilterWidth: 0.75,
       shapeAmount: 1.0, shapeDetailAmount: 0.79, shadow: true, profile: BOTH_TAPER },
@@ -1115,7 +963,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // fog; only genuine highlights should glow.
   const bloom = new BloomEffect({
     intensity: 0.7,
-    luminanceThreshold: 1.25,
+    luminanceThreshold: 1.19,
     luminanceSmoothing: 0.2,
     mipmapBlur: true,
     radius: 0.62,
