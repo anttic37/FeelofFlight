@@ -92,7 +92,7 @@ export const ATMO = {
 
 // ---------------------------------------------------------------------------
 // AERIAL PERSPECTIVE. Patched into three's shared fog chunks rather than into
-// each material: terrain, water, scatter, runways, the plane and the sprites
+// each material: terrain, scatter, runways, the plane and the sprites
 // all fog through these same includes, so one patch reaches the whole scene and
 // nothing can be forgotten. Must run before any material compiles.
 let patched = false;
@@ -116,6 +116,7 @@ export function patchAerialPerspective() {
   THREE.ShaderChunk.fog_pars_vertex = `
 #ifdef USE_FOG
   uniform vec3 uAtmSunDir;
+  varying float vFogAir;
   varying float vFogDepth;
   varying float vFogMu;   // cos angle between the view ray and the sun
 #endif`;
@@ -124,7 +125,13 @@ export function patchAerialPerspective() {
   // sits at the origin in view space — so the view ray is just its direction.
   THREE.ShaderChunk.fog_vertex = `
 #ifdef USE_FOG
-  vFogDepth = - mvPosition.z;
+  // Average density of an exponential boundary layer along the sightline.
+  // Three-point quadrature is stable even when looking horizontally.
+  vFogDepth = length(mvPosition.xyz);
+  float startY = cameraPosition.y;
+  float endY = startY + dot(mvPosition.xyz, viewMatrix[1].xyz);
+  vec3 heights = vec3(startY, .5*(startY+endY), endY);
+  vFogAir = dot(exp2(-max(heights, vec3(0.)) / 500.), vec3(1.,4.,1.) / 6.);
   vec3 sunView = normalize((viewMatrix * vec4(uAtmSunDir, 0.0)).xyz);
   vFogMu = dot(normalize(mvPosition.xyz), sunView);
 #endif`;
@@ -136,6 +143,7 @@ export function patchAerialPerspective() {
   uniform vec3 uAtmHazeToward;
   uniform vec3 uAtmGlow;
   uniform float uAtmSunPower;
+  varying float vFogAir;
   varying float vFogDepth;
   varying float vFogMu;
   #ifdef FOG_EXP2
@@ -151,14 +159,19 @@ export function patchAerialPerspective() {
   #ifdef FOG_EXP2
     float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
   #else
-    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+    float farMix = smoothstep(fogNear, fogFar, vFogDepth);
+    float pathKm = max(0., vFogDepth - 205.) * .001;
+    float air = clamp(vFogAir,0.,1.);
+    float opticalDepth = pathKm * (.045 + .122*air) * smoothstep(.0,1.3,pathKm);
+    float ffAirScatter = 1. - exp2(-opticalDepth);
+    // Keep night visibility. During the day valleys gather more haze than ridges.
+    float fogFactor = mix(farMix, ffAirScatter+(1.-ffAirScatter)*farMix*(.48+.38*air), uAtmSunPower);
   #endif
-  fogFactor += (1.0-fogFactor)*.086*uAtmSunPower*smoothstep(360.,4400.,vFogDepth);
-  // forward scattering: haze warms and brightens toward the sun. The wide term
-  // is the general glow, the tight one is the flare right around it.
   float fwd = clamp(vFogMu, 0.0, 1.0);
   vec3 haze = mix(uAtmHazeAway, uAtmHazeToward, pow(fwd, 2.2));
-  haze += uAtmGlow * pow(fwd, 14.0) * 0.35 * uAtmSunPower;
+  float middle = (1.-smoothstep(3800.,12500.,vFogDepth))*uAtmSunPower;
+  haze *= mix(vec3(1.), vec3(.48,.62,.86), middle*(1.-.62*fwd));
+  haze += uAtmGlow * pow(fwd, 14.0) * 0.20 * uAtmSunPower;
   gl_FragColor.rgb = mix( gl_FragColor.rgb, haze, fogFactor );
 #endif`;
 }
@@ -270,10 +283,9 @@ void main() {
   vec3 d = normalize(vWorld - cameraPosition);
   float up = clamp(d.y, 0.0, 1.0);
   float mu = clamp(dot(d, uAtmSunDir), 0.0, 1.0);
-  // the gradient: a low exponent keeps blue well down toward the horizon
-  vec3 col = mix(uHorizon, uZenith, pow(up, 0.42));
-  // haze piles up along the horizon, where you look through the most air
-  col = mix(col, uHaze, pow(1.0 - up, 7.0) * 0.9);
+  // Ease the horizon tangent so the last strip of ocean meets the sky.
+  vec3 col = mix(uHorizon, uZenith, pow(up, .53)*smoothstep(0.,.062,up));
+  col = mix(col, uHaze, pow(1.0 - up, 5.2) * .89);
   // Mie forward scattering: a broad warm brightening across the sun's half of
   // the sky, plus the tight halo hugging the disc itself
   // The broad term is what makes a sunset: it washes the sun's whole half of the sky, so
@@ -285,11 +297,12 @@ void main() {
     vec2 high=d.xz/(up+.14);
     vec2 shear=mat2(.8,.6,-.6,.8)*high;
     float veil=vnoise3(vec3(high*1.6,7.3));
-    shear.y+=.19*veil+.07*sin(shear.x*3.1);
+    // Narrow filaments inside a few broad fans with a curved spine.
+    shear.y+=.36*veil+.11*sin(shear.x*3.1+high.y);
     float fibre=vnoise3(vec3(shear*vec2(4.,14.),5.1));
-    float fine=vnoise3(vec3(shear*vec2(12.,44.),3.8));
-    float ice=smoothstep(.46,.86,veil*.46+fibre*.31+fine*.23);
-    float amount=.31*ice*smoothstep(.065,.34,up)*(1.-smoothstep(.2,.97,uStars));
+    float fine=vnoise3(vec3(shear*vec2(12.,44.)+fibre*.95,3.8));
+    float ice=smoothstep(.35,.76,veil)*smoothstep(.41,.89,.53*fibre+.47*fine);
+    float amount=.23*ice*smoothstep(.065,.34,up)*(1.-smoothstep(.2,.97,uStars));
     col+=amount*(uHorizon*.28+uGlow*(.09+.18*mu*mu)*uSunHalo);
   }
 

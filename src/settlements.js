@@ -10,7 +10,7 @@ function building(kind,width,depth){
   const slate=church?0x39464a:barn?0x595c5e:small?0x41494b:inn?0x674335:0x9f4f35;
   const wood=0xefe3c9,trim=0x56493a,window=0x25394a;
   const a=width/2,b=depth/2,h=barn?5.7:inn?6.6:small?3.2:4.1;
-  const peak=h+(barn?4:3);
+  const peak=h+(barn?4.6:small?3.45:inn?3.6:3.1);
   const verts=[],colors=[],finishes=[],c=new THREE.Color();
   function face(col,A,B,C,D){
     c.setHex(col);
@@ -32,7 +32,39 @@ function building(kind,width,depth){
   for(const s of [-1,1]){
     const e=(b+.53)*s,l=(-a-.48)*s,r=-l;
     face(wall,[a*s,h,b*s],[a*s,h,-b*s],[a*s,peak,0]);
-    face(slate,[l,h-.22,e],[r,h-.22,e],[r,peak,0],[l,peak,0]);
+    // A gambrel on the barns, pitched slate roofs and boxed eaves on houses.
+    if(barn){
+      const f=e*.65,k=peak-1.42;
+      face(slate,[l,h-.22,e],[r,h-.22,e],[r,k,f],[l,k,f]);
+      face(slate,[l,k,f],[r,k,f],[r,peak,0],[l,peak,0]);
+      const X=s*a;
+      for(const q of [-1,1]){
+        const v=q*s;
+        const A=[X,h,b*v],B=[X,k,f*q],C=[X,peak,0];
+        face(wall,A,q>0?B:C,q>0?C:B);
+      }
+    }else{
+      face(slate,[l,h-.22,e],[r,h-.22,e],[r,peak,0],[l,peak,0]);
+    }
+    box(0x44443e,0,h-.43,e,width+1.08,.14,.18);
+    box(trim,0,h-.44,s*(b+.27),width+.8,.13,.55);
+    if(!church)box(0x555852,s*(a-.23),.18,s*(b+.12),.125,h-.42,.14);
+    if(!barn&&!church){
+      // Projecting dormers with cheek walls, fascia, glass and mullions.
+      for(const x of inn?[-4.8,0,4.8]:[small?1.9:2.5]){
+       const z=s*b*.76,Y=h+.43;
+       box(wall,x,Y,z-s*.97,2.24,1.61,1.95);
+       box(wood,x,Y+.17,z+s*.037,1.61,1.17,.094);
+       box(window,x,Y+.26,z+s*.093,1.4,.99,.064);
+       box(wood,x,Y+.23,z+s*.13,.09,1.05,.05);
+       face(wall,[x-1.12*s,Y+1.6,z],[x+1.12*s,Y+1.6,z],[x,Y+2.3,z]);
+       for(const q of [-1,1]){
+        const A=[x+q*1.35,Y+1.48,z+s*.21],B=[x,Y+2.31,z+s*.21];
+        const C=[x,Y+2.31,s*.31],D=[x+q*1.35,Y+1.48,s*.31];
+        if(s*q<0)face(slate,A,B,C,D);else face(slate,D,C,B,A);
+       }
+      }
+    }
     face(trim,[l,h-.41,e],[r,h-.41,e],[r,h-.22,e],[l,h-.22,e]);
     function panel(col,x,y,w,height,out){
       const z=(b+out)*s,L=x-w*.5*s,R=x+w*.5*s;
@@ -93,6 +125,14 @@ function building(kind,width,depth){
     face(window,[x,h+.29,.57*s],[x,h+.29,-.57*s],[x,h+1.4,-.57*s],[x,h+1.4,.57*s]);
   }
   box(slate,0,peak-.11,0,width+1,.18,.27);
+  if(barn){
+    // Slatted roof ventilators.
+    for(const x of [-5,5]){
+      box(trim,x,peak-.32,0,2.05,1.33,1.64);
+      for(const y of [.13,.42,.71])box(wood,x,peak+y,0,2.21,.097,1.76);
+      box(slate,x,peak+.97,0,2.55,.24,2.02);
+    }
+  }
   if(church){
     const x=-a+2.5;
     box(wall,x,.3,0,5,14,5);
@@ -153,7 +193,8 @@ function plantGardens(scene,buildings,roads){
   const pos=hedge.attributes.position,tones=[];
   for(let i=0;i<pos.count;i++){
     const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
-    const r=1+.14*Math.sin(x*11+y*5)*Math.cos(z*8),v=.79+.46*y+.72*(r-1);
+    const r=.93+.19*Math.sin(x*11+y*5)*Math.cos(z*8)+.084*Math.sin(18*z+9*y+4*x);
+    const v=.65+.4*y+.9*(r-.92)+.14*Math.sin(x*16+z*28);
     pos.setXYZ(i,x*r,y*r,z*r);tones.push(v,v,v*.91);
   }
   hedge.computeVertexNormals();
@@ -163,7 +204,7 @@ function plantGardens(scene,buildings,roads){
   mesh.name='Garden hedge';
   const dummy=new THREE.Object3D(),color=new THREE.Color();
   plants.forEach(({x,y,z,r},i)=>{
-    dummy.position.set(x,y,z);dummy.scale.set(r*1.3,r*1.24,r);dummy.rotation.y=x;
+    dummy.position.set(x,y,z);dummy.scale.set(r*1.3,r*(1.09+.19*Math.cos(z)),r);dummy.rotation.y=x;
     dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);
     mesh.setColorAt(i,color.setHex(i%3===0?0x627334:0x445d30));
   });
@@ -188,16 +229,26 @@ export function createSettlements(scene,obstacles,tracks){
     const base=mat.onBeforeCompile;
     mat.onBeforeCompile=(shader,renderer)=>{
       base.call(mat,shader,renderer);
-      shader.vertexShader='attribute float finish; varying vec3 siding;\n'+shader.vertexShader
+      shader.vertexShader='attribute float finish; varying vec3 siding; varying vec3 localWall;\n'+shader.vertexShader
         .replace('#include <color_vertex>',`#include <color_vertex>
-          float tone=fract(instanceMatrix[3].x*.37);
+          localWall=position;
+          float tone=fract(instanceMatrix[3].x*.37+instanceMatrix[3].z*.13);
+          if(finish==2. && tone>.66)vColor.xyz=mix(vColor.xyz,vec3(.16,.105,.067),.69);
+          if(finish==3. && tone<.25)vColor.xyz*=vec3(.69,.78,.85);
           if(finish==2. && tone<.37)vColor.xyz=vec3(.072,.086,.093);
           if(finish==3. && tone>.73)vColor.xyz*=vec3(.84,.72,.49);
           siding=vec3(position.x+(finish==2.?0.:position.z),finish,step(.38,tone));`);
-      shader.fragmentShader='varying vec3 siding;\n'+shader.fragmentShader
+      shader.fragmentShader='varying vec3 siding; varying vec3 localWall;\n'+shader.fragmentShader
         .replace('#include <color_fragment>',`#include <color_fragment>
           float closeUp=1.-smoothstep(.06,.38,fwidth(siding.x));
-          if(siding.y>1.5) diffuseColor.rgb*=1.-closeUp*.18*pow(.5+.5*cos(siding.x*11.),4.);
+          float tile=localWall.y*4.3;
+          float line=abs(fract(tile+.5)-.5);
+          float seam=abs(fract(localWall.x*2.7+.5*mod(floor(tile),2.))-.5);
+          float grain=abs(fract(siding.x*3.92)-.5);
+          float aa=1.-smoothstep(.16,.83,fwidth(tile)+fwidth(grain));
+          if(abs(siding.y-2.)<.1)diffuseColor.rgb*=1.-aa*(.23*(1.-smoothstep(.01,.16,line))+.11*(1.-smoothstep(.02,.12,seam)));
+          if(siding.y>2.5)diffuseColor.rgb*=.91-.17*closeUp*(1.-smoothstep(.01,.18,grain));
+          diffuseColor.rgb*=.65+.35*smoothstep(.0,1.41,localWall.y);
           float litPane=(abs(siding.y-1.)<.1?siding.z:0.);`)
         .replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
           #ifdef USE_FOG
@@ -225,12 +276,14 @@ export function createSettlements(scene,obstacles,tracks){
       group.add(mesh);
     }
     for(const path of roads)paintLane(path,3.6,.68);
+    for(const path of data.bridgeRoads)paintLane(path,3.8,.72);
+    for(const p of data.turnouts)groundPad(p.x,p.z,13,13,0,.59);
     for(const path of drives)paintLane(path,2.4,.51);
     plantGardens(scene,buildings,roads);
-    mapFarms(towns,buildings);
+    mapFarms(towns,buildings,data.fields);
     commitGround();
     scene.add(group);
-    Object.assign(stats,{ready:true,towns,roads,buildings,links:roads.length-towns.length-towns.reduce((n,t)=>n+t.farms,0),
+    Object.assign(stats,{ready:true,towns,roads,buildings,bridgeRoads:data.bridgeRoads,links:roads.length-towns.length-towns.reduce((n,t)=>n+t.farms,0),
       batches:group.children.length,installMs:performance.now()-start});
   };
   worker.postMessage({seed:getTerrainSeed(),obstacles:obstacles.map(({x,z})=>({x,z})),tracks});

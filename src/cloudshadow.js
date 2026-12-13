@@ -70,16 +70,13 @@ function blackPixel() {
   return t;
 }
 
+export const uGroundTime = { value: 0 };
 export const CLOUD_SHADOW = {
+  uCsTime: uGroundTime,
   uCsMap:      { value: blackPixel() },
   uCsTileM:    { value: 100222 },          // sqrt(2) * R / 90, the default repeat
   uCsOrigin:   { value: new THREE.Vector2(0.5, 0.5) },
-  // Base of the low convective deck. Shadow is cast from the FLOOR of the cloud,
-  // which is where the light actually stops; using the mid-height would slide every
-  // shadow downsun by half a cloud's depth. This is the NOMINAL base — patchLayerTops
-  // lifts it per column, and with the sun at 45 degrees every 100 m of lift slides
-  // that column's shadow 100 m downsun. Worth knowing before chasing a shadow that
-  // sits slightly off its cloud; not worth a second raymarch to fix.
+  // Approximate height of the low deck, synced when the height or width changes.
   uCsBase:     { value: 640 },
   // COVERAGE THRESHOLD, PINNED TO THE LAYERS' OWN BAR. Four size classes each clear
   // a different bar out of the same map — 0.46 for the softest, 0.745 for the
@@ -89,7 +86,7 @@ export const CLOUD_SHADOW = {
   // across it. Measured over a 128x128 grid spanning the island: weather clears
   // 0.46 on 17.2% of the ground, and this pair shadows 17.2% of it.
   uCsBar:      { value: 0.46 },
-  uCsSoft:     { value: 0.16 },
+  uCsSoft:     { value: 0.24 },
   // How much of the sun a full cloud takes. Never 1: cumulus are not opaque, and a
   // real cloud shadow on a sunlit landscape is a dimming, not a hole.
   uCsStrength: { value: 0 },               // 0 until a weather map is bound
@@ -103,7 +100,7 @@ export const CLOUD_SHADOW = {
   uCsViewInv: { value: new THREE.Matrix4() },
   // 1 = fractal cloud-shaped edges, 0 = the old round-blob contour. A runtime A/B and
   // an off-switch; there is no reason to run at 0 in the game.
-  uCsRagged: { value: 1 },
+  uCsRagged: { value: .58 },
 
   // TERRAIN SELF-SHADOW. Terrain tiles only RECEIVE three's shadow map (they never cast — the
   // box is +/-160 m around the plane, a hill is kilometres), so hills never shaded their own
@@ -120,7 +117,7 @@ export const CLOUD_SHADOW = {
 // The strength we ramp up to once the clouds land. Kept apart from the uniform so
 // attach/detach and the day-night fade can both drive uCsStrength without either
 // having to remember the authored value.
-export const tune = { strength: 0.72 };
+export const tune = { strength: 0.79 };
 
 let patched = false;
 export function patchCloudShadow() {
@@ -163,7 +160,7 @@ export function patchCloudShadow() {
   THREE.ShaderChunk.lights_pars_begin += `
 uniform sampler2D uCsMap;
 uniform vec2 uCsOrigin;
-uniform float uCsTileM, uCsBase, uCsBar, uCsSoft, uCsStrength, uCsRagged;
+uniform float uCsTime, uCsTileM, uCsBase, uCsBar, uCsSoft, uCsStrength, uCsRagged;
 uniform vec3 uCsSunDir;
 uniform mat4 uCsViewInv;
 
@@ -202,38 +199,26 @@ float ffCloudShadow() {
   if ( uCsStrength <= 0.0 ) return 1.0;
   // A sun on the horizon casts a shadow of unbounded length across the map, which
   // is meaningless and samples wildly; let the day-night dimming carry dusk.
-  if ( uCsSunDir.y < 0.12 ) return 1.0;
+  if ( uCsSunDir.y < 0.055 ) return 1.0;
   vec3 world = ( uCsViewInv * vec4( - vViewPosition, 1.0 ) ).xyz;
   float dy = uCsBase - world.y;
   if ( dy <= 0.0 ) return 1.0;                 // at or above cloud base: nothing overhead
   vec3 hit = world + uCsSunDir * ( dy / uCsSunDir.y );
   vec2 uv = uCsOrigin + vec2( ${AXIS.u.toFixed(1)} * hit.x, ${AXIS.v.toFixed(1)} * hit.z ) / uCsTileM;
   float cover = texture2D( uCsMap, uv ).r;
-  // RAGGED EDGE. Two octaves of value noise at cumulus scale (~380 m and ~150 m) perturb the
-  // coverage before the threshold, so the smooth round contour of the weather map breaks into
-  // fractal cloud-shaped edges — the interior stays fully shadowed, the rim wanders in and out
-  // the way a real cloud's does. A third slow octave adds broad light/dark mottling within the
-  // shadow, which is what stops a big shadow reading as one flat grey disc.
-  // FOUR-OCTAVE fBm, weighted toward the fine end for a wispy edge. Accuracy is not the
-  // point — a cloud shadow reads by its torn, lacy outline, so the coverage is shredded
-  // hard (about +/-0.7 in coverage space, several times the threshold width) from big
-  // ~600 m lobes down to ~50 m wisps. Anywhere near the contour dissolves into fractal
-  // fingers; the deep interior of a thick cloud still stays dark because even -0.7 leaves
-  // it above the bar.
-  vec2 q = hit.xz;
+  // A soft penumbra follows the large bank with only slight local variation.
+  // Move only the soft fringe and mottling, leaving the projected bank in place.
+  vec2 q = hit.xz - vec2(1.7,-.74)*uCsTime;
   float e = ( ffCsNoise( q * 0.00164 ) - 0.5 ) * 0.55
           + ( ffCsNoise( q * 0.00381 + 7.1 ) - 0.5 ) * 0.42
           + ( ffCsNoise( q * 0.00842 + 19.3 ) - 0.5 ) * 0.30
           + ( ffCsNoise( q * 0.01950 + 3.7 ) - 0.5 ) * 0.20;
   cover += e * uCsRagged;
-  // FEATHER the threshold too, so the shredded edge is soft-wispy rather than a crisp
-  // fractal cut — a cloud shadow has no hard rim.
-  float soft = uCsSoft + 0.13 * uCsRagged;
+  float soft = uCsSoft + 0.10 * uCsRagged;
   float shade = smoothstep( uCsBar - soft, uCsBar + soft, cover );
-  // and break up the interior with two more octaves so a big shadow is a drifting,
-  // patchy thing rather than one flat grey pool
-  float mottle = ffCsNoise( q * 0.00110 + 4.7 ) * 0.62 + ffCsNoise( q * 0.00420 + 8.1 ) * 0.38;
-  shade *= mix( 1.0, 0.66 + 0.34 * mottle, uCsRagged );
+  float mottle = ffCsNoise( q * 0.00110 + 4.7 );
+  shade *= mix(1., .77+.23*mottle, uCsRagged);
+  shade *= smoothstep(.055,.175,uCsSunDir.y) * smoothstep(0.,180.,dy);
   return 1.0 - uCsStrength * shade;
 #endif
 }
@@ -300,7 +285,12 @@ float ffTerrainShadow() {
     return;
   }
   THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin
-    .replace(NEEDLE, NEEDLE + '\n\t\tdirectLight.color *= ffCloudShadow() * ffTerrainShadow();');
+    .replace(NEEDLE, NEEDLE + `
+    {
+      float ffSun = ffCloudShadow();
+      vec3 tint = mix(vec3(.94,.99,1.08), vec3(1.), ffSun);
+      directLight.color *= tint * (ffSun * ffTerrainShadow());
+    }`);
 }
 
 // ---------------------------------------------------------------------------
@@ -331,6 +321,8 @@ export function setCloudShadowView(camera) {
 export function syncCloudShadow(vc) {
   const clouds = vc && vc.clouds;
   if (!clouds) return;
+  const low = clouds.cloudLayers[0];
+  CLOUD_SHADOW.uCsBase.value = low.altitude + low.height * (vc.baseLiftFraction ?? 0);
   const repeat = clouds.localWeatherRepeat.x;
   CLOUD_SHADOW.uCsTileM.value = Math.SQRT2 * EARTH_R / repeat;
   const o = clouds.localWeatherOffset.x;

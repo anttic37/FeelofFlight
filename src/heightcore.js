@@ -48,7 +48,7 @@ export function setTerrainSeed(seed) {
   generateIsland();
   alpineStrip(genTerrainHeight,RUNWAYS,PEAK);
   rebuildDerived();
-  BASIN=chooseBasin(genTerrainHeight,RUNWAYS,PEAK);
+  BASIN=chooseBasin(genTerrainHeight,RUNWAYS,PEAK,heightAt);
 }
 export function getTerrainSeed() { return SEED; }
 // Shared seeded noise keeps terrain geometry and biome painting in sync.

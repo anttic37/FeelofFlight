@@ -171,14 +171,14 @@ const STOPS = [
     cloudSun: [1.00, 0.58, 0.32], cloudAmb: [0.280, 0.300, 0.420] },
 
   { alt: 8,
-    zenith: 0x2f63a8, horizon: 0xf0c39a, haze: 0xf3d3b4, glow: 0xffd9a8,
+    zenith: 0x3768a3, horizon: 0xe9c9a7, haze: 0xf1d6b8, glow: 0xffd9a8,
     light: 0xffd2a0, lightI: 1.95,
     hemiSky: 0xa8c2dd, hemiGround: 0x54503c, hemiI: 0.28,
     env: 0.74, halo: 1.12, sunPower: 1.0, fogNear: 1800, fogFar: 15000,
     cloudSun: [1.00, 0.82, 0.62], cloudAmb: [0.440, 0.520, 0.700] },
 
   { alt: 20,
-    zenith: 0x3a76bd, horizon: 0xd2e2f0, haze: 0xe0ebf3, glow: 0xffeccd,
+    zenith: 0x4173ad, horizon: 0xabcbe2, haze: 0xd1e0e9, glow: 0xffeccd,
     hazeAway: 0xa8c4de, hazeToward: 0xf6e8d2,
     light: 0xffe7c7, lightI: 2.53,
     hemiSky: 0xabcff9, hemiGround: 0x5c665a, hemiI: 0.38,
@@ -186,7 +186,7 @@ const STOPS = [
     cloudSun: [1.00, 0.95, 0.88], cloudAmb: [0.540, 0.660, 0.860] },
 
   { alt: 45,
-    zenith: 0x2868af, horizon: 0xa5ceed, haze: 0xd7e9f4, glow: 0xffeccd,
+    zenith: 0x24599d, horizon: 0x89b4da, haze: 0xc4d9e7, glow: 0xffeccd,
     hazeAway: 0x8db6d5, hazeToward: 0xf6e8d2,
     light: 0xffeed6, lightI: 2.82,
     hemiSky: 0xaccffb, hemiGround: 0x777566, hemiI: 0.45,
@@ -340,22 +340,8 @@ export function createDayNight({ scene, skyMat, sun, hemi, sunSpr, flare, water 
 
     // --- shared atmosphere uniforms: one write each, reaches every material
     //
-    // AERIAL PERSPECTIVE FADES INTO THE SKY, BY CONSTRUCTION. These two used to come
-    // straight from the palette table (hazeAway 0xa8c4de steel blue in daylight), and the
-    // fog they drive saturated at 6.5 km — so every hill past 6.5 km rendered as one flat
-    // sheet of a colour the sky never shows. Measured at noon from 8.5 km: land (35,69,125)
-    // navy against a horizon sky of (177,200,215). That is the "dark navy slab" that ate
-    // the whole far half of the island in every wide shot, and no amount of terrain paint
-    // could fix it, because by 6.5 km the paint contributes exactly nothing.
-    //
-    // The water solved this exact problem for itself long ago (see the FOG OFF note in
-    // water.js): it fades into the dome's OWN colour along the view bearing. The ground
-    // fog now does the same — this is the dome's horizon expression, the same formula
-    // skyAt mirrors line for line, evaluated at eye level (up = 0.035): mostly the haze
-    // band, a touch of zenith, and toward the sun the glow's two lobes with mu at the
-    // horizon = cos(sun altitude). Whatever the palette does — midday, sunset, night —
-    // distant terrain now dissolves into the sky BEHIND it, because it is computed FROM it.
-    _fogA.copy(P.horizon).lerp(P.zenith, 0.245).lerp(P.haze, 0.701);
+    // The sea and the land converge on the same horizon as the sky dome.
+    _fogA.copy(P.horizon).lerp(P.haze, .89);
     ATMO.uAtmHazeAway.value.copy(_fogA);
     const muH = Math.max(0, Math.cos(alt));
     const glowW = (Math.pow(muH, 3) * 0.10 * P.halo + Math.pow(muH, 26) * 0.55) * P.sunPower;
@@ -390,13 +376,14 @@ export function createDayNight({ scene, skyMat, sun, hemi, sunSpr, flare, water 
     // --- lights. The env map is baked once at the midday palette, so it is scaled rather
     // than re-baked: a PMREM pass per frame would cost more than everything else here put
     // together, and intensity carries almost all of the day-to-night difference.
-    if (sun) { sun.color.copy(P.light); sun.intensity = P.lightI; }
+    const daylight = THREE.MathUtils.smoothstep(sunAlt, 0.02, 0.43);
+    if (sun) { sun.color.copy(P.light); sun.intensity = P.lightI * (1 + .055*daylight); }
     if (hemi) {
       hemi.color.copy(P.hemiSky); hemi.groundColor.copy(P.hemiGround);
-      hemi.intensity = P.hemiI;
+      hemi.intensity = P.hemiI * (1 - .18*daylight);
     }
     if (scene) {
-      scene.environmentIntensity = P.env * ENV_BASE;
+      scene.environmentIntensity = P.env * ENV_BASE * (1 - .14*daylight);
       if (scene.fog) {
         // the patched fog chunk ignores fogColor (it mixes the uAtm haze pair), but keep
         // it coherent with them for anything stock that ever reads it

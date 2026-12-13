@@ -8,7 +8,8 @@ import {getTerrainSeed} from './heightcore.js';
 import {ATMO} from './atmosphere.js';
 
 const SIZE=320,RADIUS=1780,MAX_CHUNKS=112;
-function geometry(pine,far=false){
+function geometry(species,far=false){
+ const pine=species===1,birch=species===2,scots=species===3;
  const pieces=[];
  function add(g,color,x,y,z,sx=1,sy=1,sz=1){
   g=g.index?g.toNonIndexed():g;g.scale(sx,sy,sz);g.translate(x,y,z);
@@ -24,18 +25,35 @@ function geometry(pine,far=false){
    }
    const radial=Math.hypot(x0-x,z0-z);
    const inner=pine && y===0 ? Math.min(1,radial/(4-2.7*h)):1;
-   const crown=(.6+1.02*h*h+.19*variation)*(.55+.45*inner);
-   data[i*3]=c.r*crown*(.88+.42*h);data[i*3+1]=c.g*crown;data[i*3+2]=c.b*(.85+.36*h);
+   const crown=(.56+.9*h*h+.11*variation)*(.55+.45*inner);
+   data[i*3]=c.r*crown*(.92+.28*h);
+   data[i*3+1]=c.g*crown;
+   data[i*3+2]=c.b*crown*(.96-.10*h);
   }
   g.setAttribute('color',new THREE.BufferAttribute(data,3));g.deleteAttribute('uv');pieces.push(g);
  }
- add(new THREE.CylinderGeometry(.13,.27,8,far?3:5),0x665943,0,3,0);
- if(!far && !pine)for(let i=0;i<4;i++){
+ add(new THREE.CylinderGeometry(.12,birch?.18:.27,scots?11:8,far?3:5,1,true),
+  birch?0xc2bfb0:scots?0x935b39:0x665943,0,scots?4.5:3,0);
+ if(!far && !pine && !scots)for(let i=0;i<4;i++){
   const a=i*2.4;
   add(new THREE.CylinderGeometry(.065,.19,3.9,4,1,true).rotateZ(.69).rotateY(a),
    0x665339,-1.19*Math.cos(a),4.52+i*.48,1.19*Math.sin(a));
  }
- if(far){
+ if(birch){
+  add(new THREE.IcosahedronGeometry(1,0),0x6a8049,0,9.25,0,2.77,4.52,2.57);
+  if(!far)for(let i=0;i<6;i++){
+   const a=i*2.4,r=1.81-i*.17;
+   add(new THREE.IcosahedronGeometry(1,0),i%2?0x688146:0x586f40,Math.cos(a)*r,6.45+i*.99,Math.sin(a)*r,1.52,2.42,1.39);
+  }
+ }else if(scots){
+  add(new THREE.IcosahedronGeometry(1,0),0x44684c,0,11.4,0,3.54,2.37,3.23);
+  if(!far)for(let i=0;i<6;i++){
+   const a=i*2.4,r=2.41-i*.15;
+   add(new THREE.CylinderGeometry(.052,.15,3.3,4,1,true).rotateZ(.73).rotateY(a),
+    0x794731,-1.06*Math.cos(a),7.21+i*.53,1.06*Math.sin(a));
+   add(new THREE.IcosahedronGeometry(1,0),i%2?0x345744:0x45684b,-Math.cos(a)*r,8.48+i*.57,Math.sin(a)*r,1.97,1.32,1.79);
+  }
+ }else if(far){
   if(pine){
    add(new THREE.ConeGeometry(4,8,7),0x40583d,0,6.6,0);
    add(new THREE.ConeGeometry(2.65,7,7),0x435f40,0,9,0);
@@ -89,7 +107,11 @@ function groundPatch(kind){
     pos.setY(i,Math.min(pos.getY(i),sy*.63)+.14*u-.12*v);
    }
    const light=.38+.84*t+.13*Math.cos(x*7+z)+.12*Math.sin(pos.getX(i)*7+pos.getZ(i)*3);
-   if(kind===7&&y>.5)colors.set([3.8,1.9,.56],3*i);
+   if(kind===8){
+    const mineral=.68+.24*Math.cos(9*pos.getX(i)+7*pos.getZ(i));
+    const wet=light*mineral;
+    colors.set([wet*.95,wet,wet*.91],3*i);
+   }else if(kind===7&&y>.5)colors.set([3.8,1.9,.56],3*i);
    else colors.set([light*(.9+.2*t),light,light*.93],3*i);
   }
   if(kind===2)g.computeVertexNormals();
@@ -105,6 +127,20 @@ function groundPatch(kind){
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
   g.computeVertexNormals();return g;
+ }
+ if(kind===8){
+  // Rounded submerged erratic and smaller fragments. Keep the bottom
+  // half buried and darken the contact zone without a decal pass.
+  for(const [x,z,r] of [[0,0,1],[1.28,.47,.38],[-.67,-.93,.27],[.98,.83,.16]]){
+   const g=new THREE.IcosahedronGeometry(1,r===1?1:0);
+   const p=g.attributes.position;
+   for(let j=0;j<p.count;j++){
+    const u=p.getX(j),v=p.getY(j),w=p.getZ(j);
+    const wear=1+.088*Math.sin(5*u+2*w+v)+.073*Math.cos(4*w-3*v);
+    p.setXYZ(j,u*wear,Math.min(v,.83)*wear+.12*u,w*wear);
+   }
+   part(g,x,.13*r,z,r*1.16,r*.78,r*.89);
+  }
  }
  if(kind===6||kind===7){
   for(let i=0;i<24;i++){
@@ -124,10 +160,21 @@ function groundPatch(kind){
   const a=i*2.4,r=Math.sqrt(i)*(kind===0 ? .52 : .68);
   const x=r*Math.cos(a),z=r*Math.sin(a),s=.78+.24*Math.cos(i*13.8)-r*.14;
   if(kind===0){
-   const tuft=blade(4).rotateY(a);
-   const p=tuft.attributes.position;
-   for(let j=0;j<p.count;j++)if(p.getY(j)>0)p.setX(j,.6*Math.sin(a*5));
-   tuft.computeVertexNormals();part(tuft,x,s*.28,z,s*.25,s*.88,s*.25);
+   // A fan of three tapered, splayed leaves per tussock.
+   const vertices=[];
+   for(let j=0;j<3;j++){
+    const b=a+j*2.39,c=Math.cos(b),v=Math.sin(b);
+    const x0=c*.12,z0=v*.12;
+    const h=.54+.29*Math.sin(i*5+j);
+    vertices.push(x0+v*.085,-.15,z0-c*.085,x0-v*.085,-.15,z0+c*.085,x0*3,h,z0*3,
+     x0-v*.085,-.15,z0+c*.085,x0+v*.085,-.15,z0-c*.085,x0*3,h,z0*3);
+   }
+   const tuft=new THREE.BufferGeometry();
+   tuft.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+   tuft.computeVertexNormals();
+   const n=tuft.attributes.normal;
+   for(let j=0;j<n.count;j++)n.setXYZ(j,n.getX(j)*.53,.85,n.getZ(j)*.53);
+   part(tuft,x,0,z,s,s,s);
   }else if(kind===3){
    const stalk=.65+s*.72+.25*Math.sin(i*17);
    // Pairs of arching reed leaves with a broad base and narrow, bent tips.
@@ -146,24 +193,32 @@ function groundPatch(kind){
   }else if(kind===1){
    part(new THREE.IcosahedronGeometry(1,0),x,s*.39,z,s*1.14,s*.95,s);
   }else{
-   part(new THREE.IcosahedronGeometry(1,0).rotateY(a),x,0,z,s*1.3,s*.77,s*.91);
+   const b=i===0?1.16:s*(.58+.34*Math.cos(4*i));
+   part(new THREE.IcosahedronGeometry(1,0).rotateY(a),x*1.24,.11*b,z,b*1.39,b*.99,b*.96);
   }
  }
  const merged=mergeGeometries(pieces);
  for(const p of pieces)p.dispose();
+ if(kind===8){
+  const indexed=indexExact(merged);
+  merged.dispose();
+  return indexed;
+ }
  return merged;
 }
 export function createForest(scene,renderer){
  const off=new URLSearchParams(location.search).get('trees')==='0';
- const chunks=new Map(),pending=new Set(),queue=[],geometries=[geometry(false),geometry(true)];
+ const chunks=new Map(),pending=new Set(),queue=[],geometries=[0,1,2,3].map(s=>geometry(s));
  const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
- const distant=[geometry(false,true),geometry(true,true)];
+ const distant=geometries.map((_,s)=>geometry(s,true));
  const crowns=foliage();
- const patches=[0,1,2,3,4,5,6,7].map(groundPatch);
- const palette=[[0x798243,0xb6a261],[0x3e562e,0x768343],[0x635f55,0x989077],
-   [0x6a6d2d,0xc0a354],[0x554330,0x8c785a],[0x555861,0xabadb1],[0xad9443,0xe9c579],[0x97a353,0x849144]]
+ const patches=[0,1,2,3,4,5,6,7,8].map(groundPatch);
+ const palette=[[0x51672d,0xb69e52],[0x3e562e,0x768343],[0x635f55,0x989077],
+   [0x6a6d2d,0xc0a354],[0x554330,0x8c785a],[0x555861,0xabadb1],[0xad9443,0xe9c579],[0x97a353,0x849144],
+   [0x766c54,0xad9d80]]
    .map(pair=>pair.map(c=>new THREE.Color(c)));
- patches.forEach((g,k)=>g.setAttribute('bend',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(k>=6?2:[0,3].includes(k)?1:0),1)));
+ const crop=k=>k===6||k===7;
+ patches.forEach((g,k)=>g.setAttribute('bend',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(crop(k)?2:[0,3].includes(k)?1:0),1)));
  const groundMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
  groundMat.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,ATMO,{breeze:crowns.wind});
@@ -207,6 +262,10 @@ export function createForest(scene,renderer){
     tilt.setFromUnitVectors(up,normal);
     rotation.setFromAxisAngle(up,points[i+4]).premultiply(tilt);
     scale.setScalar(size);
+    if(kind===8){
+     const t=points[i+5];
+     scale.set(size*(.82+.37*t),size*(.6+.35*Math.abs(Math.sin(points[i+4]))),size*(1.12-.45*t));
+    }
     mesh.setMatrixAt(n,matrix.compose(position,rotation,scale));
     mesh.setColorAt(n++,color.lerpColors(...palette[kind],points[i+5]));
    }
@@ -238,7 +297,7 @@ export function createForest(scene,renderer){
     const kind=m.userData.kind;
     m.castShadow=kind>0&&kind<6&&range<385;
     // Cull each patch class when even the nearest edge has faded.
-    const extra=kind>=6?248:425;
+    const extra=crop(kind)?248:425;
     m.visible=gap<extra;
    }
   }
@@ -257,7 +316,7 @@ export function createForest(scene,renderer){
   trees=new Float32Array(kept);
   recordWoodland(key,trees);
   const group=new THREE.Group();group.userData.originalTrees=originalTrees;group.matrixAutoUpdate=false;group.name='Clustered woodland';group.userData.forestChunk=key;
-  for(let species=0;species<2;species++){
+  for(let species=0;species<geometries.length;species++){
    let count=0;for(let i=0;i<trees.length;i+=7)if(trees[i+6]===species)count++;
    if(!count)continue;
    const mesh=new THREE.InstancedMesh(geometries[species],material,count);let n=0;
@@ -267,8 +326,10 @@ export function createForest(scene,renderer){
     const s=trees[i+3],t=trees[i+5];scale.set(s*(.92+t*.16),s*(.9+t*.25),s);
     mesh.setMatrixAt(n,matrix.compose(position,rotation,scale));
     const maturity=Math.max(0,Math.min(1,(s-1.08)*1.8));
-    color.setRGB(.77+t*.58,.91+t*.28,.98-t*.24);
-    color.r*=1-.38*maturity;color.g*=1-.23*maturity;
+    // Share warmth and brightness across a stand. Stable across tile and LOD changes.
+    const stand=.5*Math.sin(position.x*.009+position.z*.006)+.5*Math.sin(position.z*.015-position.x*.004);
+    const value=(.92+.13*t)*(1-.14*maturity);
+    color.setRGB(value*(1.04+.14*stand),value*(1+.07*stand),value*(.91-.04*stand));
     mesh.setColorAt(n++,color);
    }
    mesh.matrixAutoUpdate=false;mesh.computeBoundingSphere();mesh.receiveShadow=true;group.add(mesh);

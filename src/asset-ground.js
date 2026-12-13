@@ -3,33 +3,31 @@ import * as THREE from 'three';
 import {reserved} from './island-sites.js';
 import {BASIN,heightAt,runwayInfluence} from './heightcore.js';
 import {ATMO} from './atmosphere.js';
-const RES=4096,SPAN=16384,CELL=SPAN/RES;
-const data=new Uint8Array(RES*RES);
-const texture=new THREE.DataTexture(data,RES,RES,THREE.RedFormat);
+// Only developed ground needs a metre-resolution mask. Page zero stays
+// empty. Duplicate the border samples for bilinear filtering across pages.
+const SPAN=16384,RES=SPAN,CELL=1,PAGE=64,STRIDE=PAGE+2,GRID_SIZE=SPAN/PAGE;
+const COLS=60,SIZE=COLS*STRIDE;
+const pages=new Uint8Array(GRID_SIZE*GRID_SIZE*2);
+const pageMap=new THREE.DataTexture(pages,GRID_SIZE,GRID_SIZE,THREE.RGFormat);
+pageMap.needsUpdate=true;
+export const assetPagesUniform={value:pageMap};
+export const assetPageSize=PAGE;
+let nextPage=1;
+const data=new Uint8Array(SIZE*SIZE);
+const texture=new THREE.DataTexture(data,SIZE,SIZE,THREE.RedFormat);
 texture.minFilter=texture.magFilter=THREE.LinearFilter;texture.generateMipmaps=false;texture.needsUpdate=true;
 export const assetGroundUniform={value:texture};
 // Farmland and grazing use a small, static map independent of road detail.
-const GRID=512, STEP=SPAN/GRID;
+import {FARM_GRID as GRID,FARM_STEP as STEP} from './fields.js';
 const fields=new Uint8Array(GRID*GRID*2);
 const parcels=new THREE.DataTexture(fields,GRID,GRID,THREE.RGFormat);
 parcels.minFilter=parcels.magFilter=THREE.LinearFilter;
 parcels.needsUpdate=true;
 export const fieldsUniform={value:parcels};
-export function mapFarms(towns,buildings){
- function stamp(x,z,radius,channel){
-  const u=x/STEP+GRID/2-.5,v=z/STEP+GRID/2-.5,r=radius/STEP;
-  changed(x,z,radius+STEP);
-  for(let j=Math.max(0,Math.ceil(v-r));j<=Math.min(GRID-1,v+r);j++)
-  for(let i=Math.max(0,Math.ceil(u-r));i<=Math.min(GRID-1,u+r);i++){
-   const k=2*(j*GRID+i)+channel,d=((u-i)**2+(v-j)**2)/(r*r);
-   fields[k]=Math.max(fields[k],Math.round(255*Math.min(1,1.42*(1-d))));
-  }
- }
- for(const p of towns)stamp(p.x,p.z,625,0);
- for(const p of buildings)if(p.kind==='barn'){
-  stamp(p.x,p.z,485,0);
-  if(p.end)stamp(p.x-28*Math.sin(p.yaw),p.z-28*Math.cos(p.yaw),73,1);
- }
+export function mapFarms(towns,buildings,map){
+ fields.set(map);
+ for(const p of towns)changed(p.x,p.z,670);
+ for(const p of buildings)if(p.kind==='barn')changed(p.x,p.z,670);
  parcels.needsUpdate=true;
 }
 export function grainSite(x,z){
@@ -40,7 +38,7 @@ export function grainSite(x,z){
  function sample(n){
   return (1-b)*((1-a)*fields[n]+a*fields[n+2])+b*((1-a)*fields[n+GRID*2]+a*fields[n+GRID*2+2]);
  }
- return sample(k)>115&&sample(k+1)<45;
+ return sample(k)>157&&sample(k+1)<45;
 }
 export let assetGroundVersion=0;
 const revisions=new Map();
@@ -50,9 +48,31 @@ function changed(x,z,radius){
   revisions.set(i+':'+j,assetGroundVersion+1);
 }
 export function groundChanged(key,since){return (revisions.get(key)||0)>since;}
-export const assetGroundStats={pads:0,routes:0,rejected:0,routePoints:[],sites:[],bytes:data.byteLength+fields.byteLength};
+export const assetGroundStats={pads:0,routes:0,rejected:0,routePoints:[],sites:[],bytes:data.byteLength+pages.byteLength+fields.byteLength};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-export function groundWearAt(x,z){const ix=Math.floor((x+SPAN/2)/CELL),iz=Math.floor((z+SPAN/2)/CELL);return ix<0||iz<0||ix>=RES||iz>=RES?0:data[iz*RES+ix]/255;}
+function address(px,pz,u,v,write){
+ const i=2*(pz*GRID_SIZE+px);
+ if(write&&!pages[i]&&!pages[i+1]){
+  if(nextPage>=COLS*COLS)return -1;
+  pages[i]=nextPage%COLS;pages[i+1]=Math.floor(nextPage/COLS);
+  assetGroundStats.pages=nextPage++;
+ }
+ return (pages[i+1]*STRIDE+1+v)*SIZE+pages[i]*STRIDE+1+u;
+}
+function stamp(ix,iz,value){
+ if(!value)return;
+ const u=ix%PAGE,v=iz%PAGE,px=Math.floor(ix/PAGE),pz=Math.floor(iz/PAGE);
+ for(let j=v===0&&pz>0?-1:0;j<=(v===PAGE-1&&pz<GRID_SIZE-1?1:0);j++)
+ for(let i=u===0&&px>0?-1:0;i<=(u===PAGE-1&&px<GRID_SIZE-1?1:0);i++){
+  const k=address(px+i,pz+j,u-i*PAGE,v-j*PAGE,true);
+  if(k>=0)data[k]=Math.max(data[k],value);
+ }
+}
+export function groundWearAt(x,z){
+ const ix=Math.floor(x+SPAN/2),iz=Math.floor(z+SPAN/2);
+ if(ix<0||iz<0||ix>=RES||iz>=RES)return 0;
+ return data[address(Math.floor(ix/PAGE),Math.floor(iz/PAGE),ix%PAGE,iz%PAGE,false)]/255;
+}
 export function groundPad(x,z,rx=15,rz=rx,yaw=0,strength=.68){
  const c=Math.cos(yaw),s=Math.sin(yaw),radius=Math.max(rx,rz)+4;
  changed(x,z,radius);
@@ -62,15 +82,15 @@ export function groundPad(x,z,rx=15,rz=rx,yaw=0,strength=.68){
   const u=(dx*c-dz*s)/rx,v=(dx*s+dz*c)/rz;
   const edge=Math.hypot(u,v)+Math.sin(dx*.37+dz*.23)*.045;
   const coverage=clamp((1.12-edge)/.24,0,1);
-  const index=iz*RES+ix;data[index]=Math.max(data[index],Math.round(255*strength*coverage));
+  stamp(ix,iz,Math.round(255*strength*coverage));
  }
 }
-export function commitGround(){texture.needsUpdate=true;assetGroundVersion++;}
-// Rasterize each section once, with a continuous falloff across the 4m
-// texels. Overlapping end caps join turns without a string of round pads.
+export function commitGround(){texture.needsUpdate=pageMap.needsUpdate=true;assetGroundVersion++;}
+// Linear distance profile preserves the wheel paths on diagonal roads.
 export function paintLane(path,width,strength){
- const radius=width+CELL;
  for(let i=1;i<path.length;i++){
+  const w0=Array.isArray(width)?width[i-1]:width,w1=Array.isArray(width)?width[i]:width;
+  const radius=Math.max(w0,w1)+2;
   const a=path[i-1],b=path[i],dx=b.x-a.x,dz=b.z-a.z;
   changed(a.x,a.z,radius+Math.max(Math.abs(dx),Math.abs(dz)));
   const inv=1/Math.max(.001,dx*dx+dz*dz);
@@ -82,9 +102,8 @@ export function paintLane(path,width,strength){
    const x=(k+.5)*CELL-SPAN/2-a.x,z=(j+.5)*CELL-SPAN/2-a.z;
    const t=clamp((x*dx+z*dz)*inv,0,1);
    const u=x-t*dx,v=z-t*dz;
-   const value=clamp(1-(u*u+v*v)/(radius*radius),0,1);
-   const idx=j*RES+k;
-   data[idx]=Math.max(data[idx],Math.round(255*strength*value*value));
+   const value=Math.max(0,1-Math.sqrt(u*u+v*v)/(w0+t*(w1-w0)+1.55));
+   stamp(k,j,Math.round(255*strength*value));
   }
  }
 }
@@ -118,7 +137,7 @@ export function serviceRoute(a,b){
   const p=route[i-1],q=route[i],r=route[i+1],x=q.x*.6+(p.x+r.x)*.2,z=q.z*.6+(p.z+r.z)*.2;
   const candidate={x,z,h:heightAt(x,z)};if(legal(p,candidate)&&legal(candidate,r))route[i]=candidate;
  }
- for(let i=1;i<route.length;i++){const p=route[i-1],q=route[i],steps=Math.ceil(Math.hypot(q.x-p.x,q.z-p.z)/2);for(let j=0;j<=steps;j++){const t=steps?j/steps:0;groundPad(p.x+(q.x-p.x)*t,p.z+(q.z-p.z)*t,4.6,4.6,0,.57);}}
+ paintLane(route,3.1,.57);
  assetGroundStats.routes++;assetGroundStats.routePoints.push(route);return route;
 }
 export function assetFooting(group,site,radius,material){
@@ -142,9 +161,13 @@ export function addSiteDetails(group,sites){
  for(const [i,p] of sites.entries()){
   const yaw=p.yaw||0,x=p.x+Math.cos(yaw)*9,z=p.z-Math.sin(yaw)*9;
   const h=heightAt(x,z);if(h>5&&runwayInfluence(x,z)<.02){cabinets.push({x,z,y:h+.7,sx:2.6,sy:2.2,sz:1.6,yaw});groundPad(x,z,5,4,yaw);}
-  for(let k=0;k<5;k++){const a=k*2.399+i*.71,r=15+(k%3)*2,x=p.x+Math.cos(a)*r,z=p.z+Math.sin(a)*r,h=heightAt(x,z);
+  // Foundation spoil collects on one verge, colonised by low scrub.
+  for(let k=0;k<10;k++){
+   const a=i*2.39+k*.066,r=16+Math.sin(k*17+i)*1.95;
+   const x=p.x+Math.cos(a)*r,z=p.z+Math.sin(a)*r,h=heightAt(x,z);
    if(h<5||runwayInfluence(x,z)>.02||groundWearAt(x,z)>.45)continue;
-   (k%2?bushes:stones).push({x,z,y:h+.15,sx:1.1+(k%3)*.4,sy:k%2?1.25:.7,sz:1.1,yaw:a});
+   const size=.68+.52*Math.sin(k*4.4+i)**2;
+   (k%3?bushes:stones).push({x,z,y:h+.1,sx:size*1.52,sy:size*(k%3?1.26:.88),sz:size,yaw:a+k});
   }
  }
  function batch(items,geometry,material,name){if(!items.length){geometry.dispose();return;}const mesh=new THREE.InstancedMesh(geometry,material,items.length),dummy=new THREE.Object3D();mesh.name=name;for(let i=0;i<items.length;i++){const p=items[i];dummy.position.set(p.x,p.y,p.z);dummy.rotation.y=p.yaw;dummy.scale.set(p.sx,p.sy,p.sz);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);}mesh.computeBoundingSphere();mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);}

@@ -91,8 +91,8 @@ vec2 oceanSlope(vec2 p) {
 }
 vec3 oceanSky(vec3 d) {
   float up = clamp(d.y,0.,1.), mu = max(dot(d,uSunDir),0.);
-  vec3 c = mix(uHorizon,uZenith,pow(up,.42));
-  c = mix(c,uHaze,pow(1.-up,7.)*.9);
+  vec3 c = mix(uHorizon,uZenith,pow(up,.53)*smoothstep(0.,.062,up));
+  c = mix(c,uHaze,pow(1.-up,5.2)*.89);
   return c + uGlow*(pow(mu,3.)*.10*uSunHalo + pow(mu,26.)*.55);
 }
 `;
@@ -171,7 +171,7 @@ vec2 skyHit=p+skyRay.xz*uCsBase/max(.12,skyRay.y);
 float cloud=texture2D(uCsMap,uCsOrigin+skyHit*vec2(1.,-1.)/uCsTileM).r;
 float glimmer=smoothstep(.39,.89,cloud)*smoothstep(.08,.31,V.y);
 radiance+=uHorizon*glimmer*uCsStrength*fresnel*.87;
-float sunlight = 1.-uCsStrength*smoothstep(uCsBar-uCsSoft,uCsBar+uCsSoft,cloudCover);
+float sunlight = 1.-uCsStrength*smoothstep(.055,.175,L.y)*smoothstep(uCsBar-uCsSoft,uCsBar+uCsSoft,cloudCover);
 // Modest ambient response makes cloud shadows visible away from sun glints.
 radiance *= mix(.78,1.,sunlight);
 radiance += uSurfaceTint * min(8.,distribution*visibility*sunFresnel*.25*NoL)
@@ -189,12 +189,13 @@ radiance = mix(radiance,vec3(.62,.69,.68)*uSurfaceTint*mix(.8,1.,sunlight),foam)
 opacity = mix(opacity,1.,foam);
 // A transparent contact; depth and terrain remain the only coast boundary.
 float coverage = smoothstep(0.,.18,depth);
-float haze = smoothstep(2200.,19000.,distanceToEye);
+// Match the horizon exactly as the sea fades out. Use slant range so
+// the transition stays circular while banking.
+float haze = smoothstep(1050.,15700.,distanceToEye);
 // Straight-alpha blending supplies the visible seabed. Divide by opacity so
 // blending does not dim the reflection a second time in clear shallow water.
 diffuseColor.a = coverage * mix(opacity,1.,haze);
-diffuseColor.rgb = mix(radiance,oceanSky(vec3(-V.x,.035,-V.z)),haze)
+diffuseColor.rgb = mix(radiance,oceanSky(vec3(-V.x,0.,-V.z)),haze)
   / max(mix(opacity,1.,haze),.0001);
 diffuseColor.a *= 1.-smoothstep(20000.,28000.,distanceToEye);
 `;
-

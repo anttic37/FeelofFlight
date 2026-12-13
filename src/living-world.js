@@ -31,13 +31,91 @@ function animal(cow){
  }
  return m.finish();
 }
-function ship(){
- const m=model(),{box,drum}=m;
- box(0x773226,0,-.3,0,10,3.8,46);box(0x304458,0,2,0,10.2,2,46);
- box(white,0,5.6,-14,9,6,9);box(glass,0,8.5,-14,9.5,1.3,10);
- box(white,0,9.4,-14,10,.64,11);drum(dark,0,11,-17,.94,5);
- for(let i=0;i<4;i++)box(i%2?0xb95737:0xbca16f,0,4.6,i*7-5,8,3.2,6);
- return m.finish();
+// Loft successive transverse sections from the transom to the stem.
+// A separate deck and waterline keep the paint bands crisp at low altitude.
+function ship(pilot){
+ const m=model(),{box,drum,part,beam}=m;
+ const trim=(...args)=>box(...args,false);
+ const sections=pilot?[[-8,2],[-5,2.52],[2,2.49],[5,1.98],[7,.96],[8,.05]]:
+  [[-23,3.54],[-21,4.91],[-16,5.2],[11,5.2],[16,4.8],[20,3.35],[23,1.55],[24.6,.05]];
+ const deck=pilot?1.32:3.1,rim=pilot?0xf37923:0x2a455a;
+ const sheer=z=>Math.max(0,z/(pilot?8:24)-.55)*(pilot?1.2:2.5);
+ const rings=[[pilot?-.7:-1.55,.72],[.29,.94],[deck-.22,1],[deck,1]];
+ for(let k=0;k<4;k++){
+  const g=new T.BufferGeometry(),pts=[],idx=[];
+  for(const [z,r] of sections){
+   for(const side of [-1,1]){
+    for(const level of [k,Math.min(3,k+1)]){
+     const [h,w]=rings[level];
+     pts.push(side*r*w,h+(level>=2?sheer(z):0),z);
+    }
+   }
+   const i=pts.length/3-4;
+   if(i===0)continue;
+   if(k===3)idx.push(i-4,i,i+2,i-4,i+2,i-2);
+   else idx.push(i-4,i,i+1,i-4,i+1,i-3,i-2,i-1,i+3,i-2,i+3,i+2);
+  }
+  g.setAttribute('position',new T.Float32BufferAttribute(pts,3));g.setIndex(idx);g.computeVertexNormals();
+  part(g,[0x9a3928,rim,pilot?dark:white,0x697173][k],0,0,0,false);
+ }
+ for(const [z,r] of [sections[0],sections.at(-1)]){
+  trim(rim,0,(deck+sheer(z)+.29)/2,z,2*r,deck+sheer(z)-.29,.1);
+  trim(0x9a3928,0,pilot?-.205:-.63,z,1.88*r,pilot ? .99 : 1.84,.1);
+ }
+ // The hull is solid below the deck, the space above is clear around the bridge.
+ function solid(x,y,z,w,h,d){
+  m.bounds.push(new T.Box3(new T.Vector3(x-w/2,y-h/2,z-d/2),new T.Vector3(x+w/2,y+h/2,z+d/2)));
+ }
+ solid(0,deck*.5,0,pilot?5:10,deck+1,pilot?13:39);
+ solid(0,deck*.5,pilot?7:21,pilot?2:5.2,deck+1,pilot?2:5);
+ if(pilot){
+  box(0xe6651c,0,2.23,.1,3.8,1.83,6.83);
+  box(glass,0,3.52,.1,3.74,1.28,5.75);
+  trim(white,0,4.25,.1,4.05,.26,6.02);
+  for(const s of [-1,1]){
+   for(let z=-2.6;z<3;z+=1.36)trim(white,s*1.88,3.56,z,.09,1.2,.12);
+   for(let z=-6;z<=3;z+=3)part(new T.TorusGeometry(.49,.16,5,10).rotateY(1.57),dark,s*2.39,1,z,false);
+   trim(white,s*1.91,2.18,0,.09,.43,6.11);
+  }
+  drum(dark,0,1.87,-5,.84,1.1);
+  trim(white,0,1.72,5.14,2,.34,1.57);
+ }else{
+  box(white,0,5.53,-15,8.52,4.9,8.1);
+  box(glass,0,8.52,-14,9.79,1.31,7.36);
+  trim(white,0,9.32,-14,10.19,.47,7.8);
+  for(let i=-4;i<=4;i++)trim(white,i,8.53,-10.28,.13,1.33,.16);
+  for(const s of [-1,1]){
+   for(let i=0;i<5;i++){
+    trim(white,4.92*s,8.52,-17+i*1.53,.1,1.2,.11);
+    trim(glass,4.3*s,6.71,-18+i*1.53,.15,.61,.8);
+   }
+   trim(white,s*4.58,7.76,-14,1.21,.33,8.2);
+   drum(dark,s*2.6,8.71,-18.96,.67,6.5);
+   drum(0xb73827,s*2.6,10.53,-18.96,.69,1.16,.69,false);
+   part(new T.SphereGeometry(1,8,5).scale(.62,.75,2.36),0xf57224,s*4.21,5.2,-15,false);
+  }
+  const palette=[0xac4029,0xc0ad80,0x3e735e,0x3b566e,0xd78f32];
+  for(let i=0;i<4;i++)for(let j=0;j<3;j++){
+   const x=(j-1)*2.65,z=-7+i*6.26,n=i===3||((i+j)%3===0)?1:2;
+   for(let k=0;k<n;k++){
+    trim(palette[(i+j*2+k)%5],x,4.41+k*2.62,z,2.53,2.6,6.08);
+    trim(dark,x,3.2+k*2.62,z,2.55,.14,6.11);
+   }
+   solid(x,deck+n*1.31,z,2.53,2.62*n,6.08);
+  }
+  drum(white,0,4,18,1.36,1.1);
+ }
+ const top=pilot?4.4:9.55,z=pilot?-1:-13;
+ box(white,0,top+1.6,z,.19,3.58,.2);
+ trim(white,0,top+2.55,z,2.64,.18,.27);
+ trim(dark,0,top+1.56,z,1.68,.22,.46);
+ for(const side of [-1,1])for(let i=1;i<sections.length;i++){
+  const point=([z,w])=>new T.Vector3(side*w,deck+.71+sheer(z),z);
+  beam(white,point(sections[i-1]),point(sections[i]),.093);
+  const a=point(sections[i]);
+  trim(white,a.x,a.y-.35,a.z,.09,.76,.09);
+ }
+ return m;
 }
 function aircraft(){
  const m=model(),{box}=m;
@@ -112,26 +190,57 @@ export function createLife(scene,sights){
  batch('Island air traffic',aircraft(),flights);
  if(sights.port){
   const p=sights.port;
-  // Stay within the surveyed harbour entrance.
-  const paths=[0,1].map(i=>(t,d)=>{
-   const a=t*.042+Math.PI*i,u=Math.sin(a)*78,v=232+Math.cos(a)*78;
-   const q=localPoint(p,u,v);
-   d.position.set(q.x,.26*Math.sin(t*1.5+i),q.z);d.rotation.set(.012*Math.sin(t),Math.atan2(p.s,p.c)+a+Math.PI/2,.025*Math.sin(t*.8),'YXZ');
-  });
-  batch('Coastal freighter',ship(),paths);
-  const wake=new T.PlaneGeometry(1,1,10,26),points=wake.attributes.position;
-  const alpha=new Float32Array(points.count*4);
-  for(let i=0;i<points.count;i++){
-   const k=wake.attributes.uv.getY(i),u=points.getX(i)*2;
-   const width=4+9*k,edge=Math.abs(u),eddy=Math.sin(23*k+7*u+Math.sin(k*47-u*3));
-   const foam=(1-edge*edge)*(.38+.26*eddy)+.59*Math.exp(-62*(edge-.71)**2);
-   points.setXYZ(i,u*width+.78*Math.sin(k*15)+.43*eddy,.28,-18-k*42);
-   alpha.set([1,1,1,foam*(1-k)**1.35],4*i);
+  const heading=Math.atan2(p.s,p.c);
+  const ships=[{pilot:false,rx:75,rz:94,mid:213,rate:.044,phase:2.86},
+   {pilot:true,rx:39,rz:47,mid:210,rate:-.146,phase:-1.19}];
+  for(const {pilot,rx,rz,mid,rate,phase} of ships){
+   // Disjoint channels. Derive heading from the tangent of each track.
+   const course=a=>heading+Math.atan2(rx*rate*Math.cos(a),-rz*rate*Math.sin(a));
+   function sail(t,d){
+    const a=phase+t*rate,q=localPoint(p,rx*Math.sin(a),mid+rz*Math.cos(a));
+    d.position.set(q.x,.14*Math.sin(t*1.52+phase),q.z);
+    d.rotation.set((pilot ? .03 : .009)*Math.sin(t*1.32),course(a),.024*Math.sin(t*.81+phase),'YXZ');
+   }
+   const hull=ship(pilot);
+   const routes=[sail];
+   if(pilot)routes.push((t,d)=>{
+    const q=localPoint(p,94,55);
+    d.position.set(q.x,.095*Math.sin(t*1.6),q.z);
+    d.rotation.set(.012*Math.sin(t),heading,.019*Math.sin(t*.82),'YXZ');
+   });
+   const vessel=batch(pilot?'Harbour pilot':'Coastal freighter',hull.finish(),routes);
+   vessel.userData.solidBounds=hull.bounds;
+   // Trace past stern positions at each cross-section of the wake.
+   const wake=new T.PlaneGeometry(1,1,16,30),points=wake.attributes.position;
+   const alpha=new Float32Array(points.count*4);
+   for(let i=0;i<points.count;i++){
+    const k=1-wake.attributes.uv.getY(i),u=points.getX(i)*2;
+    const edge=Math.abs(u),eddy=Math.sin(23*k+7*u+Math.sin(k*47-u*3));
+    const foam=(1-edge*edge)*(.37+.26*eddy)+.66*Math.exp(-93*(edge-.71)**2);
+    alpha.set([1,1,1,foam*(1-k)**1.35],4*i);
+   }
+   wake.setAttribute('color',new T.BufferAttribute(alpha,4));
+   points.setUsage(T.DynamicDrawUsage);
+   const wash=batch(pilot?'Pilot wake':'Prop wash',wake,[(t,d,focus)=>{
+    // Beyond the harbour, avoid rewriting the wake buffers every frame.
+    if(Math.hypot(focus.x-p.x,focus.z-p.z)>2400){d.scale.setScalar(0);return;}
+    const now=phase+t*rate,stern=pilot?7:21;
+    const q=localPoint(p,rx*Math.sin(now),mid+rz*Math.cos(now));
+    d.position.set(q.x,.29,q.z);d.rotation.set(0,heading,0);
+    for(let row=0;row<=30;row++){
+     const k=row/30,a=now-k*rate*(pilot?5.4:10.4),yaw=course(a)-heading;
+     const c=Math.cos(yaw),s=Math.sin(yaw);
+     const x=rx*(Math.sin(a)-Math.sin(now))-stern*s,z=rz*(Math.cos(a)-Math.cos(now))-stern*c;
+     for(let j=0;j<=16;j++){
+      const u=(j-8)/8,w=u*(pilot?2.45+k*8:4.7+k*10)+.39*Math.sin(28*k+t*2+u*5);
+      points.setXYZ(row*17+j,x+w*c,0,z-w*s);
+     }
+    }
+    points.needsUpdate=true;
+   }],false,tintUnlit(new T.MeshBasicMaterial({color:0xc1eae7,vertexColors:true,transparent:true,opacity:.67,side:T.DoubleSide,depthWrite:false})));
+   wake.boundingSphere=new T.Sphere(new T.Vector3(),92);
+   wash.renderOrder=1;
   }
-  wake.setAttribute('color',new T.BufferAttribute(alpha,4));
-  wake.computeVertexNormals();
-  batch('Prop wash',wake,paths.map(fn=>(t,d)=>{fn(t,d);d.position.y=0;d.rotation.x=d.rotation.z=0;}),false,
-   tintUnlit(new T.MeshBasicMaterial({color:0xc1eae7,vertexColors:true,transparent:true,opacity:.61,side:T.DoubleSide,depthWrite:false})));
  }
  let ready=false,puffs;
  function populate({roads,buildings,towns,links}){

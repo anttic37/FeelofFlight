@@ -226,13 +226,24 @@ function updateWingFlex(dt) {
   if (od > 0.02) input.wingFlexSm += Math.sin(phys.time * 71.3) * od * 0.035;
 }
 
-const damStart=new URLSearchParams(location.search).get('start')==='dam';
+const startSite=new URLSearchParams(location.search).get('start');
+const damStart=startSite==='dam';
+const portStart=startSite==='port'&&world.landmarks.sights?.port;
 function reset(message) {
   fx.resetCrash();
   sound.resetImpacts();
   wreckage.restore(plane); // reattach any sheared-off parts before flying again
   phys.reset();
-  if(damStart&&BASIN){
+  if(portStart){
+    const p=localPoint(portStart,-55,610),yaw=Math.atan2(portStart.s,portStart.c)-.009;
+    let y=84;
+    for(let v=-240;v<=610;v+=40){
+      const q=localPoint(portStart,-55+(610-v)*.09,v);
+      y=Math.max(y,heightAt(q.x,q.z)+(v<0?48:76));
+    }
+    phys.resetTo({...p,y,yaw,speed:62,grounded:false,gearDown:false});
+    phys.quat.setFromEuler(new THREE.Euler(.045,yaw,0,'YXZ'));
+  }else if(damStart&&BASIN){
     const p=localPoint(BASIN,0,840);
     let y=Math.max(BASIN.h+102,heightAt(p.x,p.z)+92);
     for(let v=80;v<840;v+=40){
@@ -436,16 +447,9 @@ if (new URLSearchParams(location.search).get('bloom') !== '0') {
 // if the fetch fails outright, the bloom composer above keeps drawing a normal
 // (cloudless) sky rather than leaving a broken frame. ?vclouds=0 skips them.
 //
-// THE CLOUDS ARE THE TAKRAM VOLUMETRIC SYSTEM (volclouds), and they are now the only one.
-// It is a physically-based renderer — precomputed atmospheric scattering, real multiple
-// scattering inside the volume, temporal reprojection paying for a far denser march. A second
-// hand-rolled raymarch of baked 3D noise (skyclouds, behind ?clouds=new) lived beside it for a
-// while and was deleted once this one won on looks; git history has it if it is ever wanted.
-// The known cost of this system is the layer lid: minLayerHeights/maxLayerHeights are vec4
-// uniforms, one top and bottom for the WHOLE sky, so a layer ceiling is an iso-height plane
-// and that is the "cut" this system has always had.
-//
-// ?vclouds=0 skips clouds entirely.
+// Takram computes atmospheric light and integrates the cloud layer.
+// volclouds.js uses local island coordinates for weather and shadow lookup.
+// ?cloudmode=legacy reproduces the global UV precision fault for comparison.
 let volClouds = null;
 let tweak = null;   // live tuning panel (P), built once the clouds land
 
@@ -460,7 +464,7 @@ const prepStatus = (t) => { const el = document.getElementById('prep-status'); i
 const markReady = () => {
   if (readyFired) return; readyFired = true;
   setTimeout(()=>ui.classList.add('quiet'),8800);
-  if(!hud.clean)hud.msg(damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
+  if(!hud.clean)hud.msg(portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');

@@ -1,6 +1,8 @@
 import * as T from 'three';
 import {heightAt,BASIN,PEAK,runwayInfluence} from './heightcore.js';
-import {basinHeight,localPoint} from './island-sites.js';
+import {addBasinWater} from './basin-water.js';
+import {terrainDetail} from './grounddetail.js';
+import {localPoint} from './island-sites.js';
 import {groundPad,commitGround,paintLane} from './asset-ground.js';
 
 // Each site has one opaque draw, but separate contact volumes in site coordinates.
@@ -37,6 +39,127 @@ const V=(x,y,z)=>new T.Vector3(x,y,z);
 const stone=0x938e82,steel=0x414d54,red=0xb64630,ivory=0xeee7d6;
 const angle=p=>Math.atan2(p.s,p.c);
 function floor(p,u,v){const q=localPoint(p,u,v);return heightAt(q.x,q.z)-p.h;}
+// Local +Z points out to sea. Keep the entire quay in one static mesh.
+// Only structural parts contribute contact volumes.
+function terminal(p){
+ const m=model(),{box,part,beam,drum}=m;
+ const coal=0x293139,paint=0xeee2b8,yellow=0xeaa02b,rail=0x58626a;
+ const trim=(...args)=>box(...args,false);
+ box(0x60686a,0,-2.6,31,129,10,85);
+ box(0xa6a198,0,2.7,31,130,.6,86);
+ trim(0x3e4c4e,0,.12,73.64,129,1.1,.42);
+ trim(steel,0,2.64,74.18,130,.66,.42);
+ // Sloped landfall, stone revetments and the worn road inland.
+ const rise=Math.min(3,floor(p,0,-46))-.24;
+ const ramp=new T.BoxGeometry(15,1,36).rotateX(-Math.atan2(3-rise,35));
+ part(ramp,0x787777,0,(rise+3)/2-.51,-29.4);
+ const road=[];
+ for(let z=-40;z>=-210;z-=10){
+  const u=Math.sin((z+40)*.019)*14;
+  if(floor(p,u,z)<.4||runwayInfluence(p.x+p.c*u+p.s*z,p.z-p.s*u+p.c*z)>.02)break;
+  road.push(localPoint(p,u,z));
+ }
+ paintLane(road,6.5,.87);
+ for(const side of [-1,1]){
+  for(let i=0;i<55;i++){
+   const k=i%3,x=side*(i<31?65+1.6*k:9+k),z=i<31?-12+i*1.56:-12-(i-31)*1.24;
+   const h=i<31?1.13-.61*k:2.16-.37*k+(rise-3)*(i-31)/32;
+   part(new T.IcosahedronGeometry(1,0).scale(3,2.3+.66*Math.cos(i),3.7).rotateY(i*4.6),
+    [0x7d796e,0x64625b,0x858681,0x686b67][i%4],x,h,z,false);
+  }
+  trim(0xb9b4a6,side*64,3.21,29,.76,.44,81);
+ }
+ for(let x=-60;x<=60;x+=6){
+  trim(coal,x,1.22,74.48,1.18,3.44,.74);
+  trim((x%12)?coal:yellow,x,3.02,73,6,.06,.65);
+  if(x%12===0){
+   drum(yellow,x,3.4,71.62,.39,.8,.39,false);
+   trim(yellow,x,3.85,71.62,1.25,.25,.68);
+   part(new T.TorusGeometry(.92,.29,5,12),coal,x,1.23,74.98,false);
+  }
+  trim(paint,x,3.025,39,3,.05,.22);
+  trim(paint,x,3.025,60,3,.05,.21);
+ }
+ for(const v of [50,68]){
+  trim(rail,0,3.06,v,126,.13,.61);
+  trim(yellow,0,3.035,v-1.08,125,.07,.19);
+ }
+ trim(0x767977,0,3.008,39,129,.016,8.8);
+ for(let v=-8;v<35;v+=6)trim(paint,0,3.024,v,.22,.05,3);
+ // Timber-clad transit shed with a ridged zinc roof and loading apron.
+ box(0x8c4335,-37,7,1,46,8,18);
+ for(const side of [-1,1]){
+  part(new T.BoxGeometry(48,.43,10.45).rotateX(.26*side),0x44515a,-37,12.25,1+side*4.96);
+  trim(0x63747b,-37,10.34,1+side*9.15,46.2,.83,.31);
+ }
+ box(0x48535a,-37,12.08,1,46,2.22,8);
+ trim(rail,-37,13.69,1,48,.24,.42);
+ for(let i=0;i<6;i++){
+  const x=-56+7.6*i;
+  trim(paint,x,6.15,10.12,5.92,6.3,.24);
+  trim(0x46525b,x,5.98,10.27,5.4,5.96,.21);
+  trim(0x9db6c0,x,7.4,10.41,4.87,.69,.15);
+  trim(paint,x-3.42,3.04,13.8,.14,.08,7.7);
+  part(new T.BoxGeometry(3.48,.15,2.4).rotateX(.26),0x6a8189,x,12.41,6.2,false);
+ }
+ box(0xd5d4c7,50,6,-3,19,6,12);
+ trim(0x354858,50,7.59,-3,19.22,1.66,12.24);
+ trim(0x576370,50,9.21,-3,20,.42,13);
+ trim(0xb44633,50,5.96,-3,19.25,.36,12.29);
+ const containers=[0xab4733,0x2d5a74,0xcf8737,0x34716c,0x8c3025,0xd4cab2,0x495667];
+ for(const [row,z] of [6,10,14,22,26,30].entries()){
+  for(const [j,x] of (row<3?[16,29]:[-54,-40,-26,15,29,43,56]).entries()){
+   const n=(j*31+row*13)%17;
+   if(n===4||n===9)continue;
+   trim(0x706f68,x,3.027,z,12.51,.054,3.1);
+   const count=1+(n%3);
+   for(let h=0;h<count;h++){
+    const y=4.31+h*2.62;
+    box(containers[(n+h*3+row)%7],x,y,z,12.1,2.62,2.58);
+    trim(0x394550,x,y-1.23,z,12.19,.15,2.62);
+    for(const s of [-1,1])trim(0xaba690,x+6.07,y,z+s*.66,.08,2.32,.08);
+    if(h===count-1)for(let k=-5;k<=5;k+=2)trim(0x706e68,x+k,y+1.31,z,.092,.056,2.45);
+   }
+  }
+ }
+ // Paired travelling gantries with open trusses and separate hoists.
+ for(const x of [-39,29]){
+  const trolley=x<0?88:60;
+  for(const s of [-1,1]){
+   const u=x+s*6;
+   for(const v of [50,68]){
+    box(rail,u,3.8,v,3,1.42,5.1);
+    beam(yellow,V(u,4,v),V(u,25,59+(v-59)*.66),1.41,true);
+   }
+   beam(yellow,V(u,9,51),V(u,21,66),.59);
+   beam(yellow,V(u,9,67),V(u,21,52),.59);
+   box(yellow,u,24.5,65,1.5,1.31,66);
+   box(yellow,u,27,65,.66,.68,66);
+   for(let z=32;z<98;z+=3)beam(yellow,V(u,z%2?27:24.5,z),V(u,z%2?24.5:27,z+3),.31);
+   beam(yellow,V(u,27,56),V(u,39,61),1.05,true);
+   for(const v of [33,78,97])beam(steel,V(u,39,61),V(u,27,v),.29);
+   for(const z of [-1,1])beam(coal,V(u,24,trolley+z),V(x+5*s,x<0?10:17,trolley+z),.15);
+  }
+  for(const z of [33,49,60,78,97])trim(yellow,x,24.6,z,13,.83,.76);
+  box(yellow,x,39,61,13,1.19,1.4);
+  box(rail,x,28.28,39,10,3.69,9);
+  trim(0xc8cbc0,x,30.18,39,10.36,.3,9.37);
+  box(steel,x,24,trolley,13,1.48,4.52);
+  box(yellow,x,x<0?10:17,trolley,11.44,1,3.42);
+  box(0x2d4658,x+4.8,21.98,trolley,2.48,2.69,3.43);
+  trim(ivory,x+4.8,21.01,trolley,2.56,.69,3.52);
+ }
+ // Independent service jetty and mooring dolphins.
+ box(0x866a50,77,2.26,41,26,1.06,5);
+ box(0x987a59,87,2.26,55,6,1.06,23);
+ for(const z of [40,51,65])for(const x of [85,89])drum(coal,x,-1,z,.59,8);
+ for(const x of [-60,-14,57]){
+  drum(steel,x,10,17,.29,14,.18);
+  trim(rail,x,17,17,4.1,.37,.73);
+  for(const u of [-1.52,1.52])trim(paint,x+u,16.9,17.42,.96,.5,.5);
+ }
+ return m;
+}
 export function createScenery(scene,obstacles,inApproach){
  const sites=[],clock={value:0},mat=new T.MeshStandardMaterial({vertexColors:true,roughness:.78});
  let lamp;
@@ -54,36 +177,89 @@ export function createScenery(scene,obstacles,inApproach){
  }
  if(BASIN){
   const m=model(),{box,beam}=m;
-  // Spillway outlets, buttresses, powerhouse.
-  box(stone,0,-24,3,190,57,12);
-  box(0xc9bd9f,0,4.7,3,192,1,13);
-  for(let i=-6;i<=6;i++){
-   box(0xafa896,i*14,-22,10,3,53,4);
-   box(steel,i*14,6,3,2,2,2);
+  // Mass concrete, stepped inspection galleries and recessed sluices.
+  box(0x827e72,0,-24,3,190,57,12);
+  box(0x65655d,0,3.8,3,192,.87,13);
+  box(0xb7af99,0,4.7,3,192,1,13);
+  box(0x555653,0,5.23,3,191,.09,7,false);
+  for(const z of [-3,9]){
+   box(steel,0,6.35,z,191,.14,.15,false);
+   box(steel,0,5.86,z,191,.09,.09,false);
+   for(let x=-94;x<=94;x+=4)box(steel,x,5.74,z,.1,1.21,.1,false);
   }
-  box(ivory,31,-31,22,25,23,23);box(steel,31,-19,22,26,2,24);
-  for(let i=0;i<5;i++)box(0x374855,21+i*5,-24,33.6,2.7,6,.5,false);
+  for(let i=-6;i<=6;i++){
+   const x=14*i;
+   box(0xa6a090,x,-22,10,3,53,4);
+   box(0x615e55,x,-22,12.1,1.25,52,.35,false);
+   box(0xc2bca8,x,3.22,10,3.9,1.62,5,false);
+   box(0x706b62,x,-37,13,4.4,22,6);
+   box(0x89857a,x,-21,12.3,3.25,11,3.3,false);
+   if(i===6)continue;
+   box(steel,x+7,-.06,9.12,10.8,7.3,.42,false);
+   for(let j=0;j<5;j++)box(0x626e70,x+7,2.7-1.42*j,9.39,10.5,.23,.33,false);
+   box(0x666860,x+7,-.43,-3.1,10.6,6,.5,false);
+   if(i%3===0){
+    box(0xd0c7ac,x,6.73,6.18,5,3.1,3.2);
+    box(0x303f43,x,7.1,6.18,5.08,1.3,3.31,false);
+    box(steel,x,8.35,6.18,5.7,.32,3.96,false);
+    for(const s of [-1,1])box(ivory,x+s,7.1,7.88,.17,1.34,.1,false);
+   }
+  }
+  // The turbine hall sits on a plinth extending below tailwater level.
+  box(stone,34,-42,22,29,18,26);
+  box(0xafa78f,34,-27,22,28,17,25);
+  box(steel,34,-18.3,22,29,1,26);
+  box(0x636e6e,34,-17.35,22,21,1.4,6);
+  for(let i=0;i<6;i++){
+   const x=22.5+i*4.6;
+   box(0x344c56,x,-24,34.6,3.5,7.6,.38,false);
+   box(ivory,x,-24,34.85,.14,7.6,.22,false);
+   for(const y of [-22.7,-25.3])box(ivory,x,y,34.85,3.5,.14,.22,false);
+   box(0x605e58,x,-36.8,35.1,3.6,8.6,.5,false);
+  }
+  for(const z of [14,19,24,29])box(0x40545a,48.1,-24,z,.4,7.4,3.7,false);
   // A clear central span, with cables and hangers above the deck.
   const deck=8.5;
-  box(0x4c5557,0,deck,180,254,2.6,13);
+  box(0x56595a,0,deck,180,254,2.6,13);
   for(const side of [-1,1]){
    const z=180+side*6.2;
    box(red,0,deck+1.9,z,254,1.3,.5);
+   box(0x812d22,0,6.9,z,254,.57,.53,false);
+   box(0x8c3324,0,4.42,z,249,.4,.45);
+   for(let j=-15;j<=15;j++){
+    const x=j*8;
+    beam(red,V(x-4,6.9,z),V(x,4.42,z),.3);
+    beam(red,V(x,4.42,z),V(x+4,6.9,z),.3);
+   }
    for(const x of [-77,77]){
     box(red,x,-3,z,4,113,3.8);
-    if(side===1)for(const y of [39,51])box(red,x,y,180,4,3,15);
+    box(0x7d2d23,x,-3,z+side*1.94,1.87,110,.18,false);
+    for(const y of [11,25,39,52])box(0xd05d39,x,y,z,4.38,.69,4.16,false);
+    if(side===1){
+     for(const y of [39,51])box(red,x,y,180,4,3,15);
+     for(const sign of [-1,1])beam(red,V(x,40,180+sign*5.7),V(x,50,180-sign*5.7),.76);
+     box(stone,x,-29,180,10,47,19);
+     for(const z of [170.4,189.6]){
+      for(const q of [-3.6,3.6])box(0x756f64,x+q,-28,z,1.3,44,1.3,false);
+      for(const y of [-12,-21,-30,-39])box(0x827d72,x,y,z,10.2,.53,.9,false);
+     }
+     box(0xb4a995,x,-5.7,180,11,1.32,20);
+    }
    }
    let last;
    for(let i=-16;i<=16;i++){
     const x=i*7.7,y=Math.abs(i)>10?52-(Math.abs(i)-10)*6.8:21+.31*i*i;
     const top=V(x,y,z);
     if(last)beam(red,last,top,.8,true);
-    if(i%10)beam(steel,V(x,deck+2,z),top,.33,true);
+    if(i!==-10&&i!==10)beam(steel,V(x,deck+2,z),top,.33,true);
     last=top;
    }
-   const road=[];
-   for(let u=96;u<=236;u+=10)road.push(localPoint(BASIN,side*u,180));
-   paintLane(road,7,.82);
+   const {end}=BASIN.approaches[side<0?0:1];
+   const road=[119,145,194,end].map(u=>localPoint(BASIN,side*u,180));
+   paintLane(road,[6.1,6.1,3.8,3.8],.72);
+   box(0xddd8c5,0,9.82,180+side*5.25,254,.04,.16,false);
+   // Short sloped transition over the clearance left below the road deck.
+   m.part(new T.BoxGeometry(2.4,.22,11.9).rotateZ(-side*.075),0x56595a,side*128.19,9.60,180);
   }
   for(const side of [-1,1]){
    // Butt the deck into the banks even where the gorge curves away.
@@ -95,72 +271,51 @@ export function createScenery(scene,obstacles,inApproach){
    for(const side of [-1,1])box(0xd0cec5,i*11,10.96,180+side*6.2,.35,.42,.35,false);
   }
   for(const z of [174.65,185.35])box(0xe5dda7,0,9.84,z,248,.09,.16,false);
-  for(let i=-6;i<=6;i++){
-   box(steel,i*14,2.4,9.2,10,2.3,.5,false);
-   box(0x756e63,i*14,-22,12.2,1.7,52,.65,false);
-  }
-  const dam=place(BASIN,'Highwater',m);
-  // Bake bed depth in the existing water meshes. Both surfaces lie inside
-  // the fully carved region, so no terrain noise or render target is needed.
-  const water=new T.MeshStandardMaterial({color:0x326468,roughness:.31,metalness:.09});
-  water.onBeforeCompile=s=>{
-   s.uniforms.seconds=clock;
-   s.vertexShader='attribute float bedDepth;attribute float downstream;varying vec4 lake;\n'+s.vertexShader.replace('#include <begin_vertex>',
-    '#include <begin_vertex>\n lake=vec4(position.xy,bedDepth,downstream);');
-   s.fragmentShader='varying vec4 lake;uniform float seconds;\n'+s.fragmentShader.replace('#include <normal_fragment_maps>',
-    `#include <normal_fragment_maps>
-     vec2 q=lake.xy;
-     float t=seconds,px=length(fwidth(q));
-     float broad=sin(q.x*.072+q.y*.046+sin(q.y*.13)+t*.29);
-     float crosswave=sin(dot(q,vec2(.31,-.52))+t*1.35+1.6*broad);
-     float rip=sin(q.y*1.86+t*2.5+sin(q.x*.37)+crosswave);
-     float fine=1.-smoothstep(.42,2.7,px);
-     vec3 wave=vec3(.035*crosswave+.02*broad,0.,.049*rip*fine+.019*crosswave);
-     normal=normalize(normal+mat3(viewMatrix)*wave);
-     float shoal=1.-smoothstep(.0,7.8,lake.z+.43*crosswave);
-     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.107,.233,.185),shoal*.85);
-     diffuseColor.rgb*=.91+.065*broad+.045*crosswave+.036*rip*fine;
-     float sky=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
-     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.34,.48,.54),.12+.78*sky);
-     float churn=length((q-vec2(0.,128.))*vec2(.83,1.15));
-     float spray=lake.w*(1.-smoothstep(8.,25.,churn+3.1*crosswave+2.6*rip));
-     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.56,.71,.67),spray*(.61+.19*rip));`);
-  };
-  function surface(width,length,y,z){
-   const g=new T.PlaneGeometry(width,length,Math.ceil(width/5),Math.ceil(length/5));
-   const pos=g.attributes.position,depth=new Float32Array(pos.count);
-   for(let i=0;i<pos.count;i++){
-    const p=localPoint(BASIN,pos.getX(i),z-pos.getY(i));
-    depth[i]=BASIN.h+y-basinHeight(BASIN,p.x,p.z,BASIN.h);
+  // Break up the exposed bank using the actual terrain under each stone.
+  const rock=new T.DodecahedronGeometry(1,0);
+  for(let i=0;i<330;i++){
+   const v=-232+(i*137.508)%502;
+   if(v>-6&&v<43)continue;
+   const side=i%2?1:-1,level=v<0?0:-46;
+   let lo=0,hi=v<0?138:66;
+   if(floor(BASIN,0,v)>level)continue;
+   for(let j=0;j<7;j++){
+    const u=(lo+hi)/2;
+    if(floor(BASIN,side*u,v)<level)lo=u;else hi=u;
    }
-   g.setAttribute('downstream',new T.BufferAttribute(new Float32Array(pos.count).fill(y<0?1:0),1));
-   g.setAttribute('bedDepth',new T.BufferAttribute(depth,1));
-   const mesh=new T.Mesh(g,water);
-   mesh.rotation.x=-Math.PI/2;mesh.position.set(0,y,z);mesh.receiveShadow=true;dam.add(mesh);
+   const x=side*(lo+2.9*Math.sin(i*53)+.6),y=floor(BASIN,x,v);
+   const r=.29+1.23*Math.pow(.5+.5*Math.sin(i*37),3);
+   const stoneShape=rock.clone().scale(r,r*.71,r*1.34).rotateY(i*1.91).rotateX(.3*Math.sin(i));
+   m.part(stoneShape,[0x6d6959,0x645e52,0x918676,0x77756a][i%4],x,y-.21*r,v,r>.92);
   }
-  surface(288,275,0,-137.5);
-  surface(132,310,-46,165);
-  // Curved whitewater with narrow moving ribbons down the spillway.
-  const chute=new T.PlaneGeometry(24,56,24,24),pos=chute.attributes.position;
-  for(let i=0;i<pos.count;i++){
-   const t=1-chute.attributes.uv.getY(i);
-   pos.setXYZ(i,pos.getX(i)*(1+t*.48),1-49*t*t,9+28*t+Math.sin(i%25)*.46);
-  }
-  chute.computeVertexNormals();
-  const foam=new T.MeshStandardMaterial({color:0xd9f4ed,side:T.DoubleSide});
-  const init=foam.onBeforeCompile;
-  foam.onBeforeCompile=(s,r)=>{
-   init.call(foam,s,r);s.uniforms.seconds=clock;
-   s.vertexShader='varying vec2 chute;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n chute=uv;');
-   s.fragmentShader='varying vec2 chute;uniform float seconds;\n'+s.fragmentShader.replace('#include <color_fragment>',
-    `#include <color_fragment>
-     float stream=sin(chute.x*91.+sin(chute.y*19.+seconds*6.));
-     float froth=sin(chute.y*52.+seconds*24.+stream*2.+chute.x*13.);
-     float air=smoothstep(.03,.85,1.-chute.y+.15*froth+.16*stream);
-     diffuseColor.rgb=mix(vec3(.073,.19,.207),vec3(.64,.77,.76),.22+.78*air);
-     diffuseColor.rgb*=.86+.12*stream+.1*froth;`);
+  rock.dispose();
+  const dam=place(BASIN,'Highwater',m);
+  const concrete=mat.clone();
+  const build=mat.onBeforeCompile;
+  concrete.onBeforeCompile=(s,r)=>{
+   build.call(concrete,s,r);
+   s.vertexShader='varying vec3 block;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n block=position;');
+   s.uniforms.uPavement=terrainDetail;
+   s.fragmentShader='varying vec3 block; uniform highp sampler2DArray uPavement;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    if(abs(block.y-9.8)<.01&&abs(block.z-180.)<6.){
+     vec2 st=block.xz*.08;
+     vec2 uv=abs(fract(st*.5)*2.-1.);
+     vec2 uv2=abs(fract((st.yx+1.3)*.361)*2.-1.);
+     float grit=textureGrad(uPavement,vec3(uv,2.),dFdx(st),dFdy(st)).a;
+     grit+=textureGrad(uPavement,vec3(uv2,2.),dFdx(st.yx)*.722,dFdy(st.yx)*.722).a;
+     float track=abs(abs(abs(block.z-180.)-2.6)-.92);
+     diffuseColor.rgb*=1.+.44*(grit-1.)-.105*(1.-smoothstep(.14,.64,track));
+    }
+    if(block.z<38.&&block.y<5.){
+     float fade=1.-smoothstep(.17,1.8,length(fwidth(block)));
+     float dark=1.-smoothstep(-46.,-40.,block.y);
+     float water=sin(block.x*2.+sin(block.x*7.))*.045+.06*cos(block.x*.85);
+     float joints=1.-smoothstep(.01,.08+fwidth(block.y),abs(mod(block.y+2.,4.)-2.));
+     diffuseColor.rgb*=1.-.32*dark+fade*(water-.16*joints)-.08*smoothstep(-18.,3.,block.y);
+    }`);
   };
-  dam.add(new T.Mesh(chute,foam));
+  dam.material=concrete;
+  addBasinWater(dam,BASIN,clock);
  }
  const coast=[];
  for(let i=0;i<72;i++){
@@ -170,34 +325,14 @@ export function createScenery(scene,obstacles,inApproach){
   const p={x:s*lo,z:c*lo,c,s,h:0};
   if(free(p.x,p.z,120))coast.push(p);
  }
- const port=coast.filter(p=>[-96,-48,0,48,96].every(u=>[80,120,160,210,270,330].every(v=>floor(p,u,v)<-.4)))
-  .sort((a,b)=>Math.abs(floor(a,0,-30)-3)-Math.abs(floor(b,0,-30)-3))[0];
+ const candidates=coast.filter(p=>[-96,-48,0,48,96].every(u=>[80,120,160,210,270,330].every(v=>floor(p,u,v)<-.4)))
+  .sort((a,b)=>Math.abs(floor(a,0,-30)-3)-Math.abs(floor(b,0,-30)-3));
+ // Prefer a sheltered, submerged berth and a low, dry landfall.
+ const port=candidates.find(p=>floor(p,94,55)<-1&&floor(p,0,-46)>.6&&
+   [-60,0,60].every(x=>floor(p,x,-11)<2.9&&floor(p,x,41)<-.4))??candidates[0];
  if(port){
-  const m=model(),{box,beam}=m;
-  box(stone,0,-2,31,129,10,85);
-  box(steel,0,2.7,74,130,1,1.6);
-  for(const x of [-43,28]){
-   const yellow=0xdc9232;
-   for(const u of [-6,6])for(const v of [50,65])box(yellow,x+u,14,v,1.6,22,1.6);
-   box(yellow,x,25,66,15,2,55);box(steel,x,28,69,5,4,5);
-   box(yellow,x,32,55,2,14,2);
-   for(const v of [39,92])beam(steel,V(x,39,55),V(x,26,v),.52);
-   box(steel,x,19,86,.32,13,.32);box(yellow,x,12,86,3,1,3);
-  }
-  for(let i=0;i<16;i++){
-   const h=i%3?3:6;
-   box([red,0x354f60,0xb9b199,0x557c70,0xb67731][i%5],(i%8)*13-45,3+h/2,14+Math.floor(i/8)*8,12,h,5);
-  }
-  for(let x=-58;x<61;x+=8){
-   box(0x252d34,x,1.2,75,1.3,3,1,false);
-   box(0xd89b43,x,3.4,72,.72,.82,.72,false);
-  }
-  for(const x of [-43,28])for(const side of [-1,1]){
-   beam(steel,V(x+side*6,7,50),V(x+side*6,22,65),.59);
-   beam(steel,V(x+side*6,22,50),V(x+side*6,7,65),.59);
-   box(steel,x+side*6,26,65,.4,.5,55,false);
-  }
-  place(port,'Westhaven',m);groundPad(port.x,port.z,74,24,angle(port));
+  place(port,'Westhaven',terminal(port));
+  groundPad(port.x,port.z,74,24,angle(port));
  }
  const light=coast.filter(p=>free(p.x,p.z,80)&&floor(p,0,-32)>2)
   .sort((a,b)=>Math.abs(floor(a,0,-32)-10)-Math.abs(floor(b,0,-32)-10))[0];

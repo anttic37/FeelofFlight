@@ -16,10 +16,10 @@ const ANCHORS = ['HILLS_C', 'DESERT_C', 'FOREST_C', 'MTN_A', 'MTN_B', 'PEAK'];
 const BASELINE = {
   "1": {
     "count": 1988,
-    "heights": "5cc7bf924bab2c6aa62dcf80824513970892864ec7060016d0a55e5e0bc4fd91",
+    "heights": "c916419617da22bf741b3a1b7477763895772bc65df5f68c3b56c7c7735fd41a",
     "weights": "ac0f871750f12bff696a7f3a1818753b54147f03651d54355d39774631e405eb",
-    "colors": "9775787dd44caa0a9b62326b08c111263acf2919ba9e200042428a62c751be18",
-    "surfaces": "802c4566304bd558e6d614309189ba5bf0f70449f4cd2648e3c6b968ced0894c",
+    "colors": "95e4669dbe428ae49a4fdc64113c20d72dd4202255d714c04ee2e35ffbfe102e",
+    "surfaces": "6d8994c2f8901dcbd027456798b8906b891deb6aa414238dd8ad70c72b827534",
     "layout": "806bb8e3dc94e97fcd0eaf1bc65039f45514917feabf850f7d10960ee4748c88",
     "bounds": [
       -20,
@@ -29,10 +29,10 @@ const BASELINE = {
   },
   "2": {
     "count": 1988,
-    "heights": "cfccea9928338ba8291596ab26b0b3a8e1eca77105b6c9a2cf0e9364a1e15a1d",
+    "heights": "175726ba1a881bda4ea17c55c54c3adb6e29e6a1cf4da928c782dd9b83e22def",
     "weights": "c6e5013c91a3a4a6c707c4581a8216430e67560f9b652bc051af127252419cd4",
-    "colors": "0a1c4174e26bf089ea531e0458d7d5eb9038cbc20a6871cae110199ab09e09f3",
-    "surfaces": "276a8c889379ce07986dcb5e49a12b66bb66d5b054ed1f053fb5a91cdb5fac05",
+    "colors": "dee3cb2ff28c4acc05e093fb1d229c2dd5ea31150adab493bc4ab7e4a0295997",
+    "surfaces": "2da7b2f65b39a94a372e6920832165872a9f704e6760d2f6a94afd943b532cde",
     "layout": "ca41599c9d16ae9b1422c9515615c993b48b869fd4715593d4831390d2163231",
     "bounds": [
       -25.420893187723035,
@@ -42,10 +42,10 @@ const BASELINE = {
   },
   "1234": {
     "count": 1979,
-    "heights": "d8adf2e7f723239ad138333de2d58779c55f8e81f8b577a2c1ad1b52b05bfe1d",
+    "heights": "27b2d2e84684648e8a2f6c32b188d68ae3f5fc143e75a3775f8a4c4a467d3917",
     "weights": "045f52173ddde45abc111e1987fdebe7976f82331f610a4f9ca1a3d58809ebb8",
-    "colors": "6f9a73d54dd408a03f39f463a21c4a63a9841d7cc19a00d20e4343600dd432db",
-    "surfaces": "311af0c29b3237c57ed4fb7778e4c76199413d3c547a6c92cca69b8435785604",
+    "colors": "c600dbb8a0da1b6dfe352056dc25834f19f77413af4273bb4ccc5bb57c5d13a4",
+    "surfaces": "a067ad6e09e8cb37d10ebc7f4c527c7861d6ddd93ee573dfae39ab8d3e4f5ea5",
     "layout": "2eac9dd18b3990d01f6b301d8cf8eec91c97cbd094bf934a0910b721a21ceb41",
     "bounds": [
       -37.69112413979575,
@@ -55,10 +55,10 @@ const BASELINE = {
   },
   "4294967295": {
     "count": 2006,
-    "heights": "f1f0e0b2f2d7c81e40ae1a41c076a58203c14e6991fd9bb75b80ae79384ccdff",
+    "heights": "b64bbd17852c4c6c13c1d4163da1102c670857c5431e093abab9b27fbe417d0b",
     "weights": "f39586845ded91a8731f3a7b3bda067859faa54a02b75254c5e8f2661e4e8f57",
-    "colors": "6eb253e228b8e7fd7d5f512bd35e2e11cf86f20cf01780c4eb48fd2c9ea35cb3",
-    "surfaces": "f01907fe2c32ff1192513441dcd482055ba155c9d9365069847865cb80d3449e",
+    "colors": "a2ba5e8b97c10b18cfe905aaf00fa78689362dc798f47a555be3e01a8183e63b",
+    "surfaces": "3b9b8232d477e59f2a6f72ce4999aad60e7bf2762deade3c7cf4a4719aef0c15",
     "layout": "d56e4e4f5a1c002a8ab81989ba4e1e7e0bdc3e3ffbe9d38125309a28398bdff4",
     "bounds": [
       -20,
@@ -120,6 +120,21 @@ function snapshot(core, colors, seed, initialize = true) {
   }
   const basin=core.BASIN;
   assert.ok(basin,'Missing reservoir');
+  // The bridge is solid up to 9.8 m. The banks should meet both ends
+  // just below the pavement, never breaking through it or tilting the lane.
+  for(const {side,end} of basin.approaches){
+    for(let i=68;i<=end-16;i++){
+      let centre;
+      for(const offset of [0,-6,6]){
+        const p=localPoint(basin,side*i,180+offset);
+        const h=core.heightAt(p.x,p.z)-basin.h;
+        if(i<=127)assert.ok(h<9.8,'Terrain intersects bridge deck');
+        if(i>=117&&i<=127)assert.ok(h>=9.6,'Gap at bridge abutment');
+        if(!offset)centre=h;
+        if(i>=117)assert.ok(Math.abs(h-centre)<.01,'Bridge approach cross slope');
+      }
+    }
+  }
   for(const [v,level] of [[-90,0],[180,-46]]){
     const p=localPoint(basin,0,v);
     const s=core.surfaceAt(p.x,p.z);
@@ -130,6 +145,20 @@ function snapshot(core, colors, seed, initialize = true) {
   for(const u of [-140,140]){
     const p=localPoint(basin,u,-110);
     assert.ok(core.heightAt(p.x,p.z)>basin.h,'Reservoir rim below water');
+  }
+  // Both basins must close inside their rendered footprints, with room for
+  // a shallow shelf on each bank and dry abutments on the gorge.
+  for(const [v,half,level] of [[-155,144,0],[-60,144,0],[90,66,-46],[180,66,-46]]){
+    for(const side of [-1,1]){
+      let shallows=0;
+      for(let u=0;u<=half;u++){
+        const p=localPoint(basin,side*u,v);
+        const d=basin.h+level-core.heightAt(p.x,p.z);
+        if(d>0&&d<2)shallows++;
+        if(u===half)assert.ok(d<0,'Water plane ends outside the bank');
+      }
+      assert.ok(shallows>=4,'Missing shallow shelf');
+    }
   }
   const layout = {
     anchors: Object.fromEntries(ANCHORS.map(name => [name, clone(core[name])])),

@@ -14,16 +14,28 @@ attribute float side;
 attribute float age;
 attribute float intensity;
 attribute vec3 dir;
-varying float vAlpha, vSide;
+varying float vAlpha,vSide,vFade,vPhase;
+uniform float clock,spin;
 void main() {
   vec3 wp = position;
   vec3 perp = cross(cameraPosition - wp, dir);
   float pl = length(perp);
   perp = pl > 1e-4 ? perp / pl : vec3(0.0, 1.0, 0.0);
   vSide=side;
-  float width=mix(.13,.74,sqrt(age))*(.97+.1*sin(age*19.));
+  // Advect structure with the air parcel, with opposite swirl at each tip.
+  float born=clock-age*1.7;
+  float phase=born*8.6+age*4.4+spin*1.94+sin(born*4.1);
+  float breakup=smoothstep(.008,.22,age);
+  float curl=born*19.7+spin*2.35+age*7.+.75*sin(born*7.9);
+  vec3 lateral=cross(dir,vec3(0.,1.,0.));
+  wp+=breakup*spin*((.19*sin(curl)+.28*sin(phase))*lateral+
+    vec3(0.,.14*cos(curl)+.18*cos(phase*1.36),0.));
+  float width=mix(.075,1.04,sqrt(age))*(.61+.56*intensity);
+  width*=1.+breakup*(.24*cos(phase*2.)+.16*sin(phase*3.1));
   wp+=perp*(side*.5*width);
-  vAlpha=intensity*pow(1.-age,1.42);
+  vPhase=phase+.62*curl;
+  vFade=breakup;
+  vAlpha=intensity*pow(1.-age,1.67)*(.62+.16*sin(curl)+.12*sin(phase*1.8));
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`;
 
@@ -35,17 +47,19 @@ void main() {
 // reaches this without trails.js knowing daynight exists.
 const FRAG = `
 uniform vec3 uTint;
-varying float vAlpha, vSide;
+varying float vAlpha,vSide,vFade,vPhase;
 void main() {
-  gl_FragColor = vec4(vec3(0.83, 0.93, 1.0) * uTint, vAlpha * (1.0-smoothstep(.04,1.0,abs(vSide))) * .64);
+  float thread=abs(vSide+.31*vFade*sin(vPhase*2.7));
+  float core=exp(-thread*thread*19.);
+  float veil=(1.-smoothstep(.0,1.,abs(vSide)))*(.6+.17*cos(vPhase+vSide*4.));
+  float holes=mix(1.,.28+.72*smoothstep(-.8,.58,sin(vPhase*1.63)+.4*cos(vPhase*3.1)),vFade);
+  gl_FragColor=vec4(uTint*vec3(.87,.94,1.),vAlpha*holes*(core*.29+veil*.62));
 }`;
 
-let ribbonMat = null;
-function getRibbonMat() {
-  if (!ribbonMat) {
-    ribbonMat = new THREE.ShaderMaterial({
+function getRibbonMat(spin) {
+    return new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG,
-      uniforms: { uTint: { value: SURFACE_TINT } },
+      uniforms: { spin:{value:spin},clock:{value:0},uTint: { value: SURFACE_TINT } },
       // Depth is off entirely. depthWrite must stay off or the ribbon occludes
       // ITSELF — a faint near segment writes depth and rejects the bright far
       // segments behind it, and the strip folds over itself constantly in a turn
@@ -58,12 +72,10 @@ function getRibbonMat() {
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide, // strip winding flips as the plane maneuvers
     });
-  }
-  return ribbonMat;
 }
 
 class Ribbon {
-  constructor(scene) {
+  constructor(scene,spin) {
     this.centers = new Float32Array(N * 3); // world-space history, newest first
     this.intens = new Float32Array(N);
     const V = N * 2;
@@ -90,7 +102,7 @@ class Ribbon {
     geo.setAttribute('intensity', this.intA);
     geo.setAttribute('side', new THREE.BufferAttribute(side, 1));
     geo.setAttribute('age', new THREE.BufferAttribute(age, 1));
-    this.mesh = new THREE.Mesh(geo, getRibbonMat());
+    this.mesh = new THREE.Mesh(geo, getRibbonMat(spin));
     this.mesh.frustumCulled = false; // verts are world-space, bounds never updated
     this.mesh.renderOrder = 4;
     this.mesh.visible=false;
@@ -114,6 +126,7 @@ class Ribbon {
 
   push(p,val,dt,wind) {
     const c=this.centers,w=this.intens;
+    this.mesh.material.uniforms.clock.value+=dt;
     if(dt>.25||(p.x-c[0])**2+(p.y-c[1])**2+(p.z-c[2])**2>2500)this.reset(p);
     if(val>.004){
       if(this.ttl<=0)this.reset(p);
@@ -167,8 +180,8 @@ export class WingTrails {
   constructor(scene, tipL, tipR) {
     this.tipL = tipL;
     this.tipR = tipR;
-    this.l = new Ribbon(scene);
-    this.r = new Ribbon(scene);
+    this.l = new Ribbon(scene,-1);
+    this.r = new Ribbon(scene,1);
     this.smoothed = 0;
     this.crashStrength = 0;
     this.wasCrashed = false;
@@ -176,6 +189,7 @@ export class WingTrails {
   }
 
   reset() {
+    this.l.mesh.material.uniforms.clock.value=this.r.mesh.material.uniforms.clock.value=0;
     this.l.reset(this.tipL.getWorldPosition(this._p));
     this.r.reset(this.tipR.getWorldPosition(this._p));
     this.smoothed = 0;
@@ -197,21 +211,22 @@ export class WingTrails {
       return;
     }
     this.wasCrashed=false;
-    // thresholds sit low on purpose: the vortices should show up in an ordinary
-    // turn, not only in a hard pull (was 2.1 g / 0.22 rad, which needed a yank)
-    let target = 0;
-    if (phys.speed > 22) {
-      target = Math.max(
-        Math.min(1, (Math.abs(phys.gLoad) - 1.45) / 1.5),
-        phys.stalled ? 0.85 : 0,
-        Math.min(1, (Math.abs(phys.aoa) - 0.15) / 0.12) * 0.8,
-      );
-      target = Math.max(0, target);
-    }
-    this.smoothed += (target - this.smoothed) * (1-Math.exp(-dt*7));
+    const speed=phys.airspeed||phys.speed;
+    const pressure=THREE.MathUtils.smoothstep(speed,25,61);
+    const load=Math.abs(phys.gLoad);
+    const angle=Math.abs(phys.aoa);
+    const vortices=THREE.MathUtils.smoothstep(load,1.17,2.7);
+    const highAlpha=THREE.MathUtils.smoothstep(angle,.115,.268);
+    const target=phys.grounded?0:pressure*Math.max(vortices,highAlpha*.89,phys.stalled?.76:0);
+    this.smoothed+=(target-this.smoothed)*(1-Math.exp(-dt*(target>this.smoothed?12:5.7)));
+    const bias=THREE.MathUtils.clamp((phys.angVel?.z||0)*.24,-.36,.36);
     for(const [tip,ribbon] of [[this.tipL,this.l],[this.tipR,this.r]]){
       const body=tip.crashBody;
-      const strength=body?(body.asleep?0:.55*THREE.MathUtils.smoothstep(body.vel.length(),8,45)*Math.exp(-body.age/1.1)):this.smoothed;
+      const side=ribbon===this.l?-1:1;
+      const clock=ribbon.mesh.material.uniforms.clock.value+dt;
+      const pulses=.93+.085*Math.sin(7.46*clock+side*1.2)+.066*Math.cos(13.45*clock+side*3.7);
+      const strength=body?(body.asleep?0:.55*THREE.MathUtils.smoothstep(body.vel.length(),8,45)*Math.exp(-body.age/1.1))
+        :Math.min(1,this.smoothed*pulses*(1-side*bias));
       ribbon.push(tip.getWorldPosition(this._p),strength,dt,phys.wind);
     }
   }

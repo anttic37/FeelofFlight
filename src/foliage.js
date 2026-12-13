@@ -4,7 +4,8 @@ import {ATMO} from './atmosphere.js';
 
 // Cutout branch fans on the outside of each crown. One reusable texture
 // per species, no sorting, no shadow pass and no per-tree animation on CPU.
-function canopy(pine){
+function canopy(species){
+ const pine=species===1||species===3;
  const canvas=document.createElement('canvas');canvas.width=canvas.height=192;
  const c=canvas.getContext('2d');
  let seed=pine?77:121;
@@ -34,11 +35,13 @@ function canopy(pine){
   g.rotateZ(.6*(rand()-.5)).rotateX((pine?2.12:.45)+rand()*.83).rotateY(a).translate(Math.sin(a)*r,(pine?3.3+k*8:6.1+k*5.8),Math.cos(a)*r);
   cards.push(g);
  }
- const geometry=mergeGeometries(cards);cards.forEach(g=>g.dispose());
+ const geometry=mergeGeometries(cards);
+ if(species===2)geometry.scale(.67,1.16,.67).translate(0,-1.2,0);
+ if(species===3)geometry.scale(1.05,.51,1.05).translate(0,6.3,0);cards.forEach(g=>g.dispose());
  return {geometry,tex};
 }
 export function foliage(){
- const wind={value:new T.Vector3()},models=[canopy(false),canopy(true)];
+ const wind={value:new T.Vector3()},models=[0,1,2,3].map(canopy);
  for(const m of models){
   m.material=new T.MeshStandardMaterial({map:m.tex,alphaTest:.43,side:T.DoubleSide,roughness:1});
   m.material.onBeforeCompile=s=>{
@@ -51,7 +54,7 @@ export function foliage(){
    s.fragmentShader=s.fragmentShader.replace('#include <alphatest_fragment>',`
     diffuseColor.a*=1.-smoothstep(325.,425.,vFogDepth);
     #include <alphatest_fragment>`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
-    totalEmissiveRadiance+=diffuseColor.rgb*uAtmSunPower*(.08+.7*pow(max(0.,vFogMu),5.));`);
+    totalEmissiveRadiance+=diffuseColor.rgb*uAtmSunPower*(.035+.48*pow(max(0.,vFogMu),5.));`);
   };
  }
  function attach(group){

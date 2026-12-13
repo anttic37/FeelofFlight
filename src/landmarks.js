@@ -263,21 +263,34 @@ export function createLandmarks(scene) {
   // the opposite of what a row of turbines looks like.
   turbines.forEach((t) => { t.yaw = 0.63; });
 
-  const TOW_H = 46, BLADE = 21;
+  const TOW_H = 46;
   // Embedded foundations and terrain-material footprints anchor the tower.
   for (const site of turbines) assetFooting(group,site,3.8,dark);
   const tower=mergeGeometries([
-    paint(new THREE.CylinderGeometry(.85,1.9,TOW_H,14).translate(0,TOW_H/2,0),0xd9dcda),
+    paint(new THREE.CylinderGeometry(.85,1.9,TOW_H,20).translate(0,TOW_H/2,0),0xd9dcda),
     ...[.08,.33,.66,.97].map(f=>paint(new THREE.CylinderGeometry(1.95-f*1.05,1.95-f*1.05,.17,14).translate(0,f*TOW_H,0),0x98a3a6)),
-    paint(new THREE.BoxGeometry(1.06,2.45,.18).translate(0,2.38,1.82),0x54656b)
+    paint(new THREE.CylinderGeometry(1.91,2.05,1.05,16).translate(0,1.65,0),0x71948f),
+    paint(new THREE.BoxGeometry(1.15,2.55,.18).translate(0,2.54,1.85),0x344351),
+    paint(new THREE.BoxGeometry(.92,2.28,.2).translate(0,2.49,1.88),0x95afb3),
+    paint(new THREE.BoxGeometry(1.88,.18,1.61).translate(0,1.24,2.65),0x65727a),
+    ...[-.86,.86].flatMap(x=>[
+      ...[2.12,3.33].map(z=>paint(new THREE.BoxGeometry(.08,1.16,.08).translate(x,1.82,z),0xde982b)),
+      paint(new THREE.BoxGeometry(.09,.09,1.37).translate(x,2.4,2.72),0xf3b036)
+    ])
   ]);
   place(tower,painted,turbines,0);
   place(new THREE.CylinderGeometry(2.9, 3.4, 1.2, 8), dark, turbines, 0.6);
   place(mergeGeometries([
-    paint(new THREE.BoxGeometry(2.1,2.2,6.4),0xd1d7da),
-    paint(new THREE.BoxGeometry(2.19,.25,6.45).translate(0,.84,0),0x617382),
-    paint(new THREE.BoxGeometry(1.74,.94,.13).translate(0,-.08,3.2),0x4b535d),
-    ...[0,1,2,3].map(i=>paint(new THREE.BoxGeometry(1.9,.08,.19).translate(0,-.45+i*.22,3.25),0x99a3ab))
+    paint(new THREE.CylinderGeometry(1.18,1.16,6.6,12).scale(1.17,1,1).rotateX(Math.PI/2),0xe3e5e2),
+    paint(new THREE.BoxGeometry(2.62,.27,6.43).translate(0,-.17,0),0x466379),
+    paint(new THREE.BoxGeometry(2.09,.5,3.1).translate(0,1.03,1.33),0xb1bfc3),
+    paint(new THREE.BoxGeometry(1.84,.93,.12).translate(0,-.08,3.31),0x3e4a51),
+    ...[0,1,2,3].map(i=>paint(new THREE.BoxGeometry(1.87,.08,.19).translate(0,-.45+i*.22,3.34),0x99a3ab)),
+    ...[-1,1].flatMap(s=>[
+      paint(new THREE.BoxGeometry(.17,.18,3.05).translate(1.26*s,.42,1.7),0x638293),
+      paint(new THREE.CylinderGeometry(.04,.055,1.25,5).translate(.7*s,1.83,2.42),0x495661),
+      paint(new THREE.SphereGeometry(.14,6,4).translate(.7*s,2.5,2.42),0xee4b29)
+    ])
   ]),painted,turbines,TOW_H+.9);
 
   // ROTOR AS ONE MERGED GEOMETRY, so the whole spinning assembly is a single instanced draw
@@ -286,27 +299,32 @@ export function createLandmarks(scene) {
   // per-frame update is just yaw * spin and the blades stay in their own plane.
   const bladeParts = [];
   for (let b = 0; b < 3; b++) {
-    const section=[ [1.1,.24,0],[4,.66,.03],[13,.47,.23],[19.9,.28,.52],[22.1,.094,.72] ];
-    for(let i=1;i<section.length;i++){
-      const [y0,w0,x0]=section[i-1],[y1,w1,x1]=section[i];
-      const blade=new THREE.BoxGeometry(2,2,.28);
-      const p=blade.attributes.position;
-      for(let j=0;j<p.count;j++){
-        const upper=p.getY(j)>0;
-        p.setXYZ(j,p.getX(j)*(upper?w1:w0)+(upper?x1:x0),upper?y1:y0,p.getZ(j)*(1-(upper?y1:y0)*.032));
-      }
-      blade.computeVertexNormals();
-      blade.rotateZ(b*2*Math.PI/3);
-      bladeParts.push(paint(blade,i===4?0xcf4a31:0xe5e6df));
+    // Elliptical sections twist from the round bearing to a swept tip.
+    const sections=[[1,.32,.32,0],[2.5,.4,.26,0],[4.9,.8,.165,.09],
+      [8,.74,.12,.19],[14,.53,.08,.29],[18.8,.34,.058,.47],[20.7,.26,.042,.6],[22.1,.035,.02,.78]];
+    const turn=b*2*Math.PI/3;
+    const g=paint(new THREE.CylinderGeometry(1,1,1,10,sections.length-1,true),0xf4f3ec);
+    const {position:p,color}=g.attributes;
+    for(let i=0;i<p.count;i++){
+      const [y,w,d,sweep]=sections[sections.length-1-Math.floor(i/11)];
+      const a=.43*(1-y/22.1)**2,x=p.getX(i)*w,z=p.getZ(i)*d;
+      p.setXYZ(i,sweep+x*Math.cos(a)-z*Math.sin(a),y,z*Math.cos(a)+x*Math.sin(a)-.32*(y/22.1)**3);
+      if(y>20)color.setXYZ(i,.81,.068,.018);
+      if(y<2)color.setXYZ(i,.32,.39,.45);
     }
+    g.computeVertexNormals();bladeParts.push(g.rotateZ(turn));
   }
-  bladeParts.push(paint(new THREE.SphereGeometry(1.23,12,8).scale(1,1,1.26),0xdee3e3));
+  bladeParts.push(paint(new THREE.SphereGeometry(1.23,16,10).scale(1,1,1.48),0xdee3e3));
+  bladeParts.push(paint(new THREE.CylinderGeometry(1.25,1.25,.21,16).rotateX(Math.PI/2).translate(0,0,.22),0x597789));
   const rotorGeo=mergeGeometries(bladeParts);
   const rotors=new THREE.InstancedMesh(rotorGeo,painted,turbines.length);
   rotors.name='Wind turbine rotor';
   rotors.castShadow = true;
-  rotors.userData.collisionBoxes=Array.from({length:3},(_,i)=>({center:[.21,BLADE/2+1.1,0],half:[.68,BLADE/2,.14],angle:i*Math.PI*2/3}));
-  rotors.userData.collisionBoxes.push({center:[0,0,0],half:[1.23,1.23,1.55],angle:0});
+  rotors.userData.collisionBoxes=Array.from({length:3},(_,i)=>[
+    {center:[.16,6.55,0],half:[.82,5.45,.27],angle:i*Math.PI*2/3},
+    {center:[.5,17.05,-.16],half:[.55,5.05,.17],angle:i*Math.PI*2/3}
+  ]).flat();
+  rotors.userData.collisionBoxes.push({center:[0,0,0],half:[1.23,1.23,1.82],angle:0});
   group.add(rotors);
   const rotorAt = turbines.map((t, i) => ({
     x: t.x, y: t.h + TOW_H + 0.9, z: t.z, yaw: t.yaw,

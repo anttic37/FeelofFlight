@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { EffectComposer, RenderPass, EffectPass, ToneMappingEffect, ToneMappingMode, BloomEffect } from 'postprocessing';
+import { ATMO } from './atmosphere.js';
+import { Effect, BlendFunction, EffectComposer, RenderPass, EffectPass, ToneMappingEffect, ToneMappingMode, BloomEffect } from 'postprocessing';
 import { createGodRays } from './godrays.js';
 import { CloudsEffect, CloudShape, CloudShapeDetail, LocalWeather, Turbulence } from '@takram/three-clouds';
 import { AerialPerspectiveEffect, PrecomputedTexturesLoader, DEFAULT_PRECOMPUTED_TEXTURES_URL } from '@takram/three-atmosphere';
@@ -27,12 +28,8 @@ const EARTH_R = 6378137;
 // ?wrepeat= overrides it for tuning: it is the one knob for cloud SIZE, and the
 // only way to compare sizes is to look at two of them.
 const PARAMS = new URLSearchParams(location.search);
-// 75, not 120. This is cloud WIDTH, and it is half of an aspect ratio whose other half
-// (layer height) was the only one exposed — which is how the deck ended up as vertical
-// curtains with flat sides. Measured against a straight-wall detector that scores the
-// longest contiguous run of vertical discontinuity in a frame, at a pose where the wall
-// is unmistakable: width 120 scores 182, width 60 scores 77, width 40 scores 48. Height
-// alone does almost nothing — 2300 -> 1200 scored 150.
+const mode = ['legacy','local'].includes(PARAMS.get('cloudmode')) ? PARAMS.get('cloudmode') : 'hybrid';
+// Higher repeats make smaller banks. The centre stays fixed via weatherOffsetFor.
 const WEATHER_REPEAT = +(PARAMS.get('wrepeat')) || 90;
 
 // How hard to round the joins between blobs in the weather map. 0 restores plain max(),
@@ -93,28 +90,8 @@ function worldToECEF() {
 // so instead of one uniform deck to the horizon, the convective cloud lives over
 // the island and a little way out, and beyond that the sky opens up.
 //
-// It also happens to be the strongest available cure for the saturated slabs:
-// the "cuts" come from the BOUNDARY of regions where the ray fully attenuates,
-// and a deck that runs to the horizon guarantees enormous sightlines through
-// cloud. Ending the deck a few km offshore ends most of those sightlines.
-//
-// Implemented by multiplying the generated weather map, which is cheaper and
-// simpler than it sounds: a fullscreen quad with multiply blending
-// (blendSrc = DstColor, blendDst = Zero → dst * src) needs no read-back of a
-// 4096² texture and no second target. Only the r and g channels are masked;
-// b carries the high veil, and cirrus is synoptic rather than thermal, so it has
-// no business caring where the island is.
-// TILE SIZE IS NOT THE EQUATOR OVER THE REPEAT COUNT, and getting that wrong is
-// what made the first version of this cap useless. localWeatherRepeat counts
-// repeats across a CUBE-SPHERE FACE, not around the circumference: the library's
-// getGlobeUv is getCubeSphereUv, and near the centre of a face that reduces to
-// uv = 0.5 + 0.5 * sqrt(2) * lateral / R. So one uv unit spans sqrt(2) * R, and a
-// tile is sqrt(2) * R / repeat = 75 km at repeat 120 — not the 334 km that
-// 2*pi*R/repeat gives. Assuming the circumference made every distance in here
-// 4.44x too large, so a cap meant to cover a 7-8 km island actually died 2-4 km
-// out (measured looking straight up: cloud overhead 87% at 2 km, 1.7% at 4 km).
-// That near, hard, all-round boundary is exactly what reads as a straight wall of
-// cloud from the cockpit.
+// Project along the tangent plane at the centre of the +X face, matching the
+// local scale of the cube-sphere. Ground shadows use the same metre scale.
 function capTileMetres(repeat) {
   return Math.SQRT2 * EARTH_R / repeat;
 }
@@ -140,21 +117,8 @@ function weatherOffsetFor(repeat) {
 // ---------------------------------------------------------------------------
 // OUR OWN WEATHER MAP, replacing the library's generated one.
 //
-// The library's LocalWeather is a single-frequency CELLULAR noise: Voronoi cells that
-// tile the plane, all the same size, packed edge to edge. Everything wrong with the
-// cloud shapes traces back to it. Every cloud came out the same size because every cell
-// is; clouds sat shoulder to shoulder because Voronoi covers the plane with no gaps; and
-// the footprints were polygons, which extruded into the prisms with flat vertical sides
-// that read as walls.
-//
-// A cumulus field is not a tessellation. It is SPARSE, ISOLATED blobs of WIDELY VARYING
-// size on an empty background. So this builds exactly that: three octaves of scattered
-// round blobs, each octave a different size class, combined with max() rather than a sum.
-//
-// max() is the important part and the reason this is not just more fbm. Summing octaves
-// makes every blob a lumpy version of the same average size and fills the gaps between
-// them; taking the max keeps each blob its own size and leaves the background at zero, so
-// a small puff next to a big mass stays a small puff instead of merging into grey soup.
+// The three size classes have separate coverage and radii. Combine their
+// footprints with a smooth maximum to preserve open sky between banks.
 function renderWeatherMap(renderer, target, seed, smooth = SMOOTH_K) {
   const scene = new THREE.Scene();
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -179,29 +143,7 @@ function renderWeatherMap(renderer, target, seed, smooth = SMOOTH_K) {
         return fract((q.xxy + q.yzz) * q.zyx);
       }
 
-      // SMOOTH MAX. Worth having, but NOT the cause of the big walls — see below.
-      //
-      // max(a, b) is continuous in VALUE but its GRADIENT jumps where a == b. That is a
-      // crease: no hole, no seam, nothing a value-difference detector can see, which is
-      // why scanning the map for straight edges comes back clean at every threshold. The
-      // renderer extrudes this 2D map vertically, so a crease CURVE in the map becomes a
-      // crease PLANE in the sky — a fold with a lit face and a shaded face, running the
-      // full height of the layer. Every blob junction was making one.
-      //
-      // Measured with a Hough transform over a 240-pose grid, scoring the most edge
-      // pixels sharing one straight line: worst case 130 px with plain max, 90 px with
-      // this. A real 31% — but it does NOT touch the dominant wall, and the A/B frames at
-      // the worst pose are indistinguishable. That wall is the layer LID (a horizontal
-      // cut, not a vertical fold) and it needs a different fix.
-      //
-      // Recorded because it cost time: the first straight-edge detector scored the
-      // longest contiguous run of vertical discontinuity, which fires just as hard on an
-      // ordinary near-vertical cloud silhouette. It called a wall-free frame worse than a
-      // walled one. Straightness needs a straightness measure, not a run length.
-      //
-      // The k term is what rounds the fold. Beyond |a - b| > k this is EXACTLY max, so
-      // isolated blobs keep their own size and the background stays at zero (the whole
-      // point of using max over a sum). Only the junctions change.
+      // Round the joins between adjacent lobes without adding distant tails.
       float smax(float a, float b, float k) {
         k *= uSmooth;
         if (k <= 0.0) return max(a, b);
@@ -295,6 +237,11 @@ function renderWeatherMap(renderer, target, seed, smooth = SMOOTH_K) {
         float a = vn(q * 7.0,  vec2(7.0))  * 0.65
                 + vn(q * 17.0, vec2(17.0)) * 0.35;
 
+        ${mode==='hybrid' ? `
+        // Vary the thermal ceiling over individual banks as well as districts.
+        float thermal = vn(q * 92., vec2(92.));
+        a = smoothstep(.19, .81, .34*a + .48*thermal + .18*vn(q*183.,vec2(183.)));
+        b *= .95 + .11*vn(q*52.,vec2(52.));` : ''}
         gl_FragColor = vec4(r, g, b, a);
       }`,
     depthTest: false, depthWrite: false,
@@ -307,6 +254,7 @@ function renderWeatherMap(renderer, target, seed, smooth = SMOOTH_K) {
   renderer.render(scene, cam);
   renderer.setRenderTarget(prev);
   renderer.autoClear = prevAutoClear;
+  scene.children[0].geometry.dispose();
   mat.dispose();
 }
 
@@ -323,33 +271,125 @@ function renderWeatherMap(renderer, target, seed, smooth = SMOOTH_K) {
 // wide for the transition to read. The upside is that the layers then die at
 // different radii, which feathers the edge instead of ending it all at once.
 // ---------------------------------------------------------------------------
-// PER-COLUMN CLOUD TOPS. The one structural fix for the flat lid.
-//
-// The library declares minLayerHeights / maxLayerHeights as vec4 uniforms — a single
-// top per LAYER, shared by the whole sky. Combined with a 2D weather map that makes
-// density = weather(x, z) * profile(height), the surface where density crosses the
-// coverage threshold solves to height = constant. Every cloud gets a dead flat lid and
-// a dead flat base, and no parameter can change that because none of them are functions
-// of horizontal position.
-//
-// Measured before writing this, on three flight poses, with a straightness metric and a
-// grain metric side by side: coverageFilterWidth and shapeAlteringBias DO reduce the
-// straight edges, but they buy every point of it with speckle, near enough one for one
-// (-57% wall / +95% grain, -41% / +89%, -26% / +107%). They are not a fix, they are a
-// trade. Setting shapeAmount to 0 makes the walls twice as bad, which confirms the 3D
-// shape noise was the only thing breaking the lid at all.
-//
-// So: patch sampleWeather to read a per-column top out of the weather map's alpha
-// channel and scale each column's ceiling with it. Nothing else in the shader changes.
-// Done through onBeforeCompile rather than by forking the package, so a version bump
-// only breaks the string match — which throws loudly here instead of silently doing
-// nothing. ?lidvary=0 disables it for comparison.
-const LID_VARY = PARAMS.get('lidvary') != null ? +PARAMS.get('lidvary') : 0.5;
+// A tile of overlapping convective cells. XY are horizontal and Z runs
+// from base to crown within a layer. Bake once, share between both passes.
+// R = soft union, G = visibility towards the sky (diffuse fill only).
+function buildCells() {
+  const size=128, levels=32, slice=size*size;
+  const data=new Uint8Array(slice*levels*2);
+  let seed=58571;
+  function random() {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+  }
+  function lobe(x,y,z,rx,ry,rz) {
+    // Stamp an ellipsoid into the volume, wrapping across both side seams.
+    const top=Math.min(levels,Math.ceil(z+rz));
+    for(let k=Math.max(0,Math.floor(z-rz));k<top;k++){
+      const dz=(k+.5-z)/rz;
+      for(let j=Math.floor(y-ry);j<y+ry;j++){
+        const dy=(j+.5-y)/ry, chord=1-dz*dz-dy*dy;
+        if(chord<=0)continue;
+        const row=k*slice+((j+size)%size)*size;
+        for(let i=Math.floor(x-rx);i<x+rx;i++){
+          const dx=(i+.5-x)/rx, d=chord-dx*dx;
+          if(d<=0)continue;
+          const n=2*(row+(i+size)%size);
+          const old=data[n]/255;
+          // Smooth union that preserves zero in the empty background.
+          const gain=Math.max(0,1-Math.abs(d-old)*3);
+          data[n]=Math.round(255*Math.min(1,Math.max(old,d)+.12*gain*gain*Math.min(old,d)));
+        }
+      }
+    }
+  }
+  for(let i=0;i<60;i++){
+    const x=random()*size,y=random()*size,r=6+random()*11;
+    const h=7+random()*7;
+    lobe(x,y,10,r*1.35,r,9);
+    lobe(x+2,y,6+h,r*.87,r*.86,h);
+    for(let j=0;j<6;j++){
+      const a=random()*Math.PI*2, s=r*(.29+random()*.51);
+      lobe(x+r*.86*Math.cos(a),y+r*.78*Math.sin(a),8+random()*h,s,s*.87,5+random()*5);
+    }
+  }
+  for(let i=0;i<slice;i++){
+    let thickness=0;
+    for(let k=levels-1;k>=0;k--){
+      const n=(k*slice+i)*2;
+      const t=Math.min(1,Math.min(k,levels-1-k)/3);
+      data[n]=Math.round(data[n]*t*t*(3-2*t));
+      data[n+1]=Math.round(255*Math.exp(-thickness));
+      thickness+=data[n]/255*.18;
+    }
+  }
+  const tex=new THREE.Data3DTexture(data,size,size,levels);
+  tex.format=THREE.RGFormat;
+  tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+  tex.minFilter=tex.magFilter=THREE.LinearFilter;
+  tex.needsUpdate=true;
+  return tex;
+}
+
+// Sample only after Takram's coarse weather rejection. The same field and
+// motion feed extinction for the view, sun rays and shadow cascades.
+const CELL_SAMPLE = `
+  float ffH = dot(weather.heightFraction, weather.density) / max(1e-6,dot(weather.density,vec4(1.)));
+  vec2 ffMetres = position.yz + vec2(1720.,-845.) * smoothstep(1430.,2070.,position.x-bottomRadius);
+  vec2 ffBase = ffMetres * (.000224 * localWeatherRepeat.x / 90.);
+  vec2 ffShear = vec2(.067,-.038)*ffH*ffH;
+  float ffPhase = shapeOffset.x * 6.28318530718;
+  float ffFlow = textureLod(shapeTexture,vec3(ffBase*1.8,ffH*.28)+shapeOffset.zxy,0.).r;
+  float ffEddy = ffFlow-.55;
+  vec2 ffCurl = vec2(ffEddy, sin(3.*ffPhase+ffBase.x*13.+ffBase.y*9.));
+  vec2 ffPoint = ffBase + ffShear + ffCurl*vec2(.09,.018)
+    + vec2(.029,-.021)*sin(ffPhase+ffH*1.6);
+  float ffLift = ffEddy*.22 + .035*sin(3.*ffPhase+ffBase.y*19.);
+  vec2 ffCell = textureLod(ffCells,vec3(ffPoint,ffH+ffLift),0.).rg;
+  float ffMass = smoothstep(.015,.87,ffCell.r);
+  vec4 ffStrength = vec4(.93,.99,.32,0.)*shapeAmounts;
+  density *= 1. + ffStrength*(ffMass*1.11-.55);
+  density *= smoothstep(vec4(0.),vec4(.09),weather.heightFraction)
+    * (1.-smoothstep(vec4(.83),vec4(1.),weather.heightFraction));
+`;
+
+// Guard every shader edit. A dependency change must never patch shadows
+// differently from the view pass.
+function hybridShader(src,view) {
+  function edit(a,b) {
+    if(!src.includes(a))throw Error('Missing cloud shader hook: '+a);
+    src=src.replace(a,b);
+  }
+  edit('uniform sampler3D shapeTexture;', 'uniform sampler3D ffCells;\nuniform sampler3D shapeTexture;');
+  edit('vec4 density = weather.density;', 'vec4 density = weather.density;'+CELL_SAMPLE);
+  edit('float extinction;', 'float extinction; float skyAccess;');
+  edit('media.weight = density / densitySum;',`
+    media.weight = density / max(densitySum,1e-8);
+    media.skyAccess = ffCell.g;`);
+  if(view){
+    edit('skyGradient * skyLightScale','skyGradient * skyLightScale * mix(.61,1.05,media.skyAccess)');
+    edit('float transmittance = exp(-media.extinction * stepSize);',`
+      float nearWeight = mix(.29,1.,smoothstep(0.,135.,rayNearFar.x+rayDistance));
+      float transmittance = exp(-media.extinction * stepSize * nearWeight);`);
+    // Preserve the sampling phase across empty pockets within a layer.
+    const start = src.indexOf('if (!any(greaterThan(weather.density, vec4(minDensity))))');
+    const skip = 'rayDistance += mix(stepSize, maxStepSize, min(1.0, mipLevel));';
+    const index = src.indexOf(skip, start);
+    if (start < 0 || index < 0 || index > src.indexOf('continue;', start)) {
+      throw Error('Missing empty weather step in cloud shader');
+    }
+    src = src.slice(0, index) + 'rayDistance += stepSize;' + src.slice(index + skip.length);
+  }
+  return src;
+}
+
+// Low-frequency base and crown modulation shared by all three modes.
+const LID_VARY = PARAMS.has('lidvary') ? THREE.MathUtils.clamp(Number(PARAMS.get('lidvary'))||0,0,.8) : mode==='hybrid' ? .61 : .5;
 
 const LID_TARGET =
   'weather.heightFraction = remapClamped(vec4(height), minLayerHeights, maxLayerHeights);';
 
-function patchLayerTops(clouds, amount) {
+function patchCloudSampling(clouds, amount, cells) {
   // BOTH ends move, and the base is the one that matters most. The first version varied
   // only the ceiling and bought a mere -12% on the worst pose, because the worst poses
   // are underneath a deck looking at its FLOOR, which was still perfectly flat. The
@@ -368,24 +408,41 @@ function patchLayerTops(clouds, amount) {
   vec4 ffMax = minLayerHeights + ffSpan * mix(${(1 - amount).toFixed(3)}, 1.0, ffTop);
   weather.heightFraction = remapClamped(vec4(height), ffMin, max(ffMax, ffMin + 1.0));`;
 
-  const seen = new WeakSet();
-  let patched = 0, candidates = 0;
-  const visit = (m) => {
-    if (!m || !m.isMaterial || seen.has(m)) return;
-    seen.add(m);
-    if (typeof m.fragmentShader !== 'string' || !m.fragmentShader.includes('sampleWeather')) return;
-    candidates++;
-    if (!m.fragmentShader.includes(LID_TARGET)) return;
-    m.fragmentShader = m.fragmentShader.split(LID_TARGET).join(replacement);
-    m.needsUpdate = true;
-    patched++;
-  };
-  for (const pass of [clouds.cloudsPass, clouds.shadowPass]) {
-    if (!pass) continue;
-    for (const k of Object.keys(pass)) { const v = pass[k]; if (v && v.isMaterial) visit(v); }
-    visit(pass.currentMaterial);
-  }
-  return { patched, candidates };
+  // Prepare both before installing either. Never mix projection or density
+  // models between the shadow map and the main camera.
+  const materials = [clouds.cloudsPass?.currentMaterial, clouds.shadowPass?.currentMaterial];
+  const shaders = materials.map((material, i) => {
+    const view = i === 0;
+    let src = material?.fragmentShader;
+    const marker = 'return getCubeSphereUv(position);';
+    if (!src?.includes(LID_TARGET) || !src.includes(marker)) {
+      throw Error('Missing Takram weather hook in ' + (view ? 'view' : 'shadow') + ' shader');
+    }
+    if (amount > 0) src = src.replaceAll(LID_TARGET, replacement);
+    // Near the +X face centre, subtracting nearly equal floats inside the
+    // cube-sphere square root loses the east axis. Keep the lateral metres.
+    if (mode !== 'legacy') src = src.replace(marker,
+      'return vec2(0.5) + position.yz / '+capTileMetres(1).toFixed(2)+';');
+    if (cells) src = hybridShader(src, view);
+    if (view && PARAMS.get('clouddebug') === 'uv') {
+      // Project a 2 km colour grid. Flag invalid legacy UVs in magenta.
+      src = src.replace('outputColor = color;', `
+        vec3 probe=cameraPosition+rayDirection*(max(0.,1450.-cameraHeight)/max(.05,rayDirection.x));
+        vec2 lateral=(getGlobeUv(probe)-.5)*${capTileMetres(1).toFixed(2)};
+        vec2 grid=.5+.46*sin(lateral*.00314159265);
+        outputColor=any(isnan(grid)) ? vec4(1.,0.,1.,1.) : vec4(grid,.15,1.);`);
+    }
+    if (view && PARAMS.get('clouddebug') === 'density') {
+      src = src.replace('outputColor = color;', 'outputColor = vec4(vec3(color.a),1.);');
+    }
+    return src;
+  });
+  materials.forEach((material, i) => {
+    material.fragmentShader = shaders[i];
+    if (cells) material.uniforms.ffCells = {value: cells};
+    material.needsUpdate = true;
+  });
+  return { patched: shaders.length, candidates: materials.length };
 }
 
 function applyIslandCap(renderer, weather, repeat) {
@@ -515,7 +572,56 @@ function applyIslandCap(renderer, weather, repeat) {
   renderer.render(scene, cam);
   renderer.setRenderTarget(prev);
   renderer.autoClear = prevAutoClear;
+  scene.children[0].geometry.dispose();
   mat.dispose(); add.dispose();
+}
+
+// Same pass as bloom and tone mapping. Work in scene-linear light, with
+// a bounded highlight shoulder so metal, snow and backlit clouds retain detail.
+function createPhotoGrade() {
+  const meter = new THREE.Uniform(new THREE.Vector2(1, 0));
+  const effect = new Effect('IslandPhoto', /* glsl */`
+    uniform vec2 photoMeter;
+    void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+      vec3 rgb = max(inputColor.rgb,vec3(0.));
+      float day = photoMeter.y;
+      const vec3 luma = vec3(.2126,.7152,.0722);
+      float y = dot(rgb,luma);
+      float green = smoothstep(.015,.14,(rgb.g - max(rgb.r,rgb.b))/(y+.04));
+      float mid = smoothstep(.022,.14,y)*(1.-smoothstep(.42,.82,y));
+      // Unsharp mask from the ungraded input, limited to low-contrast midtones.
+      vec2 dx=vec2(texelSize.x,0.), dy=vec2(0.,texelSize.y);
+      vec3 blur=.25*(texture2D(inputBuffer,uv+dx).rgb+texture2D(inputBuffer,uv-dx).rgb
+                    +texture2D(inputBuffer,uv+dy).rgb+texture2D(inputBuffer,uv-dy).rgb);
+      float detail=dot(texture2D(inputBuffer,uv).rgb-blur,luma);
+      rgb *= 1.+.21*day*mid*clamp(detail/(y+.04),-.105,.105);
+      rgb = mix(rgb,vec3(y), day*(.064+.112*green));
+      float shadow = 1.-smoothstep(.035,.26,y);
+      float sunlit = smoothstep(.22,.85,y);
+      rgb *= 1.+day*(vec3(-.037,.005,.066)*shadow+vec3(.024,.01,-.016)*sunlit);
+      float curve = .84+.21*smoothstep(.072,.45,y)+.125*(1.-smoothstep(.0,.045,y));
+      vec2 radius = uv*2.-1.;
+      float vignette = 1.-.060*smoothstep(.20,1.95,dot(radius,radius));
+      rgb *= photoMeter.x * mix(1.,curve*vignette,day);
+      float excess=max(0.,dot(rgb,luma)-.82);
+      rgb *= 1.-day*(.28*excess/(excess+1.6));
+      outputColor=vec4(rgb,inputColor.a);
+    }`, {blendFunction:BlendFunction.NORMAL, uniforms:new Map([['photoMeter',meter]])});
+  const direction = new THREE.Vector3();
+  let last = 0;
+  function update(camera, sunDir) {
+    const now = performance.now();
+    const day = ATMO.uAtmSunPower.value;
+    camera.getWorldDirection(direction);
+    const glare = THREE.MathUtils.smoothstep(direction.dot(sunDir), .54, .99);
+    const sky = THREE.MathUtils.smoothstep(direction.y, -.48, .55);
+    const target = 1 + day*(.035-.095*sky-.104*glare);
+    const weight = last ? 1-Math.exp(-Math.min(.1,(now-last)*.001)*3.2) : 1;
+    meter.value.x += (target-meter.value.x)*weight;
+    meter.value.y = day;
+    last = now;
+  }
+  return {effect,update};
 }
 
 export async function createVolumetricClouds({ renderer, scene, camera, sunDir, overlayScene }) {
@@ -571,14 +677,9 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   };
   bakeWeather(WEATHER_REPEAT);
 
-  // Patch the library's sampleWeather so each column gets its own ceiling. Loud on
-  // failure: if a package bump moves that line, silence here would look exactly like
-  // the fix working badly, and I would spend the debugging on the wrong thing.
-  if (LID_VARY > 0) {
-    const r = patchLayerTops(clouds, LID_VARY);
-    if (r.patched === 0) console.error('[volclouds] layer-top patch MISSED —',
-      r.candidates, 'cloud materials seen, none matched. Lid fix is NOT active.');
-  }
+  const cells=mode==='hybrid'?buildCells():null;
+  if(cells) procedural.push(cells);
+  const patchInfo = patchCloudSampling(clouds, LID_VARY, cells);
   clouds.localWeatherTexture = weather.texture; procedural.push(weather);
   const turb = new Turbulence(); turb.render(renderer, 0); clouds.turbulenceTexture = turb.texture; procedural.push(turb);
 
@@ -674,49 +775,8 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   clouds.skyLightScale = 1.22;
   clouds.groundBounceScale = 0.48;
 
-  // WHAT THE UNDERLYING SHAPE ACTUALLY IS, since it took setting shapeAmount to zero to
-  // see it: the weather map is 2D. A cloud is that 2D footprint EXTRUDED vertically and
-  // cut top and bottom by the density profile — so before any erosion, every cloud is a
-  // prism. Round cell, cylinder; elongated cell, a long capsule; and the sides are
-  // vertical by construction. That is the "underlying shape inside which the clouds are
-  // rendered", and no layer parameter can change it, because it is the model.
-  //
-  // shapeAmount is the ONLY thing that breaks the prism — it is how much of the 3D shape
-  // noise is allowed to eat into the footprint. At 0 you see bare prisms; at 1.0 the
-  // vertical faces are chewed through. Measured on the straight-wall detector: 0.8 scores
-  // 85, 0.95 scores 67, 1.0 scores 66. So it runs at 1.0 now. The remaining structure is
-  // the prism showing through wherever the noise happens not to cut deep enough, and the
-  // real cure for that is a wider footprint (see WEATHER_REPEAT) so the prism is squat
-  // rather than tower-shaped.
-  //
-  // CLOUD SHAPE — this is what stops them looking like carved boxes. The shape
-  // noise that erodes the coverage volume into lobes defaults to a 3333 m
-  // wavelength (repeat 0.0003), which is WIDER THAN A WHOLE CLOUD: it barely
-  // varies across one, so nothing carves the sides and you get a slab with a
-  // flat top and vertical walls.
-  //
-  // But this value is also the WORLD-SPACE TILING PERIOD of the shape texture,
-  // and that is the trap. 833 m gave lovely lobes and repeated them every 833 m,
-  // so neighbouring clouds came out as copies and the sky read as a grid. Going
-  // to a flat 2000 m killed the repeat and the lobes with it: the noise barely
-  // varied across a 600 m cloud, so nothing carved it and clouds fused into long
-  // smooth pipes. The two requirements pull in opposite directions.
-  //
-  // The way out is that this is a Vector3, not a scalar. Giving each axis its own
-  // NON-COMMENSURATE period lets the 3D pattern repeat only at the common
-  // multiple of the three, which is far past anything on screen. The y period is
-  // deliberately the shortest: clouds are only 260-760 m deep, so vertical detail
-  // has to be finer than horizontal to show at all.
-  //
-  // AND IT MUST BE SHORTER THAN THE CLOUD. At ~960 m the noise barely changed
-  // across a 600 m cloud, so it could not chew through a coverage edge — and
-  // those edges are the real source of the boxiness. The weather map is bilinear,
-  // and a thresholded bilinear field has contours that follow its texel quads,
-  // which are AXIS-ALIGNED in texture space; with only ~8 texels across a cloud
-  // you get long straight silhouette edges lined up with two fixed world
-  // directions. That is why clouds kept showing hard vertical sides no matter
-  // what the coverage was doing. Noise at ~600 m breaks those edges up. Much
-  // finer than ~450 m and it stops shaping and starts dissolving.
+  // Vary the noise wavelengths to avoid recognisably repeated detail.
+  // Shape noise erodes the weather field after the optional cell modulation.
   clouds.shapeRepeat.set(0.0007, 0.0006, 0.0006); // ~1429 / 1667 / 1667 m
 
   // RAYMARCH RANGE — this is what makes the distant clouds hold together.
@@ -788,6 +848,21 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
       weatherExponent: 2.55, shapeAlteringBias: 0.46, coverageFilterWidth: 0.75,
       shapeAmount: 1.0, shapeDetailAmount: 0.79, shadow: true, profile: BOTH_TAPER },
   ];
+  if(cells){
+    clouds.coverage=.218;
+    clouds.clouds.minStepSize=44;
+    clouds.clouds.perspectiveStepScale=1.004;
+    clouds.clouds.maxIterationCount=435;
+    clouds.clouds.maxIterationCountToSun=6;
+    LAYERS[0].height=835;
+    LAYERS[0].shapeAmount=.76;
+    LAYERS[0].densityScale=.16;
+    LAYERS[1].height=1810;
+    LAYERS[1].shapeAmount=.78;
+    LAYERS[1].densityScale=.102;
+    LAYERS[2].densityScale=.115;
+    LAYERS[2].shapeDetailAmount=.58;
+  }
   // Names for the tuning panel, so its sections match what the layers actually are now
   // rather than what they were called when the roles were the other way round.
   const LAYER_NAMES = ['puffs', 'masses', 'high sheet'];
@@ -811,13 +886,12 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // would replace the scene's own lighting, which is a far bigger change than
   // this spike is meant to test.
   const aerial = new AerialPerspectiveEffect(camera);
-  // SKY OFF, so our own dome shows through. This module predates the day/night cycle and
-  // used to own the background outright, which is fine when there is nothing else to agree
-  // with — but the palette now drives fog, water and light colour together, and a physical
-  // sky that does not follow it puts an orange haze under a cool blue sunset. Measured at
-  // dusk: the dome runs red/blue 1.23 while this model sits at 0.56. What is wanted back is
-  // the old CLOUDS, so takram keeps the volume and the aerial haze and gives up the sky.
+  // Geometry and ocean already converge on the sky in their own materials.
+  // A second depth-based haze reveals the perimeter of transparent water.
+  // Keep the cloud composite and its physical lighting.
   aerial.sky = false;
+  aerial.transmittance = false;
+  aerial.inscatter = false;
   aerial.sunLight = false;
   aerial.skyLight = false;
   aerial.transmittanceTexture = textures.transmittanceTexture;
@@ -831,37 +905,11 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   aerial.sunDirection.copy(clouds.sunDirection);
   stbnTargets.push(aerial);
 
-  // EXPOSURE BRIDGE — this is what makes the whole thing usable.
-  // The library emits physical luminance and its own examples run the renderer
-  // at an exposure near 10; this scene is hand-authored for 1.15. Raising the
-  // global exposure is a dead end, because it lifts the terrain too and the
-  // island blows out to white. But these two constants scale the atmosphere's
-  // sun and sky radiance ONLY, and nothing in our scene is lit by them — our
-  // materials use their own lights. So the clouds can be brought up to meet the
-  // terrain instead of dragging the terrain up to meet them.
-  // 8 is the balance point: below it distant clouds stay pink-grey, above it
-  // the aerial inscatter scales too and the landscape starts hazing over.
-  // 4, NOT 8, and this is what stopped the clouds looking like flat paint.
-  //
-  // The boost scales the atmosphere's sun and sky radiance to meet a scene authored for
-  // exposure 1.15. At 8 the whole cloud sat in the compressed shoulder of the ACES curve,
-  // so every value from a sunlit top to a shaded base landed on nearly the same white.
-  // The modelling was in the HDR buffer the whole time; tone mapping was throwing it out.
-  // Measured as the tonal range WITHIN cloud pixels: 15.6 at boost 8, 34.1 at 4, 46.3 at
-  // 2 — so halving the boost doubles the shading.
-  //
-  // The old note said 8 was the balance point because below it distant clouds went
-  // pink-grey. That was written when the clouds were a thin deck and there was little
-  // modelling to lose. With four levels and real depth the trade is the other way round.
-  // Absorption is NOT the lever here, for the record: 0 to 0.8 moved the range 15.6 to
-  // 17.8, which is nothing.
+  // Match Takram's radiometric scale to the island's daylight exposure.
+  // Leave headroom for light and shade within the cloud banks.
   const LUMINANCE_BOOST = 4.5;
-  // Kept as UNSCALED originals plus a setter, rather than multiplied in place and forgotten.
-  // Multiplying in place is one-way: the only record of the 1x value is gone the moment it
-  // runs, so a second call compounds instead of setting, and the panel could never do more
-  // than push it further up. These are shared with the clouds effect too — both read the same
-  // atmosphere constants — so the two have to be written together or the volume and the haze
-  // disagree about how bright the sun is.
+  // Preserve the original uniforms for absolute changes from the panel
+  // and for the day/night cycle. Shared vectors may alias across effects.
   const LUM_KEYS = ['SUN_SPECTRAL_RADIANCE_TO_LUMINANCE', 'SKY_SPECTRAL_RADIANCE_TO_LUMINANCE'];
   const lumBase = new Map();
   for (const key of LUM_KEYS) {
@@ -962,9 +1010,9 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // in this buffer, so anything much below that blooms the entire frame into
   // fog; only genuine highlights should glow.
   const bloom = new BloomEffect({
-    intensity: 0.7,
-    luminanceThreshold: 1.19,
-    luminanceSmoothing: 0.2,
+    intensity: 0.46,
+    luminanceThreshold: 1.48,
+    luminanceSmoothing: 0.35,
     mipmapBlur: true,
     radius: 0.62,
   });
@@ -975,7 +1023,8 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // read the cloud overlay (coverage alpha) and the depth buffer for occlusion — see
   // godrays.js for why the library's own physically-based shafts were not enough.
   const rays = createGodRays();
-  composer.addPass(new EffectPass(camera, rays.effect, bloom,
+  const photo = createPhotoGrade();
+  composer.addPass(new EffectPass(camera, rays.effect, bloom, photo.effect,
     new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC })));
 
   // postprocessing 6.39 clones the scene depth texture for its stable copy.
@@ -992,14 +1041,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   composer.depthRenderTarget.depthTexture = stableDepth;
   for (const pass of composer.passes) pass.setDepthTexture(stableDepth);
   oldStableDepth.dispose();
-  // CLOUD WIDTH, made adjustable without a reload. This is the control that has been
-  // out of reach all along: nothing in the layer settings sets how WIDE a cloud is.
-  // Height is a layer field, but width comes from the size of the blobs in the weather
-  // map, which is the tile size — and the tile is baked, so it needed a page reload and
-  // could never be compared against anything. That is how a layer ended up 2300 m tall
-  // on a footprint too narrow to carry it, which is what a vertical slab with flat sides
-  // IS. Re-rendering the map is a 4096 square pass plus the two bake passes: far too slow
-  // per frame, instant on mouse-up.
+  // Rebuild the island mask on width changes only.
   const setWeatherRepeat = (repeat) => {
     clouds.localWeatherRepeat.set(repeat, repeat);
     // pin first: the mask is baked at CAP_UV, so the offset has to put the island there
@@ -1009,9 +1051,11 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     return repeat;
   };
 
-  window.__vc = { clouds, aerial, composer, textures, bloom, setWeatherRepeat, bakeWeather, WEATHER_REPEAT }; // tuning handle, same idea as __ff
+  window.__vc = { mode, patchInfo, clouds, aerial, composer, textures, bloom, setWeatherRepeat, bakeWeather, WEATHER_REPEAT }; // tuning handle, same idea as __ff
 
   return {
+    // Ground shading approximates the varying cloud base using mean alpha.
+    baseLiftFraction: cells ? LID_VARY * 0.34 * 0.5 : 0,
     clouds,
     aerial,
     setWeatherRepeat,
@@ -1038,6 +1082,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     // rays first: the sun's screen position and the live overlay texture are per frame
     render: () => {
       rays.update(sunDir, camera, clouds.atmosphereOverlay && clouds.atmosphereOverlay.map);
+      photo.update(camera, sunDir);
       composer.render();
     },
     setSize: (w, h) => composer.setSize(w, h),

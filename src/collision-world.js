@@ -37,10 +37,12 @@ export function createCollisionWorld(scene){
    for(let i=0;i<count;i++){
     const index=mesh.isInstancedMesh?i:null;
     if(tree){
+     const species=mesh.userData.species;
+     const [width,base,top]=species===3?[2.98,7.2,13.4]:species===2?[2.44,4.6,13.5]:species===1?[3.05,2.95,12.1]:[3.48,4.65,12.2];
      insert(mesh,index,new THREE.Box3(new THREE.Vector3(-.24,0,-.24),new THREE.Vector3(.24,8,.24)),null,'tree trunk',entries);
-     insert(mesh,index,new THREE.Box3(new THREE.Vector3(-2.7,4,-2.7),new THREE.Vector3(2.7,11.5,2.7)),null,'tree canopy',entries);
+     insert(mesh,index,new THREE.Box3(new THREE.Vector3(-width,base,-width),new THREE.Vector3(width,top,width)),null,'tree canopy',entries);
     }else if(mesh.userData.solidBounds){
-     for(const bound of mesh.userData.solidBounds)insert(mesh,index,bound,null,mesh.name,entries);
+     for(const bound of mesh.userData.solidBounds)insert(mesh,index,bound,null,mesh.name,entries,!!root.userData.collisionMutable);
     }else if(mesh.userData.collisionBoxes){for(const part of mesh.userData.collisionBoxes){local.makeRotationZ(part.angle||0);local.setPosition(new THREE.Vector3(...part.center).applyMatrix4(local));insert(mesh,index,new THREE.Box3(new THREE.Vector3(...part.half).negate(),new THREE.Vector3(...part.half)),local,'turbine blade',entries,true);}}
     else insert(mesh,index,box,null,mesh.name||mesh.parent?.userData.collisionLabel||root.userData.collisionLabel||'structure',entries,!!root.userData.collisionMutable);
    }

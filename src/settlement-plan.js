@@ -1,4 +1,4 @@
-import {reserved} from './island-sites.js';
+import {reserved,localAxes,localPoint} from './island-sites.js';
 import { BASIN,getTerrainSeed, heightAt, nearCorridor, runwayInfluence, RUNWAYS } from './heightcore.js';
 import { landcoverAt } from './landcover.js';
 
@@ -56,7 +56,7 @@ export function planSettlements(obstacles=[],tracks=[]) {
     return Math.abs(heightAt(p.x+18,p.z)-h)<1.9 && Math.abs(heightAt(p.x,p.z+18)-h)<1.9;
   }
   // Quadratic centreline, sampled in metres, then painted in the terrain atlas.
-  function road(a,b,bend=0){
+  function road(a,b,bend=0,limit=265){
     const len=distance(a,b),steps=Math.ceil(len/13),result=[];
     if(len<.001)return [a];
     let prev;
@@ -64,7 +64,7 @@ export function planSettlements(obstacles=[],tracks=[]) {
       const t=i/steps,w=4*t*(1-t)*bend/len;
       const x=a.x+(b.x-a.x)*t-(b.z-a.z)*w,z=a.z+(b.z-a.z)*t+(b.x-a.x)*w;
       const p={x,z},h=heightAt(x,z);
-      if(h<9||h>265||runwayInfluence(x,z)>.001||blocked(p,5,true)||!dry(p,h,true))return null;
+      if(h<9||h>limit||runwayInfluence(x,z)>.001||blocked(p,5,true)||!dry(p,h,true))return null;
       if(i && Math.abs(h-prev)>.22*len/steps)return null;
       result.push(p);prev=h;
     }
@@ -72,8 +72,10 @@ export function planSettlements(obstacles=[],tracks=[]) {
   }
   // Bounded A* in a local grid. Keep the samples for each accepted segment
   // and round corners only if the replacement passes the same slope checks.
-  function link(a,b){
-    const direct=road(a,b,85)||road(a,b,-110);
+  function link(a,b,limit=265){
+    const section=(p,q,curve=0)=>road(p,q,curve,limit);
+    const bend=Math.min(1,distance(a,b)/500);
+    const direct=section(a,b,85*bend)||section(a,b,-110*bend);
     if(direct)return direct;
     const origin={...a,h:heightAt(a.x,a.z),g:0,f:distance(a,b),id:0};
     const open=[origin],cost=new Map([[0,0]]);
@@ -82,16 +84,34 @@ export function planSettlements(obstacles=[],tracks=[]) {
       for(let j=1;j<open.length;j++)if(open[j].f<open[best].f)best=j;
       const p=open.splice(best,1)[0];
       if(p.g>cost.get(p.id))continue;
-      if(distance(p,b)<100 && road(p,b)){
+      if(distance(p,b)<100 && section(p,b)){
         const nodes=[b];
         for(let q=p;q;q=q.parent)nodes.unshift(q);
         for(let j=1;j<nodes.length-1;j++){
           const prev=nodes[j-1],next=nodes[j+1],q=nodes[j];
           const m={x:(prev.x+2*q.x+next.x)/4,z:(prev.z+2*q.z+next.z)/4};
-          if(road(prev,m)&&road(m,next))nodes[j]=m;
+          if(section(prev,m)&&section(m,next))nodes[j]=m;
         }
+        // Cut the corners of the search grid, retaining the exact junctions.
+        // Cars and the ground material use this same validated curve.
+        const curve=[a];
+        for(let j=1;j<nodes.length-1;j++){
+          const q=nodes[j];
+          const toward=p=>({x:q.x*.61+p.x*.39,z:q.z*.61+p.z*.39});
+          const left=toward(nodes[j-1]),right=toward(nodes[j+1]);
+          const arc=[left];
+          for(let k=1;k<6;k++){
+            const t=k/6,s=1-t;
+            arc.push({x:s*s*left.x+2*t*s*q.x+t*t*right.x,z:s*s*left.z+2*t*s*q.z+t*t*right.z});
+          }
+          arc.push(right);
+          if(section(right,nodes[j+1])&&arc.every((p,i)=>section(i?arc[i-1]:curve.at(-1),p)))
+            curve.push(...arc);
+          else curve.push(q);
+        }
+        curve.push(b);
         const path=[a];
-        for(let j=1;j<nodes.length;j++)path.push(...road(nodes[j-1],nodes[j]).slice(1));
+        for(let j=1;j<curve.length;j++)path.push(...section(curve[j-1],curve[j]).slice(1));
         return path;
       }
       for(let u=-1;u<=1;u++)for(let v=-1;v<=1;v++){
@@ -101,7 +121,7 @@ export function planSettlements(obstacles=[],tracks=[]) {
         const g=p.g+length+Math.abs(h-p.h)*3;
         if(g>=(cost.get(id)??Infinity)||h<9||Math.abs(h-p.h)>.22*length)continue;
         const q={x,z,h,id,parent:p,g,f:g+distance({x,z},b)*1.32};
-        if(!road(p,q))continue;
+        if(!section(p,q))continue;
         cost.set(id,g);open.push(q);
       }
     }
@@ -186,5 +206,31 @@ export function planSettlements(obstacles=[],tracks=[]) {
       }
     }
   }
-  return {towns,buildings,roads,drives};
+  // Snap each approach to a real road segment on its own side of the
+  // gorge. Validate the entire connector against buildings, water and grade.
+  const bridgeRoads=[],turnouts=[];
+  for(const {side,end} of BASIN?.approaches??[]){
+    const start=localPoint(BASIN,side*end,180),options=[];
+    const limit=Math.max(265,heightAt(start.x,start.z)+38);
+    for(const path of roads){
+      let nearest=null;
+      for(let i=1;i<path.length;i++){
+        const a=path[i-1],b=path[i],dx=b.x-a.x,dz=b.z-a.z;
+        const t=Math.max(0,Math.min(1,((start.x-a.x)*dx+(start.z-a.z)*dz)/(dx*dx+dz*dz||1)));
+        const p={x:a.x+dx*t,z:a.z+dz*t},d=distance(start,p);
+        if(d>2100||d>=(nearest?.d??Infinity)||localAxes(BASIN,p.x,p.z).u*side<155||blocked(p,5,true))continue;
+        nearest={p,d};
+      }
+      if(nearest)options.push(nearest);
+    }
+    options.sort((a,b)=>a.d-b.d);
+    let path;
+    for(const {p} of options.slice(0,4)){
+      path=road(start,p,0,limit)||link(start,p,limit);
+      if(path)break;
+    }
+    if(path)bridgeRoads.push(path);
+    else turnouts.push(localPoint(BASIN,side*(end-10),180));
+  }
+  return {towns,buildings,roads,drives,bridgeRoads,turnouts};
 }

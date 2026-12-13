@@ -54,7 +54,7 @@ export function alpineStrip(height,strips,peak){
   }
   if(best)strips.push(best);
 }
-export function chooseBasin(height,strips,peak){
+export function chooseBasin(height,strips,peak,terrain=height){
   let best=null,score=Infinity;
   for(let i=0;i<240;i++){
     const a=2.39996*i,d=650+183*(i%16),x=peak.x+d*Math.sin(a),z=peak.z+d*Math.cos(a);
@@ -70,21 +70,58 @@ export function chooseBasin(height,strips,peak){
     }
     if(err<score){score=err;best=site;}
   }
+  if(best)best.approaches=[-1,1].map(side=>{
+    // Choose the shortest landing with a manageable climb to natural ground.
+    let landing,low=Infinity;
+    for(let end=248;end<=408;end+=16){
+      const p=localPoint(best,side*end,180);
+      const y=terrain(p.x,p.z);
+      const slope=Math.abs(y-best.h-9.7)/(end-149);
+      const cost=end+Math.max(0,slope-.18)*2400;
+      if(cost<low){low=cost;landing={side,end,y};}
+    }
+    return landing;
+  });
   return best;
 }
 export function basinHeight(s,x,z,h){
   const dx=x-s.x,dz=z-s.z;
   if(dx*dx+dz*dz>520*520)return h;
   const u=dx*s.c-dz*s.s,v=dx*s.s+dz*s.c;
-  if(v< -390||v>440||Math.abs(u)>255)return h;
+  const d=Math.abs(u),cross=Math.abs(v-180);
+  if(v< -390||v>440)return h;
+  const raw=d>255?h:basinBed(s,u,v,h);
+  if(cross>=56||d<68||!s.approaches)return raw;
+  const {end,y}=s.approaches[u<0?0:1];
+  if(d>=end+16)return raw;
+  // Cut the banks beneath the deck. Ease into a constant grade, then
+  // feather the embankment back into the hillside across both shoulders.
+  const level=s.h+9.68;
+  const x0=131, ease=18, run=end-x0;
+  const t=Math.max(0,Math.min(run,d-x0));
+  const along=t<ease?t*t/(2*ease):t>run-ease?run-ease-(run-t)**2/(2*ease):t-ease*.5;
+  const target=level+(y-level)*along/(run-ease);
+  const grade=Math.min(target,raw)+Math.max(0,target-raw)*ramp(96,114,d);
+  const width=13+Math.min(43,14+Math.abs(grade-raw)*1.1);
+  return raw+(grade-raw)*(1-ramp(13,width,cross))*(1-ramp(end-14,end+16,d));
+}
+function basinBed(s,u,v,h){
   const w=Math.abs(u+Math.sin(v*.023)*12+Math.sin(v*.051)*4);
   const rim=1-ramp(140,254,w);
   const weight=rim*ramp(-390,-275,v)*(1-ramp(315,440,v));
-  const width=72+26*Math.sin(-v*.012)+8*Math.cos(v*.041);
-  const bank=ramp(width-27,width+37,w);
-  const head=ramp(195,280,-v);
-  const lake=s.h-15+39*Math.max(head,bank)+.025*Math.max(0,-v);
-  const gorge=s.h-54+13*ramp(245,294,v)+62*ramp(14,106,w);
+  // Signed metres from the bank. A narrow, gently sloping shelf separates
+  // deep water from the steeper hillside. Preserve the rim and bridge approaches.
+  const spur=3.1*Math.sin(.084*v+.026*u)+1.4*Math.sin(.167*v-.13*u)+.73*Math.sin(.288*v+.21*u);
+  const shore=w-72-23*Math.sin(-v*.012)-7*Math.cos(v*.041)+spur;
+  const end=-v-224+6*Math.sin(.057*u)+spur;
+  const d=.5*(shore+end+Math.hypot(shore-end,11));
+  const lake=s.h-15+12*ramp(-53,-10,d)+5*ramp(-16,10,d)
+    +22*ramp(6,47,d)+.025*Math.max(0,-v)*ramp(11,46,d);
+  const side=w-33+3*Math.sin(v*.07)+.68*spur;
+  const toe=v-270+spur;
+  const b=.5*(side+toe+Math.hypot(side-toe,8));
+  const gorge=s.h-54+6*ramp(-25,-8,b)+4*ramp(-11,11,b)
+    +60*ramp(5,73,side)+3*ramp(4,26,toe);
   const blend=ramp(-2,24,v);
   const bed=lake+(gorge-lake)*blend;
   return h+(bed-h)*weight;

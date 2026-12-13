@@ -5,6 +5,8 @@
  * scene-root node into one never changes the coordinates expected by its clips.
  */
 import * as THREE from 'three';
+import {woodlandUniform} from './woodland-coverage.js';
+import {SKY} from './atmosphere.js';
 import {
   loadPlane as loadAsset,
   updatePlaneVisual as updateAssetVisual,
@@ -316,14 +318,18 @@ function dressSkin(m) {
   const fin=m.name.includes('Fin'), stabilizer=m.name.includes('Stabilizer');
   const compile=m.onBeforeCompile;
   m.defaultAttributeValues={skinPoint:[0,0,0]};
-  m.customProgramCacheKey=()=> 'skin-2-'+m.name;
+  m.customProgramCacheKey=()=> 'skin-3-'+m.name;
   m.onBeforeCompile=(shader,renderer)=>{
     compile.call(m,shader,renderer);
+    // The global cloud-shadow patch already supplies weather map and projection.
+    shader.uniforms.uForestMirror=woodlandUniform;
+    shader.uniforms.uSkyMetal={value:SKY.zenith};
     shader.vertexShader='attribute vec3 skinPoint; varying vec3 vSkin;\n'+shader.vertexShader
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvSkin=skinPoint;');
     shader.fragmentShader=`
       varying vec3 vSkin;
-      uniform vec3 uAtmSunDir;
+      uniform vec3 uAtmSunDir,uSkyMetal;
+      uniform sampler2D uForestMirror;
       float sheetHash(vec2 p){
         vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
         q+=dot(q,q.yzx+33.33);
@@ -338,6 +344,7 @@ function dressSkin(m) {
     `+shader.fragmentShader
       .replace('#include <color_fragment>',`#include <color_fragment>
         float wear=0.,trimPaint=0.,change=0.,scuff=0.,grain=0.,silver=0.;
+        vec2 sheetSlope=vec2(0.);
         vec3 s=vSkin;
         float x=abs(s.x),y=s.y,z=s.z;
         float px=max(.0004,length(fwidth(s))*.56);
@@ -354,11 +361,15 @@ function dressSkin(m) {
           float pin=(1.-smoothstep(.002,.006+px*.4,rivet))*(1.-smoothstep(.007,.023,px));
           float alloy=fract(sin(dot(id,vec2(23.17,67.31)))*4723.97)-.5;
           silver=smoothstep(.15,.44,diffuseColor.g);
+          // Rolled sheets dish slightly between fasteners. The highlights
+          // travel over the metal as the attitude and wing flex change.
+          vec2 ripple=sin(panel*6.28318)*(.011+.012*alloy);
+          sheetSlope=ripple+vec2(sheetHash(id)-.5,sheetHash(id+32.)-.5)*.021;
           float cut=joint*min(.30,.0032/px)+pin*.37;
           vec2 brush=${body?'uv':'uv.yx'};
           grain=(sheetNoise(brush*vec2(7.,155.))-.5)*(1.-smoothstep(.002,.012,px));
           scuff=(sheetNoise(uv*8.)-.5)*.67+(sheetNoise(brush*vec2(3.,43.))-.5)*detail;
-          change=(alloy*.135+scuff*.093+grain*.12)*silver;
+          change=(alloy*.165+scuff*.093+grain*.12)*silver;
           diffuseColor.rgb*=1.+change-detail*cut*(.45+.55*silver);
           ${body?`
           // A tapered exhaust stain downstream of the six outlets.
@@ -386,12 +397,18 @@ function dressSkin(m) {
         }`)
       .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
         float bare=silver*smoothstep(.09,.45,metalnessFactor)*(1.-trimPaint);
-        roughnessFactor=mix(roughnessFactor,${body?'.108':'.178'}+roughnessFactor*.25-change*.65,bare);
+        roughnessFactor=mix(roughnessFactor,${body?'.103':'.138'}+roughnessFactor*.25-change*.65,bare);
         roughnessFactor=clamp(roughnessFactor+.21*wear+.10*trimPaint,.118,1.);
         metalnessFactor=mix(metalnessFactor,.961,bare)*(1.-.76*trimPaint-.26*wear);`)
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-        // Slight waviness in rolled sheet, fixed to the airframe.
-        normal=normalize(normal+bare*detail*vec3(scuff*.019,grain*.026+change*.09,0.));`)
+        vec2 offset=(sheetSlope+vec2(scuff*.021,grain*.026+change*.09))*bare;
+        vec2 localUV=${body?'vec2(s.y,s.z+.04*s.y)':fin?'s.yz':'s.xy'};
+        vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
+        vec2 a=dFdx(localUV),b=dFdy(localUV);
+        vec3 skinU=dx*b.y-dy*a.y,skinV=dy*a.x-dx*b.x;
+        float orient=sign(a.x*b.y-a.y*b.x);
+        vec3 bend=skinU*(offset.x/max(length(skinU),1e-10))+skinV*(offset.y/max(length(skinV),1e-10));
+        normal=normalize(normal+orient*bend*detail);`)
       .replace('#include <lights_fragment_maps>',`#include <lights_fragment_maps>
         #if defined(USE_ENVMAP) && defined(USE_FOG)
           // The environment bake is an empty sky dome. Give the metal a
@@ -401,14 +418,21 @@ function dressSkin(m) {
           float facing=max(0.,dot(ray,uAtmSunDir));
           float blur=material.roughness;
           float sky=smoothstep(-.12-blur*.31,.07+blur*.25,ray.y);
-          vec2 dir=ray.xz/(.37+max(.0,ray.y));
-          float cloud=sheetNoise(dir*3.1)+.46*sheetNoise(dir*8.6+9.);
-          float billow=smoothstep(.64-blur*.38,1.02+blur*.31,cloud);
+          vec3 point=cameraPosition-mat3(transpose(viewMatrix))*vViewPosition;
+          vec2 hit=point.xz+ray.xz*max(30.,uCsBase-point.y)/max(.15,ray.y);
+          vec2 uv=uCsOrigin+hit*vec2(1.,-1.)/uCsTileM;
+          float cloud=texture2D(uCsMap,uv).r;
+          float billow=smoothstep(.22,.85,cloud)*smoothstep(.0,.16,uCsStrength);
           vec3 light=mix(uAtmHazeAway,uAtmHazeToward,facing*facing);
-          vec3 horizon=light*(.47+1.39*billow+1.86*exp(-abs(ray.y)*8.));
-          vec3 reflected=mix(light*vec3(.2,.24,.25)*(.64+.6*cloud),horizon,sky);
-          reflected+=uAtmGlow*pow(facing,31.)*uAtmSunPower*1.72;
-          radiance=mix(radiance,reflected,bare*(.87-.42*wear));
+          vec3 dome=mix(light,uSkyMetal,smoothstep(.0,.96,ray.y)*.71);
+          vec3 horizon=dome*(.67+1.32*billow+1.23*exp(-abs(ray.y)*8.));
+          vec2 terrain=point.xz+ray.xz*max(point.y,24.)/max(.18,-ray.y);
+          float trees=texture2D(uForestMirror,terrain/16384.+.5).r;
+          float glade=sheetNoise(terrain*.006);
+          vec3 earth=light*mix(vec3(.245,.264,.217),vec3(.078,.132,.102),trees)*(.66+.55*glade);
+          vec3 reflected=mix(earth,horizon,sky);
+          reflected+=uAtmGlow*(pow(facing,42.)*1.58+pow(facing,240.)*2.35)*uAtmSunPower;
+          radiance=mix(radiance,reflected,bare*(.93-.42*wear));
         #endif`);
   };
 }
