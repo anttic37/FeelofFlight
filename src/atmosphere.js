@@ -162,7 +162,7 @@ export function patchAerialPerspective() {
     float farMix = smoothstep(fogNear, fogFar, vFogDepth);
     float pathKm = max(0., vFogDepth - 205.) * .001;
     float air = clamp(vFogAir,0.,1.);
-    float opticalDepth = pathKm * (.045 + .122*air) * smoothstep(.0,1.3,pathKm);
+    float opticalDepth = pathKm * (.046 + .148*air) * smoothstep(.0,1.05,pathKm);
     float ffAirScatter = 1. - exp2(-opticalDepth);
     // Keep night visibility. During the day valleys gather more haze than ridges.
     float fogFactor = mix(farMix, ffAirScatter+(1.-ffAirScatter)*farMix*(.48+.38*air), uAtmSunPower);
@@ -170,7 +170,7 @@ export function patchAerialPerspective() {
   float fwd = clamp(vFogMu, 0.0, 1.0);
   vec3 haze = mix(uAtmHazeAway, uAtmHazeToward, pow(fwd, 2.2));
   float middle = (1.-smoothstep(3800.,12500.,vFogDepth))*uAtmSunPower;
-  haze *= mix(vec3(1.), vec3(.48,.62,.86), middle*(1.-.62*fwd));
+  haze *= mix(vec3(1.), vec3(.49,.63,.82), middle*(1.-.62*fwd));
   haze += uAtmGlow * pow(fwd, 14.0) * 0.20 * uAtmSunPower;
   gl_FragColor.rgb = mix( gl_FragColor.rgb, haze, fogFactor );
 #endif`;

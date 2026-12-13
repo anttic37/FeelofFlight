@@ -4,7 +4,7 @@ import {indexExact} from './index-exact.js';
 import {recordWoodland,flushWoodland,woodlandStats} from './woodland-coverage.js';
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {getTerrainSeed} from './heightcore.js';
+import {getTerrainSeed,heightAt} from './heightcore.js';
 import {ATMO} from './atmosphere.js';
 
 const SIZE=320,RADIUS=1780,MAX_CHUNKS=112;
@@ -303,6 +303,60 @@ export function createForest(scene,renderer){
   }
  }
  const matrix=new THREE.Matrix4(),position=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3(),color=new THREE.Color();
+ // Foliage and trunk share one instance matrix. Track by world position so
+ // replacing a chunk cannot resurrect a tree during the flight.
+ const fallen=new Map(),falling=new Set();
+ const treeKey=(x,z)=>Math.round(x*100)*10000000+Math.round(z*100);
+ function bindTree(tree,mesh,index){
+  tree.mesh=mesh;tree.index=index;
+  (mesh.userData.felled??=new Map()).set(index,tree);
+  poseTree(tree);
+ }
+ function poseTree(t){
+  const u=Math.min(1,t.age/t.duration);
+  const bounce=Math.max(0,t.age-t.duration);
+  const angle=t.angle*(.32*u+.68*u*u)-.12*Math.sin(bounce*10)*Math.exp(-bounce*5);
+  tilt.setFromAxisAngle(t.axis,angle).multiply(t.rotation);
+  if(!t.mesh)return;
+  t.mesh.setMatrixAt(t.index,matrix.compose(t.root,tilt,t.scale));
+  t.mesh.instanceMatrix.needsUpdate=true;
+ }
+ function fell(hit,velocity){
+  const e=hit.tree;
+  if(!e||!e.mesh.parent?.userData.forestChunk||e.mesh.userData.felled?.has(e.index))return false;
+  const speed=velocity.length();
+  if(speed<7||fallen.size>=64)return false;
+  e.mesh.getMatrixAt(e.index,matrix);
+  const root=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3();
+  matrix.decompose(root,rotation,scale);
+  const dir=new THREE.Vector3(velocity.x,0,velocity.z);
+  if(dir.lengthSq()<1)dir.set(root.x-hit.point.x,0,root.z-hit.point.z);
+  if(dir.lengthSq()<.01)dir.set(1,0,0);
+  dir.normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP,(Math.random()-.5)*.49);
+  const axis=new THREE.Vector3(dir.z,0,-dir.x);
+  const reach=scale.y*10;
+  const dy=heightAt(root.x+reach*dir.x,root.z+reach*dir.z)-root.y+1.55*scale.y;
+  const angle=THREE.MathUtils.clamp(Math.PI/2-Math.atan2(dy,reach),.78,2.25);
+  const tree={root,rotation,scale,axis,angle,age:0,duration:.49+Math.random()*.36+12/(speed+12)};
+  fallen.set(treeKey(root.x,root.z),tree);falling.add(tree);bindTree(tree,e.mesh,e.index);
+  return true;
+ }
+ function resetDamage(){
+  for(const t of fallen.values()){
+   if(!t.mesh)continue;
+   t.mesh.setMatrixAt(t.index,matrix.compose(t.root,t.rotation,t.scale));
+   t.mesh.instanceMatrix.needsUpdate=true;
+   t.mesh.userData.felled.delete(t.index);
+  }
+  falling.clear();fallen.clear();
+ }
+ function advanceDamage(dt){
+  for(const t of falling){
+   t.age+=dt;
+   poseTree(t);
+   if(t.age>t.duration+1.1)falling.delete(t);
+  }
+ }
  if(worker){
   worker.postMessage({type:'seed',seed:getTerrainSeed()});
   worker.onmessage=({data})=>{scheduleDirty=true;pending.delete(data.key);if(data.error){failed++;console.warn('Forest chunk:',data.error);return;}queue.push(data);};
@@ -325,6 +379,8 @@ export function createForest(scene,renderer){
     position.fromArray(trees,i);rotation.setFromAxisAngle(THREE.Object3D.DEFAULT_UP,trees[i+4]);
     const s=trees[i+3],t=trees[i+5];scale.set(s*(.92+t*.16),s*(.9+t*.25),s);
     mesh.setMatrixAt(n,matrix.compose(position,rotation,scale));
+    const broken=fallen.size&&fallen.get(treeKey(position.x,position.z));
+    if(broken)bindTree(broken,mesh,n);
     const maturity=Math.max(0,Math.min(1,(s-1.08)*1.8));
     // Share warmth and brightness across a stand. Stable across tile and LOD changes.
     const stand=.5*Math.sin(position.x*.009+position.z*.006)+.5*Math.sin(position.z*.015-position.x*.004);
@@ -343,6 +399,10 @@ export function createForest(scene,renderer){
   group.userData.treeCount=trees.length/7;scene.add(group);chunks.set(key,group);loaded++;
  }
  function remove(group){
+  for(const mesh of group.children)if(mesh.userData.felled){
+   for(const t of mesh.userData.felled.values())if(t.mesh===mesh)t.mesh=null;
+   mesh.userData.felled.clear();
+  }
   for(const g of [group,group.userData.cover,group.userData.leaves])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
  }
  function update(pos,time=0,wind){
@@ -356,9 +416,15 @@ export function createForest(scene,renderer){
    }
    groundVersion=assetGroundVersion;scheduleDirty=true;
   }
-  if(pos.x===lastX&&pos.z===lastZ&&Math.abs(pos.y-lastY)<3&&!scheduleDirty&&!queue.length)return;
+  // The LOD bands have 120 m hysteresis. Avoid rebuilding the streaming
+  // queue and evaluating all resident chunks for sub-metre camera travel.
+  if(Math.abs(pos.x-lastX)<5&&Math.abs(pos.z-lastZ)<5&&Math.abs(pos.y-lastY)<3&&!scheduleDirty&&!queue.length)return;
   lastX=pos.x;lastY=pos.y;lastZ=pos.z;scheduleDirty=false;
-  for(const [key,group] of chunks){const [x,z]=key.split(':').map(Number);if(!wanted(x,z)){remove(group);chunks.delete(key);}else detail(group,Math.hypot((x+.5)*SIZE-pos.x,(z+.5)*SIZE-pos.z));}
+  for(const [key,group] of chunks){
+   const dx=group.userData.cx-pos.x,dz=group.userData.cz-pos.z,d2=dx*dx+dz*dz;
+   if(d2>=RADIUS*RADIUS){remove(group);chunks.delete(key);}
+   else detail(group,Math.sqrt(d2));
+  }
   // Upload at most one chunk per frame; worker scans never block flight input.
   if(queue.length){
    const next=queue.shift();
@@ -367,6 +433,7 @@ export function createForest(scene,renderer){
    }
    install(next);
   }
+  if(pending.size+queue.length>=3||chunks.size+pending.size+queue.length>=MAX_CHUNKS)return;
   const cx=Math.floor(pos.x/SIZE),cz=Math.floor(pos.z/SIZE),candidates=[];
   for(let x=cx-6;x<=cx+6;x++)for(let z=cz-6;z<=cz+6;z++){
    const key=x+':'+z;if(wanted(x,z)&&!chunks.has(key)&&!pending.has(key)&&!queue.some(c=>c.key===key))candidates.push({x,z,key,d:Math.hypot((x+.5)*SIZE-pos.x,(z+.5)*SIZE-pos.z)});
@@ -376,5 +443,5 @@ export function createForest(scene,renderer){
  }
  function stats(){return {coverage:woodlandStats(),off,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
  function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();groundMat.dispose();crowns.dispose();}
- return {update,stats,dispose};
+ return {update,stats,dispose,fell,resetDamage,advanceDamage,get felled(){return fallen.size;}};
 }

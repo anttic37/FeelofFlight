@@ -126,25 +126,25 @@ slope += vec2(.006916,.007904)*cos(dot(swell,vec2(.0266,.0304))-uTime*1.25);
 slope *= 1.-smoothstep(20.,90.,footprint);
 mat2 turn = mat2(.8,.6,-.6,.8);
 vec2 warped=swell+vec2(6.,10.)*(lane-.5);
-slope += transpose(turn)*oceanSlope(turn*warped*.025+vec2(uTime*.018,uTime*.007)) * .075
+if(footprint<65.) slope += transpose(turn)*oceanSlope(turn*warped*.025+vec2(uTime*.018,uTime*.007)) * .075
   * (1.-smoothstep(12.,65.,footprint));
 mat2 crossSea=mat2(.94,-.342,.342,.94);
-slope += transpose(crossSea)*oceanSlope(crossSea*warped*.12+vec2(-uTime*.055,uTime*.021)) * .063
+if(footprint<15.) slope += transpose(crossSea)*oceanSlope(crossSea*warped*.12+vec2(-uTime*.055,uTime*.021)) * .063
   * (1.-smoothstep(2.,15.,footprint));
-slope += oceanSlope(p*.52+vec2(uTime*.11,-uTime*.063)) * .024
+if(footprint<3.5) slope += oceanSlope(p*.52+vec2(uTime*.11,-uTime*.063)) * .024
   * (1.-smoothstep(.5,3.5,footprint));
 slope *= mix(.28,1.,smoothstep(0.,6.,depth))*wind;
 vec3 N = normalize(vec3(-slope.x,1.,-slope.y));
-float NoV = max(dot(N,V),.001);
+float NoV = clamp(dot(N,V),.001,1.);
 float fresnel = .0204 + .9796*pow(1.-NoV,5.);
 vec3 R = reflect(-V,N);
 // Rough reflection averages a little toward the horizon; all light remains linear.
-vec3 reflected = mix(oceanSky(vec3(R.x,abs(R.y),R.z)),oceanSky(vec3(R.x,.12,R.z)),.12);
+vec3 reflected = oceanSky(normalize(vec3(R.x,mix(abs(R.y),.16,.07+.08*wind),R.z)));
 float current=oceanNoise(p*.00094+vec2(windPatch*.48,-windPatch*.37));
 float shoals=smoothstep(.3,.78,windPatch*.46+current*.34+lane*.2);
-vec3 shelf=mix(vec3(.011,.146,.155),vec3(.034,.32,.239),shoals);
+vec3 shelf=mix(vec3(.012,.139,.16),vec3(.041,.35,.258),shoals);
 vec3 body = mix(shelf,vec3(.009,.108,.155),1.-exp(-depth*.086));
-vec3 offshore=mix(vec3(.006,.028,.068),vec3(.004,.064,.097),current);
+vec3 offshore=mix(vec3(.005,.023,.056),vec3(.004,.075,.105),smoothstep(.06,.97,current));
 body = mix(body,offshore,1.-exp(-max(depth-12.,0.)*.023));
 body *= mix(.9,1.08,windPatch);
 body *= uSurfaceTint;
@@ -157,7 +157,7 @@ float opacity = 1.-(1.-fresnel)*transmission;
 vec3 radiance = body*(1.-fresnel)*(1.-transmission) + reflected*fresnel;
 
 vec3 L = normalize(uSunDir), H = normalize(V+L);
-float NoL = max(dot(N,L),0.), NoH = max(dot(N,H),0.), VoH = max(dot(V,H),0.);
+float NoL = max(dot(N,L),0.), NoH = clamp(dot(N,H),0.,1.), VoH = clamp(dot(V,H),0.,1.);
 float roughness = mix(.095,.19,clamp(wind*.72,0.,1.)) + .065*smoothstep(2.,35.,footprint);
 float a2 = pow(roughness,4.);
 float denominator = NoH*NoH*(a2-1.)+1.;
@@ -173,22 +173,32 @@ vec3 skyRay=mix(vec3(-V.x,V.y,-V.z),R,.26);
 vec2 skyHit=p+skyRay.xz*uCsBase/max(.12,skyRay.y);
 float cloud=texture2D(uCsMap,uCsOrigin+skyHit*vec2(1.,-1.)/uCsTileM).r;
 float glimmer=smoothstep(.39,.89,cloud)*smoothstep(.08,.31,V.y);
-radiance+=uHorizon*glimmer*uCsStrength*fresnel*.87;
+radiance+=uHorizon*glimmer*uCsStrength*fresnel*.78;
 float sunlight = 1.-uCsStrength*smoothstep(.055,.175,L.y)*smoothstep(uCsBar-uCsSoft,uCsBar+uCsSoft,cloudCover);
 // Modest ambient response makes cloud shadows visible away from sun glints.
 radiance *= mix(.78,1.,sunlight);
+// Light passing through the sun-facing lip of steep ripples.
+float lip=smoothstep(.017,.115,dot(slope,L.xz))*max(0.,-dot(V.xz,L.xz));
+radiance+=vec3(.012,.084,.071)*uSurfaceTint*lip*sunlight*smoothstep(.01,.22,L.y)*(1.-transmission);
 radiance += uSurfaceTint * min(8.,distribution*visibility*sunFresnel*.25*NoL)
   * smoothstep(-.03,.08,L.y) * sunlight;
 
 // Shallow breakers only; offshore periodic crests produced visible parallel stripes.
+float foam=0.;
+bool nearShore=depth<3.2&&footprint<9.;
+bool disturbed=uWake.w>0.||uSplash.w>0.;
+if(nearShore||disturbed){
+float lace=oceanNoise(p*.36+vec2(uTime*.07,-uTime*.13));
+if(nearShore){
 float breaking = smoothstep(.3,.85,depth)*(1.-smoothstep(1.4,3.2,depth));
 float fragments = oceanNoise(p*.065+vec2(-uTime*.08,uTime*.03));
 float breakers = breaking*smoothstep(.57,.78,fragments)
   * smoothstep(.45,.9,sin(depth*3.2-uTime*1.6+windPatch*8.))*mix(.12,.48,exposure);
-float lace=oceanNoise(p*.36+vec2(uTime*.07,-uTime*.13));
 float swash=(1.-smoothstep(.24,1.4,depth))*smoothstep(.33,.73,fragments*.62+lace*.38);
-float foam = clamp((breakers+swash*mix(.18,.62,exposure))*(1.-smoothstep(1.6,9.,footprint)),0.,.58);
-foam=max(foam,disturbedWater(vWorldPos,lace));
+foam = clamp((breakers+swash*mix(.18,.62,exposure))*(1.-smoothstep(1.6,9.,footprint)),0.,.58);
+}
+if(disturbed)foam=max(foam,disturbedWater(vWorldPos,lace));
+}
 radiance = mix(radiance,vec3(.62,.69,.68)*uSurfaceTint*mix(.8,1.,sunlight),foam);
 opacity = mix(opacity,1.,foam);
 // A transparent contact; depth and terrain remain the only coast boundary.
@@ -199,7 +209,7 @@ float haze = smoothstep(1050.,15700.,distanceToEye);
 // Straight-alpha blending supplies the visible seabed. Divide by opacity so
 // blending does not dim the reflection a second time in clear shallow water.
 diffuseColor.a = coverage * mix(opacity,1.,haze);
-diffuseColor.rgb = mix(radiance,oceanSky(vec3(-V.x,0.,-V.z)),haze)
+diffuseColor.rgb = mix(radiance,mix(uHorizon,uHaze,.89)+uGlow*pow(max(0.,-dot(V.xz,L.xz)),3.)*.1*uSunHalo,haze)
   / max(mix(opacity,1.,haze),.0001);
 diffuseColor.a *= 1.-smoothstep(20000.,28000.,distanceToEye);
 `;

@@ -137,6 +137,8 @@ export class ChaseCam {
     this._crashSpeed = 0;
     this._crashDist = 30;
     this._crashZoom = 0;
+    this._crashTime=0;
+    this._crashLift=0;
 
     this._t = { fwd: new THREE.Vector3(), up: new THREE.Vector3(), mix: new THREE.Vector3(),
                 des: new THREE.Vector3(), lt: new THREE.Vector3(), right: new THREE.Vector3(),
@@ -328,7 +330,14 @@ export class ChaseCam {
     for (let pass = 0; pass < 4; pass++) {
       eye.y = Math.max(eye.y, Math.max(0, this.heightAt(eye.x, eye.z)) + groundClearance);
       const dx = eye.x - origin.x, dy = eye.y - origin.y, dz = eye.z - origin.z;
-      if (dx * dx + dy * dy + dz * dz >= 6.3 * 6.3 - 1e-7) break;
+      if (dx * dx + dy * dy + dz * dz >= 6.3 * 6.3 - 1e-7) {
+        // A short ridge can hide a low wreck even when the eye is clear.
+        if(dx*dx+dz*dz>18*18&&groundClearance>=1.5){
+          const ridge=this.heightAt(origin.x+dx*.5,origin.z+dz*.5);
+          eye.y=Math.max(eye.y,2*(ridge+.5)-origin.y);
+        }
+        return;
+      }
       const horizontal = Math.hypot(dx, dz);
       const safeHorizontal = Math.sqrt(Math.max(0, 6.3 * 6.3 - dy * dy)) + 0.001;
       eye.x = origin.x + (horizontal > 1e-6 ? dx / horizontal : 0) * safeHorizontal;
@@ -444,7 +453,7 @@ export class ChaseCam {
     const fwd = t.fwd.set(0, 0, -1).applyQuaternion(phys.quat);
     const planeUp = t.up.set(0, 1, 0).applyQuaternion(phys.quat);
 
-    this.zoomSm += (this.zoomOff - this.zoomSm) * Math.min(1, dt * 6);
+    this.zoomSm += (this.zoomOff - this.zoomSm) * (1-Math.exp(-dt*6));
     // External detail views follow the airframe directly, with damped zoom.
     // A crash always switches to the existing world-up observer behaviour.
     if (this.view !== 0 && !phys.crashed) {
@@ -479,7 +488,7 @@ export class ChaseCam {
       this.look.copy(t.lt); this._wasCrashed = false;
       // Keep chase acceleration history current while a different view is active.
       this._prevSpeed = phys.speed; this.accLagSm = 0;
-      this.fov += (v.fov - this.fov) * Math.min(1, dt * 5);
+      this.fov += (v.fov - this.fov) * (1-Math.exp(-dt*5));
       this.camera.fov = this.fov;
       this.camera.updateProjectionMatrix();
       this._aim(t.lt, this.view === 2 ? planeUp : WORLD_UP, dt);
@@ -505,6 +514,8 @@ export class ChaseCam {
       this._crashDist = Math.max(6.3, this.pos.distanceTo(focus));
       this._crashZoom = this.zoomSm;
       this._crashFov = this.fov;
+      this._crashTime=0;
+      this._crashLift=0;
       // The frozen bearing already contains the user's orbit. Start future
       // drag deltas at zero rather than applying that orbit a second time.
       this.orbitYaw=0;this.orbitPitch=0;
@@ -525,7 +536,7 @@ export class ChaseCam {
 
     // G-lag: sustained pull eases the camera back a touch — pulls feel heavier
     const gk = Math.min(1, Math.max(0, ((phys.gLoad ?? 1) - 1) / 3));
-    this.gLagSm += (gk - this.gLagSm) * Math.min(1, dt * 3.5);
+    this.gLagSm += (gk - this.gLagSm) * (1-Math.exp(-dt*3.5));
 
     // speed-change lag: acceleration stretches the tether (camera falls back),
     // deceleration lets it surge closer. Builds fast, RELEASES slowly — the
@@ -545,7 +556,7 @@ export class ChaseCam {
     let accTarget = Math.max(-8, Math.min(14, acc * 2.2)) * tn.speedLag;
     if (crashed) accTarget = this.accLagSm;
     const accRate = Math.abs(accTarget) > Math.abs(this.accLagSm) ? 3.0 : 0.55;
-    this.accLagSm += (accTarget - this.accLagSm) * Math.min(1, dt * accRate);
+    this.accLagSm += (accTarget - this.accLagSm) * (1-Math.exp(-dt*accRate));
 
     // and the speed term is held at the impact speed rather than following the wreck down to
     // nothing, so the shot does not creep in over the slide either
@@ -560,8 +571,22 @@ export class ChaseCam {
     // a crashed airframe's forward vector is meaningless, so hold the bearing
     // frozen at impact instead of orbiting with the tumble
     const dir = crashed ? t.dir.copy(this._crashDir) : t.dir.copy(fwd).negate();
+    if(crashed){
+      // Gradually clear the smoke and see where debris is going. Keep the
+      // bearing, zoom and user's subsequent drag, even for an inverted hit.
+      if(!input?.paused&&!this._dragging)this._crashTime+=dt;
+      const elevation=Math.asin(clamp(dir.y,-1,1));
+      const target=clamp(.54-elevation,0,1.52);
+      const u=clamp((this._crashTime-.09)/1.38,0,1);
+      if(!this._dragging)this._crashLift=target*u*u*(3-2*u);
+      const horizontal=Math.hypot(dir.x,dir.z);
+      if(horizontal<1e-5)dir.set(0,0,1);
+      else dir.set(dir.x/horizontal,0,dir.z/horizontal);
+      const pitch=clamp(elevation+this._crashLift-this.orbitPitch,-1.48,1.48);
+      dir.multiplyScalar(Math.cos(pitch)).setY(Math.sin(pitch)).applyAxisAngle(WORLD_UP,this.orbitYaw);
+    }
     const orbitMag = Math.abs(this.orbitYaw) + Math.abs(this.orbitPitch);
-    if (orbitMag > 1e-4) {
+    if (!crashed && orbitMag > 1e-4) {
       dir.applyAxisAngle(upMix, this.orbitYaw);
       const rightAxis = t.right.copy(upMix).cross(dir).normalize();
       dir.applyAxisAngle(rightAxis, this.orbitPitch);
@@ -589,7 +614,7 @@ export class ChaseCam {
 
     // FOV stretches with speed
     const fovTarget = crashed ? this._crashFov : 58 + wide * (Math.min(82, Math.max(60, 62 + Math.max(0, distSpeed - 32) * 0.24)) - 58);
-    this.fov += (fovTarget - this.fov) * Math.min(1, dt * 3);
+    this.fov += (fovTarget - this.fov) * (1-Math.exp(-dt*3));
     this.camera.fov = this.fov;
     this.camera.updateProjectionMatrix();
 

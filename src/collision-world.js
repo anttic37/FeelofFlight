@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-const CELL=96;
+const CELL=48,axes=['x','y','z'];
+const unavailable=e=>e.mesh.userData.felled?.has(e.index);
 // Broad-phase cells contain individual instances, not whole forests/farms.
 // Oriented boxes approximate solid scenery; rotor blades have separate moving boxes.
 export function createCollisionWorld(scene){
@@ -8,7 +9,15 @@ export function createCollisionWorld(scene){
  const a=new THREE.Vector3(),b=new THREE.Vector3(),normal=new THREE.Vector3(),scale=new THREE.Vector3(),position=new THREE.Vector3(),rotation=new THREE.Quaternion();
  const stats={objects:0,queries:0,candidates:0,hits:0};
  function pose(entry){
-  matrix.copy(entry.mesh.matrixWorld);if(entry.index!==null){entry.mesh.getMatrixAt(entry.index,instance);matrix.multiply(instance);}
+  matrix.copy(entry.mesh.matrixWorld);
+  if(entry.index!==null){
+   // A streamed chunk can return with a fallen tree. Keep its original
+   // bounds for when the next flight restores it to its upright pose.
+   const tree=entry.mesh.userData.felled?.get(entry.index);
+   if(tree)instance.compose(tree.root,tree.rotation,tree.scale);
+   else entry.mesh.getMatrixAt(entry.index,instance);
+   matrix.multiply(instance);
+  }
   if(entry.mesh.userData.collisionAngularSpeed){
    (entry.origin??=new THREE.Vector3()).setFromMatrixPosition(matrix);
    (entry.omega??=new THREE.Vector3()).setFromMatrixColumn(matrix,2).normalize().multiplyScalar(entry.mesh.userData.collisionAngularSpeed[entry.index]||0);
@@ -31,7 +40,8 @@ export function createCollisionWorld(scene){
     }return;
    }
    if(!mesh.isMesh||!mesh.geometry||mesh.name==='Embedded asset foundations'||mesh.material?.isMeshBasicMaterial)return;
-   mesh.geometry.computeBoundingBox();const box=mesh.geometry.boundingBox;if(box.isEmpty())return;
+   if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
+   const box=mesh.geometry.boundingBox;if(box.isEmpty())return;
    if(!tree&&box.max.y-box.min.y<.45&&!mesh.userData.collisionBoxes)return;
    const count=mesh.isInstancedMesh?mesh.count:1;
    for(let i=0;i<count;i++){
@@ -48,35 +58,53 @@ export function createCollisionWorld(scene){
    }
   });entries.version=root.instanceMatrix?.version;roots.set(root,entries);
  }
- function refresh(dt=.25){elapsed+=dt;if(elapsed<.2)return;elapsed=0;const active=new Set();scene.traverse(o=>{if(o.userData.collisionObstacle||o.userData.forestChunk)active.add(o);});
+ // Only index trees near either moving actor. Keep a margin beyond a
+ // full chunk diagonal and use hysteresis to avoid rebuilding edge chunks.
+ const lastFocus=new THREE.Vector3(Infinity,0,0),active=new Set();
+ function refresh(dt=.25,focus,other){
+  elapsed+=dt;
+  if(elapsed<.2&&(!focus||lastFocus.distanceToSquared(focus)<10000))return;
+  elapsed=0;if(focus)lastFocus.copy(focus);
+  active.clear();
+  scene.traverse(o=>{
+   const d=o.userData;
+   if(d.collisionObstacle)active.add(o);
+   if(!d.forestChunk)return;
+   const radius=roots.has(o)?645:560;
+   if(!focus||d.cx===undefined||(d.cx-focus.x)**2+(d.cz-focus.z)**2<=radius*radius||
+       other&&(d.cx-other.x)**2+(d.cz-other.z)**2<=radius*radius)active.add(o);
+  });
   for(const [root,entries] of roots)if(!active.has(root)||(root.userData.collisionMutable&&entries.version!==root.instanceMatrix.version)){for(const e of entries){for(const key of e.cells){const list=bins.get(key);list.splice(list.indexOf(e),1);if(!list.length)bins.delete(key);}stats.objects--;}roots.delete(root);}
   for(const root of active)if(!roots.has(root))add(root);
  }
- function near(from,to,radius=12){
-  const out=[];serial++;
+ function near(from,to,radius=12,out=[]){
+  out.length=0;serial++;
   const loX=Math.min(from.x,to.x)-radius,hiX=Math.max(from.x,to.x)+radius,loY=Math.min(from.y,to.y)-radius,hiY=Math.max(from.y,to.y)+radius,loZ=Math.min(from.z,to.z)-radius,hiZ=Math.max(from.z,to.z)+radius;
   for(let x=Math.floor(loX/CELL);x<=Math.floor(hiX/CELL);x++)for(let z=Math.floor(loZ/CELL);z<=Math.floor(hiZ/CELL);z++)for(const e of bins.get(x+':'+z)||[]){
-   if(e.stamp===serial)continue;e.stamp=serial;const b=e.bounds;
+   if(e.stamp===serial||unavailable(e))continue;e.stamp=serial;const b=e.bounds;
    if(b.max.x<loX||b.min.x>hiX||b.max.y<loY||b.min.y>hiY||b.max.z<loZ||b.min.z>hiZ)continue;out.push(e);
   }return out;
  }
  function sweep(from,to,radius=.08,candidates=null){
   serial++;stats.queries++;let best=null;
-  const minX=Math.floor((Math.min(from.x,to.x)-radius)/CELL),maxX=Math.floor((Math.max(from.x,to.x)+radius)/CELL),minZ=Math.floor((Math.min(from.z,to.z)-radius)/CELL),maxZ=Math.floor((Math.max(from.z,to.z)+radius)/CELL);
-  const lists=candidates?[candidates]:[];
-  if(!candidates)for(let x=minX;x<=maxX;x++)for(let z=minZ;z<=maxZ;z++){const list=bins.get(x+':'+z);if(list)lists.push(list);}
-  for(const list of lists)for(const e of list){
-   if(e.stamp===serial)continue;e.stamp=serial;
-   if(Math.max(from.y,to.y)+radius<e.bounds.min.y||Math.min(from.y,to.y)-radius>e.bounds.max.y)continue;
-   stats.candidates++;if(e.dynamic){pose(e);if(Math.min(...e.scale.toArray().map(Math.abs))<.01)continue;}
+  const list=candidates||near(from,to,radius);
+  const x0=Math.min(from.x,to.x)-radius,x1=Math.max(from.x,to.x)+radius;
+  const y0=Math.min(from.y,to.y)-radius,y1=Math.max(from.y,to.y)+radius;
+  const z0=Math.min(from.z,to.z)-radius,z1=Math.max(from.z,to.z)+radius;
+  for(const e of list){
+   const box=e.bounds;
+   if(y1<box.min.y||y0>box.max.y||x1<box.min.x||x0>box.max.x||z1<box.min.z||z0>box.max.z||unavailable(e))continue;
+   stats.candidates++;if(e.dynamic){pose(e);if(Math.min(Math.abs(e.scale.x),Math.abs(e.scale.y),Math.abs(e.scale.z))<.01)continue;}
    a.copy(from).applyMatrix4(e.inverse);b.copy(to).applyMatrix4(e.inverse).sub(a);
    let enter=0,leave=1,axis=-1,sign=0,inside=true,nearest=Infinity,insideAxis=0,insideSign=1;
-   for(const [k,key] of ['x','y','z'].entries()){
+   for(let k=0;k<3;k++){
+    const key=axes[k];
     const r=radius/Math.max(.001,Math.abs(e.scale[key])),lo=e.box.min[key]-r,hi=e.box.max[key]+r;
     if(a[key]<lo||a[key]>hi)inside=false;
     // Compare distances in world metres; local distances select the wrong
     // exit face on flattened or stretched meshes and under-correct overlap.
-    for(const [gap,sgn] of [[a[key]-lo,-1],[hi-a[key],1]]){const distance=gap*Math.abs(e.scale[key]);if(distance<nearest){nearest=distance;insideAxis=k;insideSign=sgn;}}
+    const lower=a[key]-lo,upper=hi-a[key],distance=Math.min(lower,upper)*Math.abs(e.scale[key]);
+    if(distance<nearest){nearest=distance;insideAxis=k;insideSign=lower<upper?-1:1;}
     if(Math.abs(b[key])<1e-10){if(a[key]<lo||a[key]>hi){leave=-1;break;}continue;}
     let t0=(lo-a[key])/b[key],t1=(hi-a[key])/b[key],sgn=-1;if(t0>t1){[t0,t1]=[t1,t0];sgn=1;}
     if(t0>enter){enter=t0;axis=k;sign=sgn;}leave=Math.min(leave,t1);if(enter>leave)break;
@@ -86,7 +114,7 @@ export function createCollisionWorld(scene){
    if(axis<0)continue;normal.set(0,0,0).setComponent(axis,sign).applyMatrix3(e.normal).normalize();
    // Leaving or sliding on a face should not repeatedly trigger an impact.
    if(!inside&&((to.x-from.x)*normal.x+(to.y-from.y)*normal.y+(to.z-from.z)*normal.z)>=0)continue;
-   if(!best||enter<best.fraction)best={fraction:enter,normal:normal.clone(),point:from.clone().lerp(to,enter),label:e.label,objectId:e.id,penetration:inside?Math.max(0,nearest):0,obstacleVelocity:e.omega?new THREE.Vector3().crossVectors(e.omega,from.clone().lerp(to,enter).sub(e.origin)):new THREE.Vector3()};
+   if(!best||enter<best.fraction)best={fraction:enter,normal:normal.clone(),point:from.clone().lerp(to,enter),label:e.label,objectId:e.id,tree:e.mesh.userData.species!==undefined?e:null,penetration:inside?Math.max(0,nearest):0,obstacleVelocity:e.omega?new THREE.Vector3().crossVectors(e.omega,from.clone().lerp(to,enter).sub(e.origin)):new THREE.Vector3()};
   }
   if(best)stats.hits++;return best;
  }
@@ -108,7 +136,7 @@ export function aircraftProbes(parts){
 export function resolveObstacle(phys,hit,previous,previousQ){
  const incoming=phys.vel.clone(),omega=phys.angVel.clone().applyQuaternion(phys.quat);
  const endQuat=phys.quat.clone();
- phys.pos.copy(previous).lerp(phys.pos,Math.max(0,hit.fraction-.001));phys.quat.copy(previousQ).slerp(endQuat,hit.fraction);
+ phys.pos.lerp(previous,1-Math.max(0,hit.fraction-.001));phys.quat.copy(previousQ).slerp(endQuat,hit.fraction);
  phys.pos.addScaledVector(hit.normal,.015+Math.min(hit.penetration||0,2));
  const lever=hit.point.clone().sub(phys.pos),velocity=incoming.clone().add(new THREE.Vector3().crossVectors(omega,lever));
  velocity.sub(hit.obstacleVelocity||new THREE.Vector3());
@@ -118,7 +146,9 @@ export function resolveObstacle(phys,hit,previous,previousQ){
  // Contact torque is r x impulse, transformed into the aircraft's body frame.
  const inv=phys.quat.clone().invert(),axis=new THREE.Vector3().crossVectors(lever,hit.normal).applyQuaternion(inv);
  const inverseInertia=phys.inertia.clone().multiplyScalar(1/phys.mass);inverseInertia.set(1/inverseInertia.x,1/inverseInertia.y,1/inverseInertia.z);
- const effective=1+axis.clone().multiply(inverseInertia).dot(axis),j=normalSpeed*1.04/effective;
+ // Yielding branches strip speed without pinning a wing to an invisible box.
+ const resistance=hit.yielded?(hit.label==='tree canopy'?.17:.54):1.04;
+ const effective=1+axis.clone().multiply(inverseInertia).dot(axis),j=normalSpeed*resistance/effective;
  phys.vel.addScaledVector(hit.normal,j);phys.angVel.addScaledVector(axis.multiply(inverseInertia),j);
  if(phys.angVel.length()>8)phys.angVel.setLength(8);
  phys.speed=phys.vel.length();phys.grounded=false;

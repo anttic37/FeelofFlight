@@ -213,7 +213,7 @@ export function createFX(scene,plane) {
   const groundFire=createGroundFire(scene,(s,h,heat)=>{
     const j=cursor;
     spawn(s.x+(Math.random()-.5)*h*.34,s.y+h*.48,s.z+(Math.random()-.5)*h*.34,
-      Math.random()<.66?soot:COL_EXHAUST,1.24*heat,1.6+h*.55,8+Math.random()*7,4+Math.random()*2,
+      Math.random()<.66?soot:COL_EXHAUST,.87*heat,1.2+h*.48,7+Math.random()*6,3.8+Math.random()*2,
       Math.random()*2-1,4+Math.random()*2,Math.random()*2-1);
     rise[j]=2.6+Math.random()*1.9;
   });
@@ -330,6 +330,15 @@ export function createFX(scene,plane) {
     else wake.emit(p,jet,lag-dt,strength,false,.43);
   }
 
+  const leaves=new THREE.Color(0x687a35);
+  function woodBurst(pos,v){
+    for(let i=0;i<11;i++){
+      const a=i*2.4,r=2+Math.random()*5,j=cursor;
+      spawn(pos.x,pos.y,pos.z,i%3?leaves:splinters,.85,.72,2.6,.65+Math.random()*.76,
+        Math.cos(a)*r+.09*v.x,Math.random()*5,Math.sin(a)*r+.09*v.z);
+      gravity[j]=5.6;
+    }
+  }
   function touchdown(pos, groundType, sink, rad = 1.6, atSurface=false, fragment=false) {
     const k = Math.min(1, Math.max(0, sink) / 6); // 6 m/s sink = max drama
     const color=groundType==='grass'?(pos.y>660?powder:COL_DUST):
@@ -598,6 +607,6 @@ export function createFX(scene,plane) {
     for(const s of flames)s.visible=false;
     mist.upload(vel,gravity);fire.upload(flVel);
   }
-  return { landing, touchdown, update, impact, pulseHit, pulseMist, burstAt, puffTexture:tex,
+  return { landing, touchdown, woodBurst, update, impact, pulseHit, pulseMist, burstAt, puffTexture:tex,
     groundFire, crashStats:()=>({...crashFX.stats(),...groundFire.stats()}), resetCrash:reset };
 }

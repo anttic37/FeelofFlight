@@ -22,9 +22,9 @@ const PART_DEFS = [
   { name: 'Right all-metal horizontal stabilizer', strength: 34 },
 ];
 
-export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, slide=null) {
+export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, slide=null, strikeTree=null) {
   const parts=[], originals=[], hits=[], tipOriginals=[], retainedCores=[], damage=new Map();
-  const MAX_PARTS=180,SECONDARY_LIMIT=140,MAX_GENERATION=2;
+  const MAX_PARTS=160,SECONDARY_LIMIT=132,MAX_GENERATION=2;
   let nextId=0,secondaryBreaks=0,scatterSeed=0;
   const prepared=new WeakMap(),sharedGeometry=new WeakSet();
   let preparedCount=0,liveCuts=0;
@@ -147,6 +147,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       const axis=h.x<h.y&&h.x<h.z?'x':h.y<h.z?'y':'z',axes=['x','y','z'].filter(k=>k!==axis);
       for(const side of [-1,1])for(let i=0;i<16;i++){const v=new THREE.Vector3(),angle=i*Math.PI/8;v[axis]=h[axis]*side;v[axes[0]]=Math.cos(angle)*h[axes[0]];v[axes[1]]=Math.sin(angle)*h[axes[1]];corners.push(v);}
     }else for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])corners.push(new THREE.Vector3(h.x*x,h.y*y,h.z*z));
+    mesh.castShadow=h.lengthSq()>1.45;
     scene.add(mesh);
     return {id,pivot:mesh,half:h,corners,vel,angVel:spin,generation,density,kind:fragment.kind||'panel',next:fragment.next,age:0,impactSpeed:0,impactNormal:new THREE.Vector3(0,1,0),
       mass:Math.max(.15,(area||4*(h.x*h.y+h.y*h.z+h.z*h.x))*density*(.8+random(id,7)*.4)),
@@ -162,6 +163,11 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       const id=nextId,r=fragment.mesh.position.clone().sub(center),vel=baseVelocity.clone().add(new THREE.Vector3().crossVectors(omega,r));
       const light=fragment.kind==='plate'||fragment.half.lengthSq()<.22;
       const carry=fragment.density>=35?.58:light?1.42:1;
+      // The leading skins crumple first. Heavy internals carry further.
+      if(severity>9&&baseVelocity.lengthSq()>4){
+        const front=Math.max(0,r.dot(baseVelocity)/(Math.max(.5,r.length())*baseVelocity.length()));
+        vel.addScaledVector(baseVelocity,-Math.min(.38,severity*.004)*carry*(.15+.45*front+.4*random(id,20)));
+      }
       const kick=Math.min(generation?5:12,1.4+severity*(generation?.08:.15))*(.45+random(id,1)*1.12)*carry;
       const direction=new THREE.Vector3(signed(id,2),signed(id,3),signed(id,4)).normalize();
       // Bias torn sections out from the fuselage and away from the contact.
@@ -206,8 +212,9 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     const landHit=!selected&&hit&&hit.type!=='water'&&hit.gap<1.5;
     // A fast, shallow belly strike can rip the shell after the wings
     // catch. A low-speed scrape still accumulates damage normally.
-    const crushSpeed=landHit?hit.normalSpeed+.29*Math.max(0,severity-43):0;
-    const violent=landHit&&(crushSpeed>=29||severity>86&&hit.normalSpeed>=5);
+    const crown=hit?.label==='tree canopy';
+    const crushSpeed=landHit?(hit.normalSpeed+.29*Math.max(0,severity-43))*(crown?.26:1):0;
+    const violent=landHit&&!crown&&(crushSpeed>=29||severity>86&&hit.normalSpeed>=5);
     if(!selected&&!retainedCores.length)scatterSeed=(Math.random()*4294967296)|0;
     for(let i=0;i<definitions.length;i++){
       const def=definitions[i],obj=def.object||plane.group.getObjectByName(def.name);
@@ -221,13 +228,13 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       const center=cached?cached.center.clone().applyMatrix4(obj.matrixWorld):box.getCenter(new THREE.Vector3()),impact=phys.crashImpact;
       const proximity=impact?Math.exp(-center.distanceTo(impact.point)/3.5):0;
       const stress=selected?severity:String(phys.crashed).includes('wings tore')?severity:impact&&impact.gap<1.5
-        ?impact.normalSpeed*(.45+proximity)+severity*(.025+.28*proximity):0;
+        ?(impact.normalSpeed*(.45+proximity)+severity*(.025+.28*proximity))*(crown?.22+.52*proximity:1):0;
       if(def.hitPoints){
         if(!impact||impact.gap>1.5)continue;
         let health=damage.get(obj);if(!health){health={remaining:def.hitPoints,total:def.hitPoints};damage.set(obj,health);}
         // Crushing energy rises with the square of the closing speed. Sliding
         // parallel to the ground cannot shatter the cockpit on its own.
-        const crush=Math.max(0,impact.normalSpeed-28);
+        const crush=Math.max(0,impact.normalSpeed*(crown?.21:1)-28);
         const energy=crush*crush*(impact.type==='water'?.075:.26);
         health.remaining=Math.max(0,health.remaining-Math.max(0,stress-def.strength*.3)-energy);
         if(health.remaining>0&&!violent&&!(def.timber&&crushSpeed>12))continue;
@@ -241,7 +248,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       // A separately broken canopy must not reappear inside a cached fuselage.
       if(cached)for(const child of cached.nested)if(within(child,obj)&&prepared.has(child))fragments.push(...instantiate(prepared.get(child).list,child));
       if(cached&&(def.retainCore||violent&&!distant&&wingPanel)){
-        fragments=tear(fragments,hit,def.retainCore?48:fragments.length+4,def.retainCore);
+        fragments=tear(fragments,hit,def.retainCore?36:fragments.length+2,def.retainCore);
       }
       if(!cached)liveCuts++;
       if(!fragments.length)continue;
@@ -265,9 +272,9 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       // Reserve space for a late fuselage strike even after many wing
       // fragments. Drop only the smallest unlaunched chips under pressure.
       if(cached){
-        const reserve=plane.wreckCore||def.retainCore?0:24;
+        const reserve=plane.wreckCore||def.retainCore?0:30;
         const cap=Math.max(0,MAX_PARTS-parts.length-reserve);
-        const limit=Math.min(cap,distant?(def.retainCore?7:wingPanel?3:1):def.retainCore?46:cap);
+        const limit=Math.min(cap,distant?(def.retainCore?7:wingPanel?3:1):def.retainCore?34:wingPanel?10:9);
         if(fragments.length>limit){
           // Keep the larger torn skins and a mix of distinct internals.
           const rank=f=>f.half.lengthSq()+(!distant&&f.density?.66:0);
@@ -310,6 +317,14 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
   }
   function airParts(plane){return (plane.breakawayParts||[]).filter(d=>d.airborne&&within(d.object,plane.group));}
   function remainingAirParts(plane){return airParts(plane).length;}
+  function shedSurface(plane,phys,x){
+    const side=x<0?'Port':'Starboard',available=airParts(plane);
+    for(const role of ['aileron','flap']){
+      const def=available.find(d=>d.aeroSurface===role+side);
+      if(def&&breakUp(plane,phys,14,def.object))return def.label||role.toUpperCase();
+    }
+    return null;
+  }
   function shedPart(plane,phys){
     if(phys.crashed||phys.grounded)return null;
     const eligible=airParts(plane);
@@ -388,12 +403,13 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     }
     return supported;
   }
+  const nearby=[];
   function step(p,dt){
     const pos=p.pivot.position,w=p.angVel;
     p.hitCd=Math.max(0,p.hitCd-dt);p.age=(p.age||0)+dt;p.vel.y-=9.81*dt;aerodynamics(p,dt);
     let scenerySupport=false;
-    const candidates=collisionWorld?collisionWorld.near(pos,point.copy(pos).addScaledVector(p.vel,dt),p.half.length()+.12):[];
-    if(collisionWorld)scenerySupport=sceneryContacts(p,candidates);
+    const candidates=collisionWorld?collisionWorld.near(pos,point.copy(pos).addScaledVector(p.vel,dt),p.half.length()+.12,nearby):nearby;
+    if(candidates.length&&p.vel.lengthSq()<64)scenerySupport=sceneryContacts(p,candidates);
     previousPosition.copy(pos);previousRotation.copy(p.pivot.quaternion);
     pos.addScaledVector(p.vel,dt);
     const spin=w.length();if(spin>0)p.pivot.quaternion.premultiply(q.setFromAxisAngle(offset.copy(w).divideScalar(spin),spin*dt)).normalize();
@@ -405,9 +421,14 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       const contact=collisionWorld.sweep(point,lever,.025,candidates);
       if(contact&&(!hit||contact.fraction<hit.fraction))hit=contact;
      }
+     if(hit?.tree&&p.mass>12&&p.vel.lengthSq()*p.mass>4800&&strikeTree?.(hit,p.vel)){
+      p.vel.multiplyScalar(hit.label==='tree canopy'?.88:.6);
+      w.addScaledVector(torque.crossVectors(lever.copy(hit.point).sub(pos),p.vel),-.025);
+      hit=null;
+     }
      if(hit){
       endRotation.copy(p.pivot.quaternion);p.pivot.quaternion.copy(previousRotation).slerp(endRotation,Math.max(0,hit.fraction-.001));
-      pos.copy(previousPosition).lerp(pos,Math.max(0,hit.fraction-.001)).addScaledVector(hit.normal,.01+Math.min(hit.penetration||0,1));
+      pos.lerp(previousPosition,1-Math.max(0,hit.fraction-.001)).addScaledVector(hit.normal,.01+Math.min(hit.penetration||0,1));
       lever.copy(hit.point).sub(pos);velocity.crossVectors(w,lever).add(p.vel);if(hit.obstacleVelocity)velocity.sub(hit.obstacleVelocity);
       const vn=velocity.dot(hit.normal);
       if(vn<0){recordImpact(p,-vn,hit.normal);const j=-vn*1.06/denominator(p,hit.normal);applyImpulse(p,hit.normal,j);w.multiplyScalar(.95);}
@@ -418,7 +439,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     let touching=scenerySupport;
     if(type==='water'&&pos.y<Math.max(0,surf.h)+.1){
       if(p.vel.y<-3&&p.hitCd===0&&hits.length<3){hits.push({pos:pos.clone(),type,mag:Math.min(6,-p.vel.y*.7),mass:p.mass});p.hitCd=.65;}
-      pos.y=Math.max(pos.y,Math.max(0,surf.h)-.15);p.vel.y=Math.max(0,p.vel.y);p.vel.multiplyScalar(Math.exp(-3*dt));w.multiplyScalar(Math.exp(-3*dt));touching=true;
+      immerse(p,Math.max(0,surf.h),dt);return;
     }else{
       // Contact at oriented corners: tangential impulses create angular motion.
       // Several sequential contacts let flat fragments settle without balancing
@@ -453,12 +474,34 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
         if(speed>1e-6){tangent.divideScalar(speed);applyImpulse(p,tangent,-Math.min(speed/denominator(p,tangent),j*(type==='runway'?.45:.75)));}
        }
       }
-      w.multiplyScalar(Math.exp(-(touching?.3:.08)*dt));
+      if(touching){
+        const wheel=p.kind==='wheel',hard=type==='runway'||scenerySupport;
+        p.vel.multiplyScalar(Math.exp(-dt*(wheel?(hard?.09:.25):(hard?.28:.65))));
+        w.multiplyScalar(Math.exp(-dt*(wheel?.44:1.04)));
+      }else w.multiplyScalar(Math.exp(-.08*dt));
     }
     // Bound extreme impulses from near-zero-thickness skins, without erasing tumbling.
     if(w.lengthSq()>900)w.setLength(30);
     p.quiet=touching&&p.vel.lengthSq()<.12&&w.lengthSq()<.12?p.quiet+dt:0;
-    if(p.quiet>.65){p.asleep=true;p.vel.set(0,0,0);w.set(0,0,0);}
+    if(p.quiet>.38)settle(p);
+  }
+  function settle(p){
+    p.asleep=true;p.vel.setScalar(0);p.angVel.setScalar(0);
+    p.pivot.updateMatrix();p.pivot.matrixAutoUpdate=false;
+  }
+  function immerse(p,level,dt){
+    const pos=p.pivot.position;
+    if(p.wet===undefined){
+      p.wet=0;
+      p.sink=(p.kind==='wheel'?.14:Math.min(2.2,.46+p.density*.034))*(.68+random(p.id,27)*.62);
+      pos.y=Math.max(level-.18,pos.y);
+    }
+    p.wet+=dt;
+    p.vel.multiplyScalar(Math.exp(-3.4*dt));p.angVel.multiplyScalar(Math.exp(-2.2*dt));
+    p.vel.y=-p.sink*Math.min(1,p.wet);
+    if(level-pos.y>p.half.length()+.35){
+      p.pivot.visible=false;settle(p);
+    }
   }
   let sleeping = false;
   function simpleStep(p,dt){
@@ -467,13 +510,22 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     pos.addScaledVector(p.vel,dt);
     const spin=w.length();
     if(spin>0)p.pivot.quaternion.premultiply(q.setFromAxisAngle(offset.copy(w).divideScalar(spin),spin*dt)).normalize();
-    const s=p.vel.lengthSq()>625?surfaceAt(pos.x,pos.z):debrisSurface(pos.x,pos.z),water=s.type==='water';
-    const floor=water?Math.max(0,s.h)-.12:s.h+Math.min(.5,p.half.length()*.28);
+    const s=debrisSurface(pos.x,pos.z);
+    if(s.type==='water'){
+      const level=Math.max(0,s.h);
+      if(pos.y<level+.1)immerse(p,level,dt);
+      return;
+    }
+    // Project the box onto world up. A thin skin lying flat should touch
+    // the ground even when simulated at a distance.
+    const rot=p.pivot.quaternion;
+    normal.set(0,1,0).applyQuaternion(q.copy(rot).invert());
+    const floor=s.h+.005+Math.abs(normal.x)*p.half.x+Math.abs(normal.y)*p.half.y+Math.abs(normal.z)*p.half.z;
     if(pos.y>floor)return;
     pos.y=floor;
-    p.vel.y=water?0:Math.max(0,-p.vel.y*.19);
+    p.vel.y=p.vel.y<-.8?-p.vel.y*.19:0;
     p.vel.multiplyScalar(Math.exp(-dt*5));w.multiplyScalar(Math.exp(-dt*4));
-    if(p.vel.lengthSq()<.12&&w.lengthSq()<.25){p.asleep=true;p.vel.setScalar(0);w.setScalar(0);}
+    if(p.vel.lengthSq()<.12&&w.lengthSq()<.25)settle(p);
   }
   function update(dt,eye){
     hits.length=0;
@@ -505,7 +557,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     tipOriginals.length=0;
     parts.length=0;originals.length=0;hits.length=0;nextId=0;secondaryBreaks=0;if(plane)plane.group.updateMatrixWorld(true);
   }
-  return {prepare,breakUp,shedPart,remainingAirParts,update,restore,hits,get active(){return parts.length>0&&!sleeping;},get count(){return parts.length;},
+  return {prepare,breakUp,shedPart,shedSurface,remainingAirParts,update,restore,hits,get active(){return parts.length>0&&!sleeping;},get count(){return parts.length;},
     get bodies(){return parts;},damageState:object=>damage.has(object)?{...damage.get(object)}:null,
     get stats(){return {parts:parts.length,secondaryBreaks,maxParts:MAX_PARTS,maxGeneration:MAX_GENERATION,preparedCount,liveCuts};}};
 }

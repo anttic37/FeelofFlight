@@ -47,12 +47,13 @@ const ripples=`
  vec3 eye=normalize(cameraPosition-vLakeWorld);
  vec3 ray=reflect(-eye,n);
  float viewCos=clamp(dot(n,eye),0.,1.);
- float fres=.045+.83*pow(1.-viewCos,4.);
+ float fres=.024+.935*pow(1.-viewCos,4.7);
  float shore=1.-smoothstep(.45,4.7,depth);
- vec3 green=mix(vec3(.012,.086,.093),vec3(.039,.195,.16),shore);
- diffuseColor.rgb=green*(.79+.31*swell.g+.14*swell.a);
+ vec3 pool=mix(vec3(.009,.058,.081),vec3(.018,.119,.118),swell.a);
+ vec3 green=mix(pool,vec3(.052,.227,.162),shore);
+ diffuseColor.rgb=green*(.80+.35*swell.g+.14*swell.a);
  // The opaque bed and pebbles remain visible under clear, shallow water.
- float transmit=exp(-depth*.32/max(.54,viewCos));
+ float transmit=exp(-depth*(.23+.085*vLower)/sqrt(.437+.563*viewCos*viewCos));
  float alpha=1.-(1.-fres)*transmit;
  float patchiness=eddy(p*.58+vec2(.32*t,-.26*t)+swell.ar).r;
  float froth=eddy((p-down)*2.1+swell.bg*3.+vec2(.41*t,.2*t)).a;
@@ -68,7 +69,7 @@ const ripples=`
 `;
 const optics=`
  vec3 sky=mix(lakeHorizon,lakeSky,sqrt(max(0.,ray.y)));
- float banks=smoothstep(-.03,.22,ray.y+.09*(swell.b-.5));
+ float banks=smoothstep(-.035,.13+.24*shore,ray.y+.075*(swell.b-.5));
  sky=mix(vec3(.046,.089,.061)*lakeTint,sky,banks);
  float sun=max(0.,dot(ray,lightDir));
  vec3 glint=lakeTint*smoothstep(.01,.17,lightDir.y)*(pow(sun,420.)*.92+pow(sun,53.)*.13);

@@ -27,6 +27,7 @@ const isFlyer=document.documentElement.dataset.plane==='flyer';
 const {loadPlane,updatePlaneVisual}=await (isHeavy?import('./fortress.js'):isFlyer?import('./flyer.js'):isJet?import('./warthog.js'):import('./mustang-game.js'));
 import { FlightModel } from './physics.js';
 import { measureContacts, measureParts, prepareAirframe } from './airframe.js';
+import { crashContact } from './crash-contact.js';
 import { createPlaneBlob } from './planeblob.js';
 import { ChaseCam } from './camera.js';
 import { WingTrails } from './trails.js';
@@ -226,7 +227,12 @@ for(const root of scene.children)if(!beforeFX.has(root))root.traverse(o=>{
   if(o.isMesh||o.isLine||o.isSprite){effectWarmup.push([o,o.visible]);o.visible=true;}
 });
 const collisionWorld=createCollisionWorld(scene);
-const wreckage = createWreckage(scene, surfaceAt, heightAt,collisionWorld,fx.groundFire.slide);
+function strikeTree(hit,velocity){
+  if(!world.forest.fell(hit,velocity))return false;
+  fx.woodBurst(hit.point,velocity);
+  return true;
+}
+const wreckage = createWreckage(scene, surfaceAt, heightAt,collisionWorld,fx.groundFire.slide,strikeTree);
 if(aircraftStatus)aircraftStatus.textContent='Preparing aircraft breakup';
 await prepareAirframe(plane);
 try{await wreckage.prepare(plane,renderer,camera);}
@@ -315,6 +321,7 @@ const startSite=new URLSearchParams(location.search).get('start');
 const damStart=startSite==='dam';
 const portStart=startSite==='port'&&world.landmarks.sights?.port;
 function reset(message) {
+  world.forest.resetDamage();
   remoteWreck=false;
   jump.reset();
   drops?.reset();
@@ -458,6 +465,7 @@ input.onFreeCam = () => {
              : 'FREE CAM OFF', on ? 4200 : 1200);
 };
 function runwayStart(approach) {
+  world.forest.resetDamage();
   remoteWreck=false;
   if (!RUNWAYS.length) return hud.msg('NO RUNWAY ON THIS ISLAND', 2000);
   fx.resetCrash();
@@ -652,9 +660,11 @@ window.addEventListener('resize', () => {
 
 // debug / test hook — enough surface to step & render headlessly in tests
 const collisionPrevious=new THREE.Vector3(),collisionRotation=new THREE.Quaternion();
+const sweepEnd=new THREE.Vector3(),sweepQ=new THREE.Quaternion();
 const probeStart=new THREE.Vector3(),probeEnd=new THREE.Vector3(),terrainProbe=new THREE.Vector3();
+const probeRotation=new THREE.Quaternion();
 function collisionStep(dt,controls,wreck=false){
- collisionWorld.refresh(dt);collisionPrevious.copy(phys.pos);collisionRotation.copy(phys.quat);
+ collisionWorld.refresh(dt,phys.pos,jump.active?jump.pos:null);collisionPrevious.copy(phys.pos);collisionRotation.copy(phys.quat);
  const previousHeight=aircraftSurface(collisionPrevious.x,collisionPrevious.z).h;
  if(wreck)phys.wreckUpdate(dt);else phys.update(dt,controls);
  if(!wreck&&lastProbes!==flightProbes){
@@ -670,6 +680,27 @@ function collisionStep(dt,controls,wreck=false){
   probeStart.fromArray(c).applyQuaternion(collisionRotation).add(collisionPrevious);
   probeEnd.fromArray(c).applyQuaternion(phys.quat).add(phys.pos);
   const hit=collisionWorld.sweep(probeStart,probeEnd,wreck?.025:.08,candidates);if(hit&&(!first||hit.fraction<first.fraction))first=hit;
+ }
+ if(first?.tree){
+  first.yielded=strikeTree(first,phys.vel);
+  if(first.yielded&&!wreck&&!phys.crashed&&first.label==='tree canopy'){
+   const reach=first.tree.bounds,top=reach.max.y;
+   const brush=(top-first.point.y)/Math.max(1,top-reach.min.y);
+   const side=probeStart.copy(first.point).sub(phys.pos).applyQuaternion(probeRotation.copy(phys.quat).invert()).x;
+   const outer=Math.abs(side)>(isHeavy?8:isJet?4.8:3.1);
+   if(brush<.22||outer&&brush<.49){
+    // Let the wing comb through a crown. Keep the integrated motion so a
+    // glance cannot pin the aircraft against a disappearing collider.
+    phys.vel.multiplyScalar(1-.018-.065*brush);
+    phys.angVel.y-=Math.sign(side)*(.06+.36*brush);
+    phys.angVel.z-=Math.sign(side)*(.08+.45*brush);
+    if(outer&&brush>.1&&phys.speed>25){
+     const label=wreckage.shedSurface(plane,phys,side);
+     if(label)onPartLost(label);
+    }
+    first=null;
+   }
+  }
  }
  if(first){
   const impact=resolveObstacle(phys,first,collisionPrevious,collisionRotation);
@@ -703,8 +734,22 @@ function collisionStep(dt,controls,wreck=false){
    }
   }
   if(firstFraction<Infinity){
-   phys.pos.copy(collisionPrevious).lerp(phys.pos,Math.max(0,firstFraction-.001));
-   const end=phys.quat.clone();phys.quat.copy(collisionRotation).slerp(end,firstFraction);
+   sweepEnd.copy(phys.pos);sweepQ.copy(phys.quat);
+   phys.pos.copy(collisionPrevious).lerp(sweepEnd,Math.max(0,firstFraction-.001));
+   phys.quat.copy(collisionRotation).slerp(sweepQ,firstFraction);
+   // A rectangular wing probe can touch before the actual tapered tip.
+   // Confirm the hit against the current mesh before ending the flight.
+   const hull=measureContacts(plane);
+   const actual=crashContact(phys,hull);
+   if(actual.gap>.08){
+     phys.pos.copy(sweepEnd);phys.quat.copy(sweepQ);
+     const next=crashContact(phys,hull);
+     if(next.gap>.025)return;
+     const fraction=firstFraction+(1-firstFraction)*actual.gap/Math.max(actual.gap,actual.gap-next.gap);
+     phys.pos.copy(collisionPrevious).lerp(sweepEnd,fraction);
+     phys.quat.copy(collisionRotation).slerp(sweepQ,fraction);
+     firstType=next.type;
+   }else firstType=actual.type;
    phys.crashed=firstType==='water'?'hit the water':'airframe struck the terrain';
   }
  }
@@ -732,26 +777,40 @@ function airDamage(){
   phys.damageCooldown=.25;
   return;
  }
+ onPartLost(label);
+}
+function onPartLost(label){
  phys.recordAirframeLoss();
  phys.airDamageExhausted=wreckage.remainingAirParts(plane)===0;
  flightProbes=aircraftProbes(measureParts(plane));
  sound.debrisImpacts([{pos:phys.pos,type:'metal',mag:3,mass:12}],camera);
  hud.msg(label+' LOST — STRENGTH '+Math.round(phys.structuralStrength*100)+'%',2600);
 }
+let stillTime=0;
 function wreckStep(dt){
   if(remoteWreck){
     // Keep nearby jumper obstacle queries current even after the wreck sleeps.
-    collisionWorld.refresh(dt);
+    collisionWorld.refresh(dt,jump.pos,phys.pos);
     if(phys.wreckSettled)return;
     const count=Math.max(1,Math.ceil(dt*45));
     for(let i=0;i<count;i++)phys._wreckStep(dt/count);
     phys.wreckAge+=dt;
     return;
   }
+  if(phys.wreckSettled&&stillTime>.5){
+    if(jump.active)collisionWorld.refresh(dt,jump.pos,phys.pos);
+    phys.wreckAge+=dt;
+    return;
+  }
   const count=Math.max(1,Math.ceil(Math.min(.1,dt)*120));
   for(let i=0;i<count;i++)collisionStep(Math.min(.1,dt)/count,null,true);
+  stillTime=phys.wreckSettled&&!phys.justWreckHit?stillTime+dt:0;
+  if(stillTime>.5){
+    phys.vel.setScalar(0);phys.angVel.setScalar(0);phys.speed=phys.airspeed=0;
+  }
 }
 function beginWreck() {
+  stillTime=0;
   remoteWreck=distantPlane();
   phys.wreckContacts = remoteWreck?supportHull(flightProbes):measureContacts(plane);
   const speed = phys.vel.length();
@@ -764,14 +823,15 @@ function beginWreck() {
     // A snagged wing pulls aft until the spar tears. Limit the impulse by
     // both the incoming normal load and the available sliding speed.
     const arm=hit.lever.clone().applyQuaternion(phys.quat.clone().invert());
-    if(Math.abs(arm.x)>2 && hit.normalSpeed>3){
+    const nose=arm.z<-1.2&&Math.abs(arm.x)<2;
+    if((Math.abs(arm.x)>2||nose) && hit.normalSpeed>3){
       const slip=hit.velocity.clone().addScaledVector(hit.normal,hit.normalSpeed);
-      const drag=Math.min(slip.length()*.10,(hit.normalSpeed-3)*.95);
+      const drag=Math.min(slip.length()*(nose&&hit.type!=='runway'?.19:.10),(hit.normalSpeed-3)*.95);
       slip.setLength(-drag);
       phys.vel.add(slip);
       // Bound the lever of the remaining wing root as the outer panel folds.
       arm.clampLength(0,4.7).cross(slip.applyQuaternion(phys.quat.clone().invert()));
-      phys.angVel.addScaledVector(arm,.23).clampLength(0,8);
+      phys.angVel.addScaledVector(arm,isHeavy?.105:.23).clampLength(0,isHeavy?4.8:8);
     }
   }
   // Breakup removes parts without changing the remaining pose. Keep their
@@ -833,12 +893,17 @@ function updateChase(dt){
     wreckMean.set(0,0,0);
     let total=0;
     for(const part of wreckage.bodies){
-      if(part.age>phys.wreckAge+.25)continue;
+      if(!part.pivot.visible||part.age>phys.wreckAge+.25)continue;
       const p=part.pivot.position;
       const weight=Math.min(1.5,part.half.length())/(1+p.distanceToSquared(wreckFocus)/625);
       wreckMean.addScaledVector(p,weight);total+=weight;
     }
-    if(total>0)wreckFocus.lerp(wreckMean.divideScalar(total),1-Math.exp(-11*dt));
+    if(total>0){
+      wreckMean.divideScalar(total);
+      // Losing the last distant panel should never whip the camera around.
+      const gain=Math.min(1-Math.exp(-9*dt),dt*Math.max(12,phys.speed+8)/Math.max(.01,wreckMean.distanceTo(wreckFocus)));
+      wreckFocus.lerp(wreckMean,gain);
+    }
   }
   chase.update(dt,phys,input,wreckFocus);
 }
@@ -868,7 +933,10 @@ window.__ff = {
       if (wreckage.active) { wreckage.update(dt,jump.active?jump.pos:phys.pos); debrisEffects(); }
     }
     updateChase(dt);
-    if (!chase.free && !paused) trails.update(dt, phys);
+    if (!chase.free && !paused) {
+      world.forest.advanceDamage(dt);
+      trails.update(dt,phys);
+    }
     if (!chase.free && !paused) fx.update(dt, phys);
     if (!chase.free && !paused) updateFlightFX(dt);
     if(paused&&jump.active)jump.frame(dt);
@@ -966,6 +1034,7 @@ renderer.setAnimationLoop(() => {
   }
   updateChase(dt);
   if (!frozen) {
+    world.forest.advanceDamage(dt);
     trails.update(dt, phys);
     fx.update(dt, phys);
     updateFlightFX(dt);

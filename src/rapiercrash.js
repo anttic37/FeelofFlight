@@ -318,6 +318,10 @@ export function createRapierCrash(plane) {
     return true;
   };
 
+  // The end of one substep is the start of the next. Avoid resampling
+  // every support vertex unless an obstacle or fracture changed the pose.
+  const savedPos=new THREE.Vector3(),savedQ=new THREE.Quaternion();
+  let savedContact=null,savedHull=null;
   const step = (phys, dt) => {
     if (pending) { pending = false; build(phys); }
     if (!ready) return false;
@@ -326,7 +330,14 @@ export function createRapierCrash(plane) {
     if(needsGround(phys))updateGround(phys);
     phys.wreckAge += dt;
     hitCooldown = Math.max(0,hitCooldown-dt);
-    const impact = crashContact(phys);
+    const impact = savedContact&&savedHull===phys.wreckContacts&&savedPos.equals(phys.pos)&&savedQ.equals(phys.quat)
+      ?savedContact:crashContact(phys);
+    // Energy absorbed by scraping and ploughing soil is lost only while
+    // supported. Leave the ballistic arcs between contacts unchanged.
+    const scrape=impact.gap<.15&&impact.type!=='water';
+    const resistance=scrape?(impact.type==='runway'?.23:.54):0;
+    body.setLinearDamping(tune.linDamp+resistance);
+    body.setAngularDamping(tune.angDamp+resistance*.68);
     const steps = Math.max(1,Math.ceil(Math.min(dt,.1)*120));
     world.integrationParameters.dt = Math.min(dt,.1)/steps;
     const before = body.linvel();
@@ -339,6 +350,8 @@ export function createRapierCrash(plane) {
     // Rounded solver shapes and the terrain grid may sit slightly inside the
     // rendered mesh. Actual mesh support vertices provide the final safety stop.
     const support=crashContact(phys);
+    savedContact=support;savedHull=phys.wreckContacts;
+    savedPos.copy(phys.pos);savedQ.copy(phys.quat);
     if(support.type!=='water'&&support.gap<-.025){
       phys.pos.y+=-support.gap+.01;
       body.setTranslation(phys.pos,false);
@@ -351,7 +364,7 @@ export function createRapierCrash(plane) {
     // are keyed off — read it from the solver rather than guessing at contacts
     const hit = Math.hypot(before.x - phys.vel.x, before.y - phys.vel.y, before.z - phys.vel.z);
     if (hit > 1.5 && hitCooldown === 0) {
-      phys.crashImpact = impact;
+      phys.crashImpact = support.gap<impact.gap?support:impact;
       phys.crashImpact.normalSpeed = Math.max(impact.normalSpeed, hit);
       hitCooldown = .18;
       phys.justWreckHit = Math.min(8, hit * 0.8);
@@ -363,6 +376,14 @@ export function createRapierCrash(plane) {
       const k = Math.max(0, 1 - Math.min(0.6, hit * tune.crumple));
       phys.angVel.multiplyScalar(k);
       spin.copy(phys.angVel).applyQuaternion(phys.quat);body.setAngvel(spin,true);
+    }
+    // A surviving remnant may be far off the original centreline.
+    // Limit spin at the scale of the object that is actually tumbling.
+    const spinLimit=plane.wreckCore?11:phys.isHeavy?4.8:8;
+    if(phys.angVel.lengthSq()>spinLimit*spinLimit){
+      phys.angVel.setLength(spinLimit);
+      spin.copy(phys.angVel).applyQuaternion(phys.quat);
+      body.setAngvel(spin,true);
     }
     const surf = phys.surfaceAt(t.x, t.z);
     phys.grounded = support.type !== 'water' && support.gap < .12;
@@ -376,6 +397,7 @@ export function createRapierCrash(plane) {
   };
 
   const sync = phys => {
+    savedContact=null;
     if(!ready)return;
     body.setTranslation(phys.pos,true);body.setRotation(phys.quat,true);body.setLinvel(phys.vel,true);
     spin.copy(phys.angVel).applyQuaternion(phys.quat);body.setAngvel(spin,true);

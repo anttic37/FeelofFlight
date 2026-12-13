@@ -13,7 +13,8 @@ export function clearWaterFX(){
 export function strikeWater(p,v,k){
   if(k<splash.w*(1-drift.w/4))return;
   splash.set(p.x,p.z,p.y,k);
-  drift.set(v.x*.12,v.z*.12,0,0);
+  const speed=Math.hypot(v.x,v.z),scale=Math.min(.12,12/Math.max(.01,speed));
+  drift.set(v.x*scale,v.z*scale,Math.min(1,speed/90),0);
 }
 
 export function advanceWaterFX(dt,phys){
@@ -63,13 +64,18 @@ float disturbedWater(vec3 world,float grain){
   if(uSplash.w>0. && abs(world.y-uSplash.z)<1.5){
     float age=uDrift.w;
     vec2 delta=world.xz-uSplash.xy-uDrift.xy*(1.-exp(-1.6*age));
-    if(dot(delta,delta)<1156.){
+    if(dot(delta,delta)<2304.){
       float reach=(1.8+9.*sqrt(age))*(.5+.65*uSplash.w);
       float curl=foamNoise(delta*.42+grain+age*.28);
       float froth=foamNoise(delta*2.7+curl*2.+age*.42);
-      float r=length(delta)+(grain-.5)*(1.+age)+(curl-.5)*2.;
+      vec2 axis=uDrift.xy/max(.001,length(uDrift.xy));
+      float along=dot(delta,axis);
+      float stretch=uDrift.z*(1.-smoothstep(.6,3.9,age));
+      float r=length(delta-axis*along*.42*stretch)+(grain-.5)*(1.+age)+(curl-.5)*2.;
       float rim=1.-smoothstep(.05,1.1+age*.45,abs(r-reach));
       float churn=(1.-smoothstep(reach*.49,reach,r))*(1.-smoothstep(.32,2.9,age));
+      float trail=length(delta-axis*clamp(along,-length(uDrift.xy),0.));
+      churn=max(churn,stretch*(1.-smoothstep(1.,4.8,trail+curl*1.6)));
       float bubble=smoothstep(.24,.81,.39*froth+.42*curl+.19*grain);
       foam=max(foam,uSplash.w*(1.-smoothstep(.5,4.,age))*max(rim*.74,churn)*(.085+.89*bubble));
     }

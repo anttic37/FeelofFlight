@@ -88,7 +88,8 @@ function flameBatch(scene){
         float heat=.91-y-.97*x+f*min(1.,y*3.+.22);
         float body=smoothstep(.01,.29,heat)*(1.-smoothstep(.25,.5,x));
         float halo=exp(-12.*(x*x+y*y*.5));
-        float alpha=(body+.22*halo)*smoothstep(0.,.14,y)*(1.-smoothstep(.74,1.,y));
+        float edge=smoothstep(.0,.17,min(st.x,1.-st.x));
+        float alpha=(body+.20*halo)*smoothstep(.025,.28,y)*(1.-smoothstep(.74,1.,y))*edge;
         vec3 col=mix(vec3(1.,.036,.001),vec3(1.45,.38,.008),smoothstep(.13,.5,heat));
         col=mix(col,vec3(1.7,1.12,.33),smoothstep(.48,.83,heat));
         gl_FragColor=vec4(col,min(1.,alpha)*nearFade);
@@ -187,8 +188,8 @@ export function createGroundFire(scene,smoke){
       if(!heat)continue;
       const h=s.size*heat*(1+.6*Math.exp(-s.age*2.6));
       for(let j=0;j<(remote?2:6);j++){
-        const a=j*2.4,r=j===0?0:h*.25;
-        const size=h*(1-j*.1)*(.96+.12*Math.sin(a+t*9)+.09*Math.sin(j+t*16));
+        const a=j*2.4+i*1.52,r=j===0?0:h*(.18+.16*Math.sin(a*.91)**2);
+        const size=h*(1-j*.1)*(.92+.17*Math.sin(a+t*9)+.12*Math.sin(j+t*16+i));
         roots.setXYZW(n++,s.x+Math.cos(a)*r,s.y-.15,s.z+Math.sin(a)*r,size);
       }
       s.acc+=dt*(remote?4:3+s.size*2.6);
