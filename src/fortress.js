@@ -1,0 +1,227 @@
+import * as T from 'three';
+import { assembly, paint, skin, insignia, decal, updateSkin } from './aircraft-art.js';
+
+// "Wind Rose" — original livery, model units in metres, nose along -Z.
+export async function loadPlane(){
+  const root=new T.Group();root.name='B-17 Flying Fortress';
+  const plane={group:root,manifest:{revision:root.name},flexMeshes:[],collisionParts:[],breakawayParts:[],
+    exhaustPorts:[],engines:[],sides:[],gear:[],doors:[],groundContact:{
+      main:[3.58,-3.09,-1.7],tail:[0,-1.27,10.38],mainHalfTrack:3.58,bellyHeight:1.55,
+      mainPort:[-3.58,-3.09,-1.7],mainStarboard:[3.58,-3.09,-1.7]}};
+  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,finish}=assembly(plane);
+  const texture=skin();
+  plane.sheetLoad=texture.userData.load;
+  const olive=paint(0x7c805b,.29,.45,texture),dark=paint(0x535940,.26,.51,texture),
+    belly=paint(0xb6b9ad,.48,.39,texture),rim=paint(0xb9bdb3,.68,.34),
+    black=paint(0x222522,.21,.6),rubber=paint(0x151819,.04,.94),metal=paint(0x4a4b48,.66,.36),
+    glass=paint(0x26485a,.65,.13),red=paint(0xb63b26,.21,.48,texture),gold=paint(0xf5bd38,.23,.47),
+    star=insignia();
+  const tailID=decal(g=>{
+    g.fillStyle='#fffbec';g.beginPath();g.moveTo(256,20);g.lineTo(445,348);g.lineTo(67,348);g.fill();
+    g.fillStyle='#222520';g.font='bold 206px Arial';g.fillText('F',256,237);
+    g.fillStyle='#fdd56e';g.font='bold 79px monospace';g.fillText('23017',256,418);
+  });
+  const noseID=decal(g=>{
+    g.fillStyle='#fff5cb';g.font='italic bold 90px Georgia';g.fillText('Wind',190,201);g.fillText('Rose',275,291);
+    g.fillStyle='#ffbf3e';g.font='135px Georgia';g.fillText('✦',385,164);
+  });
+  const code=decal(g=>{g.fillStyle='#fff6d8';g.font='bold 227px monospace';g.fillText('WF',256,256);});
+  const hull=bind(part(root,'Fuselage shell'),86,3.8,null,null,{retainCore:true,density:19,hitPoints:168});
+  const body=[[-8.37,.96,.96,.025],[-7.44,1.14,1.12],[-6.3,1.25,1.2],[-5.46,1.34,1.28],
+    [-4.33,1.41,1.46],[-2,1.45,1.49],[.6,1.43,1.46],[3.1,1.27,1.32,.095],
+    [5.4,1.09,1.17,.235],[8,.821,.931,.405],[10.62,.534,.692,.55],[11.9,.384,.49,.59],
+    [12.42,.09,.19,.56],[12.52,.001,.001,.56]];
+  loft(hull,olive,body,40);
+  loft(hull,belly,body.slice(0,-2).map(([z,x,y,h=0])=>[z,x*.96,y*.7,h-.316*y]),36);
+  // A glazed, ribbed nose and stepped flight deck.
+  loft(hull,glass,[[-10.15,.017,.021,.015],[-9.98,.49,.51,.015],[-9.59,.738,.75,.015],
+    [-8.98,.89,.87,.018],[-8.36,.96,.96,.025]],36);
+  for(const [z,r] of [[-9.57,.745],[-8.97,.896],[-8.35,.973]])
+    mesh(hull,new T.TorusGeometry(r,.037,5,36),olive,0,.02,z);
+  for(let i=0;i<8;i++){
+    const a=i*Math.PI/4+.14;
+    const points=[[-10.15,.016],[-9.98,.505],[-9.57,.745],[-8.97,.888],[-8.35,.96]]
+      .map(([z,r])=>[r*Math.cos(a),r*Math.sin(a)+.02,z]);
+    for(let j=1;j<points.length;j++)rod(hull,olive,points[j-1],points[j],.023);
+  }
+  sphere(hull,belly,0,-.827,-8.04,.665,.56,.804);
+  loft(hull,dark,[[-6.93,.11,.08,.94],[-6.12,.816,.335,1.01],[-5.63,1.118,.376,1.05],
+    [-4.05,1.184,.54,1.16],[-2.06,1.015,.484,1.13],[.93,.174,.059,1.39]]);
+  const deck=bind(part(root,'Cockpit glazing'),41,2.1,null,null,{hitPoints:94});
+  loft(deck,glass,[[-6.08,.87,.27,1.135],[-5.35,1.059,.723,1.173],[-4.15,1.124,.69,1.19],
+    [-3.61,1.023,.552,1.19]],24);
+  loft(deck,olive,[[-5.41,.647,.077,1.836],[-5.24,.836,.119,1.816],[-4.04,.862,.143,1.77],[-3.4,.74,.15,1.62]]);
+  rod(deck,olive,[0,1.42,-6.122],[0,1.922,-5.347],.051);
+  for(const s of [-1,1]){
+    rod(deck,olive,[s*.679,1.319,-6.028],[s*.734,1.773,-5.36],.046);
+    for(const z of [-5.35,-4.76,-4.12])rod(deck,olive,[s*1.117,1.13,z],[s*.771,1.792,z],.05);
+    rod(deck,olive,[s*1.094,1.14,-5.34],[s*1.141,1.14,-4.02],.052);
+    for(const z of [-7.87,-7.21,-6.58]){
+      const x=1.061+(z+7.87)*.143;
+      box(hull,dark,s*x,.277,z,.07,.477,.539).rotation.z=s*.24;
+      box(hull,glass,s*(x+.035),.277,z,.06,.381,.441).rotation.z=s*.24;
+    }
+    for(const z of [1.71,2.44,3.09]){
+      const x=1.405-.074*(z-1.6);
+      box(hull,metal,s*x,.24,z,.061,.434,.466).rotation.y=-s*.065;
+      box(hull,glass,s*(x+.025),.24,z,.051,.365,.382).rotation.y=-s*.065;
+    }
+    box(hull,dark,s*1.095,.385,5.57,.119,.861,1.13).rotation.y=-s*.105;
+    box(hull,glass,s*1.151,.385,5.565,.067,.75,.99).rotation.y=-s*.105;
+    box(hull,olive,s*1.192,.38,5.56,.055,.78,.057);
+    const label=(m,x,y,z,size,angle)=>mesh(hull,new T.PlaneGeometry(size,size),m,x*s,y,z).rotateY(s*(Math.PI/2+angle));
+    label(star,1.226,.115,4.11,2.44,-.088);
+    label(code,1.421,.078,1.01,2.09,-.065);
+    label(noseID,1.208,-.225,-7.18,1.54,.146);
+    const door=part(hull,'Bay door',s*.72,-1.268,-.63);
+    box(door,belly,-s*.352,-.134,0,.734,.082,3.51).rotation.z=s*.287;
+    for(const z of [-1.34,-.6,.15,1.13])box(door,metal,-s*.36,-.186,z,.746,.028,.05).rotation.z=s*.287;
+    plane.doors.push({door,s});
+  }
+  for(const [y,z,r] of [[1.587,-2.61,.704],[-1.28,2.37,.688]]){
+    sphere(hull,glass,0,y,z,r,r,r);
+    mesh(hull,new T.TorusGeometry(r,.059,6,24),olive,0,y,z).rotateX(Math.PI/2);
+    for(const a of [-.56,.56])mesh(hull,new T.TorusGeometry(r,.035,6,24),olive,0,y,z).rotateY(a);
+  }
+  sphere(hull,glass,0,.63,11.86,.42,.49,.653);
+  rod(hull,dark,[0,1.444,.57],[0,2.418,.86],.046);
+  rod(hull,metal,[0,2.417,.86],[0,4.514,10.28],.009);
+  // Swept dorsal spine and broad rounded fin.
+  const fin=bind(part(root,'Vertical fin'),26,2.8,'fin',1);
+  const profile=new T.Shape();
+  profile.moveTo(3.43,1.18);profile.quadraticCurveTo(7.16,1.57,8.35,3.37);
+  profile.bezierCurveTo(9.55,5.02,10.06,5.13,11.24,4.873);
+  profile.lineTo(11.45,.992);profile.lineTo(3.43,1.18);
+  const plate=(o,m,shape,w)=>mesh(o,new T.ExtrudeGeometry(shape,{depth:w,bevelSegments:2,bevelSize:.044,bevelThickness:.045,curveSegments:11}),m,w/2).rotateY(-Math.PI/2);
+  plate(fin,olive,profile,.18);
+  const rudder=plane.rudder=bind(part(fin,'Rudder',0,0,11.3),16,2.42,'rudder',0);
+  const aft=new T.Shape();aft.moveTo(-.04,4.845);aft.quadraticCurveTo(1.33,4.669,1.455,2.37);
+  aft.lineTo(1.42,.998);aft.lineTo(.18,.92);aft.closePath();plate(rudder,red,aft,.137);
+  for(const s of [-1,1])mesh(fin,new T.PlaneGeometry(2.07,2.07),tailID,s*.139,3.365,10.147).rotateY(s*Math.PI/2);
+  for(const y of [1.49,2.545,3.69,4.463])box(fin,metal,0,y,11.368,.294,.078,.164);
+  const beacon=plane.beacon=new T.MeshBasicMaterial({color:0xff3522});
+  sphere(fin,beacon,0,5.026,10.515,.087,.08,.09);
+  function wheel(parent,x,y,z,r,drop,name){
+    const leg=bind(part(parent,name,x,y,z),23,2.4,null,null,{deployedOnly:true,density:42});
+    const axle=-drop+r;
+    for(const s of [-1,1]){
+      rod(leg,metal,[s*r*.43,0,.24],[s*r*.335,axle,0],r*.094);
+      rod(leg,rim,[s*r*.4,-.23,-.19],[s*r*.335,axle,0],r*.066);
+      rod(leg,dark,[s*r*.335,axle+.28,0],[s*r*.319,-.02,r*1.74],r*.062);
+    }
+    mesh(leg,new T.TorusGeometry(.704*r,.296*r,10,26),rubber,0,axle,0).rotateY(Math.PI/2);
+    for(const [w,d,m] of [[.477,.5,metal],[.366,.528,rim],[.176,.573,dark]])
+      mesh(leg,new T.CylinderGeometry(w*r,w*r,d*r,20),m,0,axle,0).rotateZ(Math.PI/2);
+    plane.gear.push(leg);
+  }
+  wheel(root,0,.007,10.38,.334,1.277,'Tail wheel');
+  for(const s of [-1,1]){
+    const side=s<0?'Port':'Starboard',title=s<0?'Left ':'Right ';
+    const wing=bind(part(root,title+'wing',0,-.27,0),24,3.8,'wing'+side,1,{density:12});
+    foil(wing,olive,s,[[.75,0,-2.61,1.74,.691],[3.58,.17,-2.542,1.71,.535],
+      [7.28,.431,-2.183,1.608,.425],[11,.737,-1.629,1.516,.277],
+      [14.65,1.073,-1.025,1.452,.17],[15.34,1.136,-.75,1.443,.134],
+      [15.72,1.159,-.365,1.316,.099],[15.82,1.162,.123,1.087,.014],[15.825,1.162,.445,.527,.003]]);
+    foil(wing,red,s,[[14.423,1.049,-1.08,1.475,.19],[14.745,1.085,-1.02,1.469,.183]]);
+    for(const x of [2.28,5.76,9.12]){
+      const f=x<3?-2.58:x<7?-2.328:-1.916;
+      box(wing,black,s*x,.065*x-.077,f,.94,.13,.106).rotation.y=-s*.09;
+      for(let j=-2;j<3;j++)box(wing,metal,s*(x+j*.161),.065*x-.077,f-.06,.017,.127,.02);
+    }
+    if(s<0){
+      const o=mesh(wing,new T.PlaneGeometry(3.21,3.21,8,12),star,s*12.69,0,0);
+      const p=o.geometry.attributes.position;
+      for(let i=0;i<p.count;i++){
+        const x=12.69-p.getX(i),z=-p.getY(i),f=-1.63+(x-11)*.164;
+        const u=T.MathUtils.clamp((z-f)/(1.516-(x-11)*.017-f),0,1);
+        p.setXYZ(i,p.getX(i),.751+(x-11)*.092+(.28-(x-11)*.029)*Math.sqrt(4*u*(1-u))*(1.26-u),z);
+      }
+      o.geometry.computeVertexNormals();
+    }
+    const tip=part(wing,title+'tip',15.78*s,1.16,.52);
+    plane[s<0?'tipL':'tipR']=tip;
+    sphere(tip,new T.MeshBasicMaterial({color:s<0?0xff3f32:0x50ffa6}),0,.01,0,.088,.085,.136);
+    const hinge=(parent,label,role,x,y,z,length,d,rise)=>{
+      const o=bind(part(parent,title+label,s*x,y,z),17,3.2,role+side,0,{density:8});
+      foil(o,olive,s,[[0,0,-.064,d,.105],[length,rise,-.27,d*.58,.063],[length+.11,rise,-.27,d*.45,.002]]);
+      for(let j=1;j<5;j++)box(o,dark,s*length*j/5,rise*j/5,-.043*j,.084,.144,.217);
+      return o;
+    };
+    const flap=hinge(wing,'flap','flap',1.33,.034,1.717,7.764,.93,.54);
+    const aileron=hinge(wing,'aileron','aileron',9.244,.604,1.569,5.994,.621,.525);
+    for(const inner of [true,false]){
+      const x=inner?3.58:7.28,h=inner ? .164:.431,z=inner?-3.944:-3.51;
+      const engine=bind(part(wing,title+(inner?'inner':'outer')+' engine',s*x,h,z),29,2.25,'propeller',1,{density:29});
+      engine.userData.separateCollider=true;
+      plane.collisionParts.push(engine);
+      loft(engine,olive,[[.5,.85,.85],[1.28,.86,.873],[2.5,.79,.78],[3.3,.683,.672],
+        [inner?5.17:4.55,.37,.354],[inner?6.18:5.06,.018,.036]],24);
+      loft(engine,dark,[[-.032,.675,.667],[.057,.89,.893],[.96,.882,.872],[1.28,.855,.843]],28);
+      loft(engine,red,[[-.072,.708,.708],[-.016,.86,.86],[.136,.899,.899]],28);
+      tube(engine,black,.733,.025,.089);
+      for(let i=0;i<14;i++){
+        const a=i*Math.PI/7,b=Math.cos(a),c=Math.sin(a);
+        box(engine,metal,.504*b,.504*c,-.044,.37,.116,.067).rotation.z=a;
+        box(engine,dark,.867*b,.867*c,1.09,.1,.325,.353).rotation.z=a;
+      }
+      sphere(engine,metal,0,0,-.082,.312,.312,.194);
+      loft(engine,black,[[.115,.141,.064,.877],[.263,.205,.135,.879],[.799,.096,.043,.86]],14);
+      rod(engine,metal,[s*.625,-.449,.843],[s*.824,-.501,1.923],.109);
+      rod(engine,rim,[s*.8,-.491,1.789],[s*.828,-.503,1.957],.115);
+      if(inner){
+        sphere(engine,belly,0,-.445,2.94,.634,.586,1.714);
+        wheel(engine,0,-.612,2.244,.722,2.372,title+'landing gear');
+        const leg=plane.gear.at(-1);
+        leg.userData.separateCollider=true;
+        plane.collisionParts.push(leg);
+      }
+      const prop=part(engine,title+'propeller',0,0,-.343);
+      for(let j=0;j<3;j++){
+        const a=2*Math.PI*j/3;
+        const blade=foil(prop,black,1,[[.092,0,-.079,.088,.052],[.44,0,-.121,.158,.046],
+          [1.29,.072,-.144,.139,.028],[1.735,.123,-.092,.078,.018]]);
+        const end=foil(prop,gold,1,[[1.734,.123,-.094,.079,.019],[1.803,.134,-.067,.056,.018],[1.831,.139,-.016,.02,.002]]);
+        for(const m of [blade,end])m.rotation.set(1.19,0,a,'ZXY');
+      }
+      tube(prop,rim,.197,0,.271);
+      sphere(prop,dark,0,0,-.149,.199,.199,.148);
+      plane.engines.push({engine,wing,prop,s,inner,phase:plane.engines.length*1.27,spool:0});
+    }
+    const stab=bind(part(root,title+'stabilizer',0,.647,0),19,2.54,'stabilizer'+side,1);
+    foil(stab,olive,s,[[.23,0,7.18,10.57,.289],[4.84,.085,8.171,10.48,.174],[6.36,.129,8.923,10.36,.115],[6.51,.131,9.546,10.144,.013]]);
+    foil(stab,red,s,[[5.47,.099,8.431,10.445,.171],[5.83,.112,8.61,10.42,.155]]);
+    const elevator=hinge(stab,'elevator','elevator',.539,0,10.55,5.641,1.11,.124);
+    plane.sides.push({s,wing,flap,aileron,elevator});
+  }
+  finish();
+  updatePlaneVisual(plane,{},{gearTransit:1});
+  return plane;
+}
+export function updatePlaneVisual(plane,input={},p={},dt=0){
+  updateSkin(plane.sheetLoad,input,p,dt);
+  const t=p.time||0;
+  for(const e of plane.engines){
+    const live=!p.crashed&&e.engine.parent===e.wing&&e.wing.parent===plane.group;
+    const demand=live ? .16+.84*(p.throttle||0):0;
+    e.spool=dt ? T.MathUtils.damp(e.spool,demand,live?2.45:3.8,dt):demand;
+    e.phase=(e.phase+dt*(6+e.spool*(38+e.s*.51+(e.inner?0:1.23))))%(2*Math.PI);
+    e.prop.rotation.z=e.phase;
+    if(e.engine.parent===e.wing)e.engine.rotation.x=input.flightMotion===0?0:.0023*e.spool*Math.sin(e.phase*2);
+  }
+  for(const {wing,s,aileron,flap,elevator} of plane.sides){
+    const flutter=input.flightMotion===0||p.crashed?0:(p.throttle||0)*.0016*Math.sin(10*t+.7*s)
+      +.006*plane.sheetLoad.y+.0018*plane.sheetLoad.z;
+    wing.rotation.z=s*((input.wingFlexSm||0)*.023+flutter);
+    aileron.rotation.x=-s*(input.rollSm||0)*.36;
+    flap.rotation.x=(p.flapTransit||0)*.71;
+    elevator.rotation.x=-(input.pitchSm||0)*.41;
+  }
+  plane.rudder.rotation.y=(input.yawSm||0)*.52;
+  plane.beacon.color.setHex(t%1.62<.165?0xff4b36:0x781a11);
+  const down=p.gearTransit||0;
+  for(const leg of plane.gear){
+    leg.rotation.x=-(1-down)*1.48;
+    leg.scale.setScalar(Math.max(.001,Math.min(1,down*3)));
+    leg.visible=down>.012;
+  }
+}

@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import {woodlandUniform} from './woodland-coverage.js';
 import {SKY} from './atmosphere.js';
+import {updateSkin} from './aircraft-art.js';
 import {
   loadPlane as loadAsset,
   updatePlaneVisual as updateAssetVisual,
@@ -313,7 +314,7 @@ function updateTips(plane) {
 
 // Keep detail fixed to the rest mesh as the wings flex. Torn fragments have
 // their own local coordinate system and keep just the original baked maps.
-function dressSkin(m) {
+function dressSkin(m,load) {
   const body=m.name.includes('Fuselage'), wing=m.name.includes('Wing');
   const fin=m.name.includes('Fin'), stabilizer=m.name.includes('Stabilizer');
   const compile=m.onBeforeCompile;
@@ -324,11 +325,13 @@ function dressSkin(m) {
     // The global cloud-shadow patch already supplies weather map and projection.
     shader.uniforms.uForestMirror=woodlandUniform;
     shader.uniforms.uSkyMetal={value:SKY.zenith};
+    shader.uniforms.uSheetLoad={value:load};
     shader.vertexShader='attribute vec3 skinPoint; varying vec3 vSkin;\n'+shader.vertexShader
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvSkin=skinPoint;');
     shader.fragmentShader=`
       varying vec3 vSkin;
       uniform vec3 uAtmSunDir,uSkyMetal;
+      uniform vec4 uSheetLoad;
       uniform sampler2D uForestMirror;
       float sheetHash(vec2 p){
         vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
@@ -363,7 +366,8 @@ function dressSkin(m) {
           silver=smoothstep(.15,.44,diffuseColor.g);
           // Rolled sheets dish slightly between fasteners. The highlights
           // travel over the metal as the attitude and wing flex change.
-          vec2 ripple=sin(panel*6.28318)*(.011+.012*alloy);
+          float stress=${wing?'.019*uSheetLoad.x+.011*uSheetLoad.y':body?'.005*uSheetLoad.z+.004*uSheetLoad.y':'.008*uSheetLoad.y'};
+          vec2 ripple=sin(panel*6.28318)*(.013+.012*alloy+stress);
           sheetSlope=ripple+vec2(sheetHash(id)-.5,sheetHash(id+32.)-.5)*.021;
           float cut=joint*min(.30,.0032/px)+pin*.37;
           vec2 brush=${body?'uv':'uv.yx'};
@@ -443,13 +447,14 @@ export async function loadPlane(
   const plane = await loadAsset(url, onProgress);
   // Keep the baked panel maps readable at the grazing angle of the chase view.
   const skins = new Set();
+  plane.sheetLoad=new THREE.Vector4(0,0,0,0);
   plane.group.traverse(node => {
     const m=node.material;
     if (!node.isMesh || !m || !/^P51D_0[12346]_/.test(m.name)) return;
     node.geometry.setAttribute('skinPoint',node.geometry.attributes.position);
     if(skins.has(m))return;
     skins.add(m);
-    dressSkin(m);
+    dressSkin(m,plane.sheetLoad);
     if(m.normalMap)m.normalScale.multiplyScalar(1.38);
     if (m.map) m.map.anisotropy=8;
     if (m.normalMap) m.normalMap.anisotropy=4;
@@ -462,6 +467,16 @@ export async function loadPlane(
   // Capture contact geometry before the game-specific visual-life defaults
   // are enabled; stance must never depend on vibration phase or wing gusts.
   plane.groundContact = measureGroundContact(plane);
+  // The GLB records each stack lip and axis in flight coordinates (metres).
+  plane.exhaustPorts=[];
+  plane.group.traverse(node=>{
+    const raw=node.userData.exhaust_datums;
+    if(!raw)return;
+    const {lip_center,outlet_axis,stack_index,side}=typeof raw==='string'?JSON.parse(raw):raw;
+    plane.exhaustPorts.push({lip:new THREE.Vector3().fromArray(lip_center),
+      axis:new THREE.Vector3().fromArray(outlet_axis),index:stack_index*2+side*.5});
+  });
+  plane.exhaustPorts.sort((a,b)=>a.index-b.index);
   plane.tipBindings = [
     installTipMarker(plane, 'port', plane.semanticParts.wingPort),
     installTipMarker(plane, 'starboard', plane.semanticParts.wingStarboard),
@@ -479,6 +494,7 @@ export function updatePlaneVisual(plane, input = {}, physics = {}, dt = 0) {
   // propeller and shake must not rewrite any detached part's local transform.
   // Once wreckage.restore() reattaches them, an uncrashed update resumes the
   // normal rig and restores its visualRoot from the canonical rest transform.
+  updateSkin(plane.sheetLoad,input,physics,dt);
   if (physics.crashed) return plane;
   updateAssetVisual(plane, input, physics, dt);
   updateTips(plane);

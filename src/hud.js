@@ -130,7 +130,7 @@ export class HUD {
     if (gs !== this._gearState) {
       this._gearState = gs;
       this.gearChip.className = 'chip ' + gs;
-      this.gearChip.textContent = gs === 'down' ? 'GEAR ▼' : (gs === 'transit' ? 'GEAR ··' : 'GEAR UP');
+      this.gearChip.textContent = phys.isFlyer?'FIXED SKIDS':gs === 'down' ? 'GEAR ▼' : (gs === 'transit' ? 'GEAR ··' : 'GEAR UP');
     }
 
     const bk = !!(input && input.brake);
@@ -147,7 +147,7 @@ export class HUD {
     if (fState !== this._flapState) {
       this._flapState = fState;
       this.flapChip.className = 'chip ' + fState;
-      this.flapChip.textContent = fs === 0 ? 'FLAPS UP' : 'FLAPS ' + fs;
+      this.flapChip.textContent = phys.isFlyer?'WING WARP':fs === 0 ? 'FLAPS UP' : 'FLAPS ' + fs;
     }
 
     // overspeed banner (small hysteresis vs flicker); the ASI needle and its

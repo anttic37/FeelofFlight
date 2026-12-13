@@ -86,15 +86,20 @@ function isAttached(obj, group) {
   return false;
 }
 
-// The local AABB of one subtree, WITHOUT touching the live transform. Box3.setFromObject works
-// in world space, so measuring a banked aeroplane that way gives the box of the rotated shape,
-// which is bigger than the shape and wrong. Each mesh's own geometry box is carried into the
-// group's frame instead, so the answer is the same whatever attitude the crash happened at.
+function separatePart(mesh,part){
+  for(let node=mesh;node!==part;node=node.parent)if(node.userData.separateCollider)return true;
+  return false;
+}
+
+// Measure each mesh in airframe space so banking cannot inflate its bounds.
 function localBox(obj, inv) {
   _box.makeEmpty();
   obj.updateWorldMatrix(true, true);
   obj.traverse((o) => {
     if (!o.isMesh || !o.geometry) return;
+    // A nacelle has its own bounds. Including it in the parent wing would
+    // extend the propeller's low edge all the way out to the wing tip.
+    if(separatePart(o,obj))return;
     _m.multiplyMatrices(inv, o.matrixWorld);
     // BufferGeometry's morph bounding box encloses ALL targets at full strength. That is
     // not the wing's current shape (and can add both up and down flex to the crash box).
@@ -162,7 +167,7 @@ export function measureContacts(plane, samePoseSnapshot=null) {
     const cached=samePoseSnapshot?.byPart?.get(obj);
     if(cached){byPart.set(obj,cached);for(const point of cached)if(point)unique.set(point.map(v=>Math.round(v*1000)).join(':'),point);continue;}
     const scores=directions.map(()=>-Infinity),points=directions.map(()=>null);
-    obj.traverse(mesh=>{if(!mesh.isMesh||seen.has(mesh)||!mesh.visible)return;seen.add(mesh);
+    obj.traverse(mesh=>{if(!mesh.isMesh||seen.has(mesh)||!mesh.visible||separatePart(mesh,obj))return;seen.add(mesh);
       const attr=mesh.geometry?.attributes.position;if(!attr)return;
       _m.multiplyMatrices(_inv,mesh.matrixWorld);const deform=mesh.getVertexPosition&&(mesh.isSkinnedMesh||mesh.morphTargetInfluences?.length);
       if(mesh.isSkinnedMesh)mesh.skeleton.update();

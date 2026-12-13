@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { SKY, SUN_DIR, SURFACE_TINT } from './atmosphere.js';
 import { WATER_SIZE } from './coastcore.js';
 import { CLOUD_SHADOW } from './cloudshadow.js';
+import { waterFX, waterFXGLSL } from './water-disturbance.js';
 
 // One radiance model: absorption + Fresnel sky + a rough sun reflection.
 // BasicMaterial supplies Three's output/tone-mapping plumbing, without adding
 // a second, flat-normal standard-material light response to the animated sea.
 export function createWaterMaterial() {
   const uniforms = {
+    ...waterFX,
     uExposureTex: { value: null }, uExposureOn: { value: 0 },
     uTime: { value: 0 }, uWaveMix: { value: 0 },
     uSunDir: { value: SUN_DIR.clone() },
@@ -44,6 +46,7 @@ vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
 }
 
 const WATER_GLSL = `
+${waterFXGLSL}
 uniform float uTime, uShoreOn, uShoreSize, uShoreRes, uSunHalo;
 uniform sampler2D uShoreTex, uExposureTex;
 uniform float uExposureOn;
@@ -185,6 +188,7 @@ float breakers = breaking*smoothstep(.57,.78,fragments)
 float lace=oceanNoise(p*.36+vec2(uTime*.07,-uTime*.13));
 float swash=(1.-smoothstep(.24,1.4,depth))*smoothstep(.33,.73,fragments*.62+lace*.38);
 float foam = clamp((breakers+swash*mix(.18,.62,exposure))*(1.-smoothstep(1.6,9.,footprint)),0.,.58);
+foam=max(foam,disturbedWater(vWorldPos,lace));
 radiance = mix(radiance,vec3(.62,.69,.68)*uSurfaceTint*mix(.8,1.,sunlight),foam);
 opacity = mix(opacity,1.,foam);
 // A transparent contact; depth and terrain remain the only coast boundary.

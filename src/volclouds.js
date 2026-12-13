@@ -1079,6 +1079,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     // bloom composer runs before these load.
     godRays: rays,   // tune.strength / uniforms, for the panel and the runtime A/B
     handlesOverlay: !!overlayScene,
+    sceneDepth: stableDepth,
     // rays first: the sun's screen position and the live overlay texture are per frame
     render: () => {
       rays.update(sunDir, camera, clouds.atmosphereOverlay && clouds.atmosphereOverlay.map);

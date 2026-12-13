@@ -129,7 +129,21 @@ export function preloadRapier() {
 export function createRapierCrash(plane) {
   let world = null, body = null, ready = false, pending = false, parts = null;
   let hitCooldown = 0, ground = null, groundX = 0, groundZ = 0;
-  let groundJob=null;
+  let groundJob=null,groundCells=CELLS;
+  const gridStep=SPAN/CELLS;
+  const needsGround=phys=>!ground||Math.max(Math.abs(phys.pos.x-groundX),
+    Math.abs(phys.pos.z-groundZ))>gridStep*groundCells*.42;
+  const indices=new Map();
+  function gridIndices(cells){
+    if(indices.has(cells))return indices.get(cells);
+    const n=cells+1,idx=new Uint32Array(cells*cells*6);
+    for(let i=0,k=0;i<cells;i++)for(let j=0;j<cells;j++){
+      const a=i*n+j,b=a+n;
+      idx[k++]=a;idx[k++]=a+1;idx[k++]=b;
+      idx[k++]=a+1;idx[k++]=b+1;idx[k++]=b;
+    }
+    indices.set(cells,idx);return idx;
+  }
   const spin = new THREE.Vector3(), inverse = new THREE.Quaternion();
   const contactLever=new THREE.Vector3(),contactVelocity=new THREE.Vector3(),contactSpin=new THREE.Vector3();
   const cross=new THREE.Vector3(),inertial=new THREE.Vector3(),contactImpulse=new THREE.Vector3(),frictionDir=new THREE.Vector3();
@@ -186,26 +200,22 @@ export function createRapierCrash(plane) {
   const updateGround = (phys,buffered=null) => {
     const R = RAPIER;
     if (ground) world.removeRigidBody(ground);
-    const cell = SPAN / CELLS;
+    // Unexpected impacts get a local patch at the same resolution.
+    // Finish the full rolling terrain asynchronously over following frames.
+    const cell=gridStep;
+    groundCells=buffered?CELLS:28;
     const cx = buffered?.x ?? Math.round(phys.pos.x / cell) * cell, cz = buffered?.z ?? Math.round(phys.pos.z / cell) * cell;
     groundX = cx; groundZ = cz;
-    const n = CELLS + 1;
+    const n = groundCells + 1;
     const verts = buffered?.verts || new Float32Array(n * n * 3);
     if(!buffered)for (let i = 0, o = 0; i < n; i++) {
-      const x = cx - SPAN / 2 + i * cell;
+      const x = cx + (i-groundCells/2)*cell;
       for (let j = 0; j < n; j++, o += 3) {
-        const z = cz - SPAN / 2 + j * cell;
+        const z = cz + (j-groundCells/2)*cell;
         verts[o] = x; verts[o + 1] = heightAt(x, z); verts[o + 2] = z;
       }
     }
-    const idx = new Uint32Array(CELLS * CELLS * 6);
-    for (let i = 0, k = 0; i < CELLS; i++) {
-      for (let j = 0; j < CELLS; j++) {
-        const a = i * n + j, b = a + n;
-        idx[k++] = a; idx[k++] = a + 1; idx[k++] = b;
-        idx[k++] = a + 1; idx[k++] = b + 1; idx[k++] = b;
-      }
-    }
+    const idx=gridIndices(groundCells);
     ground = world.createRigidBody(R.RigidBodyDesc.fixed());
     world.createCollider(
       R.ColliderDesc.trimesh(verts, idx).setFriction(phys.surfaceAt(cx,cz).type === 'runway' ? .32 : tune.groundFriction).setRestitution(tune.restitution),
@@ -221,8 +231,9 @@ export function createRapierCrash(plane) {
     if(!world)world=new RAPIER.World({x:0,y:-9.81,z:0});
     const cell=SPAN/CELLS,n=CELLS+1;
     if(groundJob&&Math.max(Math.abs(phys.pos.x-groundJob.x),Math.abs(phys.pos.z-groundJob.z))>SPAN*.4)groundJob=null;
-    if(!groundJob&&(!ground||Math.max(Math.abs(phys.pos.x-groundX),Math.abs(phys.pos.z-groundZ))>SPAN*.12)){
-      groundJob={x:Math.round((phys.pos.x+phys.vel.x*.35)/cell)*cell,z:Math.round((phys.pos.z+phys.vel.z*.35)/cell)*cell,index:0,verts:new Float32Array(n*n*3)};
+    if(!groundJob&&(!ground||groundCells<CELLS||Math.max(Math.abs(phys.pos.x-groundX),Math.abs(phys.pos.z-groundZ))>SPAN*.16)){
+      const lead=Math.min(.35,45/Math.max(1,phys.vel.length()));
+      groundJob={x:Math.round((phys.pos.x+phys.vel.x*lead)/cell)*cell,z:Math.round((phys.pos.z+phys.vel.z*lead)/cell)*cell,index:0,verts:new Float32Array(n*n*3)};
     }
     if(!groundJob)return;
     const budget=Math.max(128,Math.min(512,Math.ceil(phys.vel.length()*2)));
@@ -240,7 +251,7 @@ export function createRapierCrash(plane) {
     if(body)world.removeRigidBody(body);
     world.integrationParameters.dt = 1 / 60;
 
-    if(!ground||Math.max(Math.abs(phys.pos.x-groundX),Math.abs(phys.pos.z-groundZ))>SPAN*.42){updateGround(phys);groundJob=null;}
+    if(needsGround(phys))updateGround(phys);
 
     // the airframe, carrying the state it broke with
     const q = phys.quat;
@@ -312,7 +323,7 @@ export function createRapierCrash(plane) {
     if (!ready) return false;
     const below=phys.surfaceAt(phys.pos.x,phys.pos.z);
     if (below.type === 'water' && phys.pos.y < Math.max(0,below.h)+3) { end(); return false; }
-    if (Math.abs(phys.pos.x-groundX)>SPAN*.42 || Math.abs(phys.pos.z-groundZ)>SPAN*.42){updateGround(phys);groundJob=null;}
+    if(needsGround(phys))updateGround(phys);
     phys.wreckAge += dt;
     hitCooldown = Math.max(0,hitCooldown-dt);
     const impact = crashContact(phys);

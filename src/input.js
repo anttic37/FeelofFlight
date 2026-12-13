@@ -38,6 +38,13 @@ export class Input {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.keys.add(e.code);
+      if(e.code==='KeyY')this.onJump?.();
+      if(this.jumping){
+        if(e.code==='Space')this.onDeploy?.();
+        if(!['KeyR','KeyT','KeyL','KeyM','Escape','Pause'].includes(e.code))return;
+      }
+      if(e.code==='KeyU')this.onDrop?.();
+      if(e.code==='KeyO')this.onFollowDrop?.();
       if (e.code === 'KeyR' && this.onReset) this.onReset();
       if (e.code === 'KeyI') this.invertY = !this.invertY;
       if (e.code === 'KeyM' && this.onMute) this.onMute();
@@ -101,7 +108,7 @@ export class Input {
       yaw += (gp.buttons[5]?.value || 0) - (gp.buttons[4]?.value || 0);
       thrRate += ((gp.buttons[7]?.value || 0) - (gp.buttons[6]?.value || 0)) * 0.9;
       this.brake = this.brake || !!gp.buttons[0]?.pressed;
-      if (gearBtn && !this._gpGearHeld && this.onGear) this.onGear();
+      if (!this.jumping && gearBtn && !this._gpGearHeld && this.onGear) this.onGear();
     }
     // Track releases during pause and disconnect as well, avoiding phantom edges.
     this._gpGearHeld = gearBtn;
@@ -109,11 +116,11 @@ export class Input {
     // Keep spool, charge and control deflection frozen along with the airplane.
     if (this.paused || this.freeCam) return;
 
-    if (this.invertY) pitch = -pitch;
+    if (this.invertY && !this.jumping) pitch = -pitch;
     this.pitch = Math.max(-1, Math.min(1, pitch));
     this.roll = Math.max(-1, Math.min(1, roll));
     this.yaw = Math.max(-1, Math.min(1, yaw));
-    this.throttle = Math.max(0, Math.min(1, this.throttle + thrRate * dt));
+    this.throttle = Math.max(0, Math.min(1, this.jumping ? 0 : this.throttle + thrRate * dt));
 
     // OVERDRIVE: keep asking for more once the lever is already against the stop.
     //

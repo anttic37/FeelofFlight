@@ -17,9 +17,14 @@ import { createWorld, heightAt, surfaceAt, SHADOW_LIGHT_DIST, SHADOW_FAR_CAP, SH
 import { createDayNight } from './daynight.js';
 import { initGroundFX } from './groundfx.js';
 import { RUNWAYS } from './runways.js';
-// Blender asset + game-specific trail, collision and breakaway bindings.
-// The GLB is preloaded before the simulation starts; physics still owns plane.group.
-import { loadPlane, updatePlaneVisual } from './mustang-game.js';
+import { createPulseFX } from './pulse.js';
+import {createBailout} from './bailout.js';
+import {syncNear} from './near-air.js';
+import {Unpiloted} from './unpiloted.js';
+const isHeavy=document.documentElement.dataset.plane==='b17';
+const isJet=document.documentElement.dataset.plane==='a10';
+const isFlyer=document.documentElement.dataset.plane==='flyer';
+const {loadPlane,updatePlaneVisual}=await (isHeavy?import('./fortress.js'):isFlyer?import('./flyer.js'):isJet?import('./warthog.js'):import('./mustang-game.js'));
 import { FlightModel } from './physics.js';
 import { measureContacts, measureParts, prepareAirframe } from './airframe.js';
 import { createPlaneBlob } from './planeblob.js';
@@ -89,7 +94,7 @@ dayNight.update(0);   // so frame one is already at the right time rather than a
 window.__dn = dayNight;
 // ?tod=0..1 pins the time of day (0 = dawn, 0.33 = noon, 0.67 = dusk, 0.85 = deep night)
 const aircraftStatus = document.getElementById('prep-status');
-if (aircraftStatus) aircraftStatus.textContent = 'Loading Mustang';
+if (aircraftStatus) aircraftStatus.textContent = isHeavy?'Preparing Flying Fortress':isFlyer?'Preparing Wright Flyer':isJet ? 'Preparing Warthog' : 'Loading Mustang';
 let plane;
 try {
   plane = await loadPlane(undefined, (event) => {
@@ -100,7 +105,7 @@ try {
   });
 } catch (error) {
   if (aircraftStatus) {
-    aircraftStatus.textContent = 'Mustang could not load. Refresh to retry; check the game asset files.';
+    aircraftStatus.textContent = 'Aircraft could not load. Refresh to retry.';
     aircraftStatus.style.maxWidth = '36em';
     aircraftStatus.style.textAlign = 'center';
   }
@@ -132,7 +137,7 @@ const planeShadowCasters = [];
 }
 scene.add(plane.group);
 // the soft ground shadow that takes over above the shadow box — see planeblob.js
-const planeBlob = createPlaneBlob(scene, heightAt);
+const planeBlob = createPlaneBlob(scene, heightAt,isJet,isFlyer,isHeavy);
 
 // ...AND SKIP THE PLANE'S SHADOW PASS WHEN IT CANNOT LAND ON THE GROUND. The shadow camera's
 // far plane follows the shadow's landing point up to SHADOW_FAR_CAP (world.js); past that the
@@ -162,7 +167,33 @@ function updatePlaneShadowCulling() {
 // rather than two guesses. Falls back to the belly if the contacts are not built yet.
 const wreckRadius = (c) => (c ? Math.max(0.5, (c[3][0] - c[2][0]) / 2) : 0.68);
 
-const phys = new FlightModel(surfaceAt);
+// The airframe, HUD, low pass effects and swept tests ask for the same
+// terrain position many times per step. The world seed is fixed per flight.
+// Copy the two values, since other users of surfaceAt overwrite its result.
+let sampleX=NaN,sampleZ=NaN;
+const aircraftGround={h:0,type:'grass'};
+function aircraftSurface(x,z){
+  if(x!==sampleX||z!==sampleZ){
+    const s=surfaceAt(x,z);
+    aircraftGround.h=s.h;aircraftGround.type=s.type;
+    sampleX=x;sampleZ=z;
+  }
+  return aircraftGround;
+}
+const phys = new FlightModel(aircraftSurface,isFlyer);
+phys.isJet=isJet;
+phys.isHeavy=isHeavy;
+if(isHeavy){
+  // Effective game values keep the same lift loading while slowing the response.
+  Object.assign(phys,{mass:6200,wingArea:100,cd0:.023,maxThrust:22000,
+    rollDamp:10800,pitchDamp:14900,yawDamp:16800,ailPower:5400,engineBias:0});
+  phys.inertia.set(7800,11200,6900);
+}
+if(isJet){
+  phys.inertia.set(4320,6240,2420);
+  phys.rollDamp*=1.17;
+  phys.maxThrust=4770;
+}
 phys.configureAirframe(plane.groundContact);
 // Crashes go to a real rigid-body solver; ?physics=builtin keeps the hand-rolled one. The
 // flight model is not touched either way — this only takes over once the airframe is broken.
@@ -189,19 +220,72 @@ const chase = new ChaseCam(camera, (x,z)=>Math.max(0,surfaceAt(x,z).h), renderer
 const overlay = new THREE.Scene();
 const trails = new WingTrails(overlay, plane.tipL, plane.tipR);
 const beforeFX=new Set(scene.children);
-const fx = createFX(scene);
+const fx = createFX(scene,plane);
 const effectWarmup=[];
 for(const root of scene.children)if(!beforeFX.has(root))root.traverse(o=>{
   if(o.isMesh||o.isLine||o.isSprite){effectWarmup.push([o,o.visible]);o.visible=true;}
 });
 const collisionWorld=createCollisionWorld(scene);
-const wreckage = createWreckage(scene, surfaceAt, heightAt,collisionWorld);
+const wreckage = createWreckage(scene, surfaceAt, heightAt,collisionWorld,fx.groundFire.slide);
 if(aircraftStatus)aircraftStatus.textContent='Preparing aircraft breakup';
 await prepareAirframe(plane);
 try{await wreckage.prepare(plane,renderer,camera);}
 finally{for(const [object,visible] of effectWarmup)object.visible=visible;}
 let flightProbes, intactProbes;
 const sound = new SoundFX();
+if(isHeavy)sound.engines=plane.engines;
+sound.isJet=isJet;
+sound.isFlyer=isFlyer;
+if(isJet)sound.turbines=plane.sides;
+const pulses=isJet ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
+const drops=isHeavy?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera):null;
+const jump=createBailout(scene,camera,plane,phys,input,sound,surfaceAt,collisionWorld,fx);
+chase.jumpView=jump;
+const abandoned=new Unpiloted();
+// Keep the full flight model up to first contact. After bailout, distant
+// wrecks can tumble on a small support hull without building a terrain mesh.
+let remoteWreck=false,lastProbes=null,coarseProbes;
+const distantPlane=()=>jump.active&&jump.pos.distanceToSquared(phys.pos)>280*280;
+function prepareCrash(){
+  if(!phys.crashed)remoteWreck=false;
+  if(!remoteWreck&&!distantPlane()&&!phys.wreckSettled&&phys.altitude<160)phys.wreckDriver?.prepare?.(phys);
+}
+function supportHull(points){
+  if(points.length<=16)return points;
+  const hull=new Set();
+  for(const x of [-1,0,1])for(const y of [-1,0,1])for(const z of [-1,0,1]){
+    if(!(x||y||z))continue;
+    let best=-Infinity,vertex;
+    for(const p of points){
+      const score=x*p[0]+y*p[1]+z*p[2];
+      if(score>best){best=score;vertex=p;}
+    }
+    hull.add(vertex);
+  }
+  return [...hull];
+}
+function flightControls(){
+  return jump.active ? abandoned : {pitch:input.pitchSm,roll:input.rollSm,yaw:input.yawSm,
+    throttle:input.throttle,brake:input.brake,overdrive:input.overdrive};
+}
+// Final optical offset only. Never feed vibration back into the camera tether,
+// simulation, or free camera. Keep the visual burst when motion is reduced.
+const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+function updateFlightFX(dt){
+  drops?.update(dt,phys,!jump.active&&input.keys.has('KeyU'),jump.active);
+  if(jump.active){
+    jump.update(dt);
+    pulses?.update(dt,phys,false);
+    return;
+  }
+  drops?.follow(dt);
+  if(!pulses)return;
+  pulses.update(dt,phys,plane.firing);
+  if(phys.crashed||chase.director!=='off'||reduceMotion.matches||!input.flightMotion)return;
+  const t=phys.time,k=plane.spin,hit=plane.kick;
+  camera.rotateX(.00095*plane.buzz+.0047*hit+k*(.0029*Math.sin(86*t)+.0016*fbm1(t*28,31)));
+  camera.rotateY(.00054*plane.buzz+k*(.00185*Math.sin(109*t)+.0012*fbm1(t*22,32)));
+}
 const hud = new HUD(()=>world.landmarks.sights?.sites);
 
 function syncPlaneToPhysics() {
@@ -224,12 +308,17 @@ function updateWingFlex(dt) {
   // power, not complaining. Also after the smoothing, or it averages into nothing.
   const od = phys.overdrive || 0;
   if (od > 0.02) input.wingFlexSm += Math.sin(phys.time * 71.3) * od * 0.035;
+  if(jump.active)abandoned.wingFlexSm=input.wingFlexSm;
 }
 
 const startSite=new URLSearchParams(location.search).get('start');
 const damStart=startSite==='dam';
 const portStart=startSite==='port'&&world.landmarks.sights?.port;
 function reset(message) {
+  remoteWreck=false;
+  jump.reset();
+  drops?.reset();
+  pulses?.reset();
   fx.resetCrash();
   sound.resetImpacts();
   wreckage.restore(plane); // reattach any sheared-off parts before flying again
@@ -241,8 +330,7 @@ function reset(message) {
       const q=localPoint(portStart,-55+(610-v)*.09,v);
       y=Math.max(y,heightAt(q.x,q.z)+(v<0?48:76));
     }
-    phys.resetTo({...p,y,yaw,speed:62,grounded:false,gearDown:false});
-    phys.quat.setFromEuler(new THREE.Euler(.045,yaw,0,'YXZ'));
+    phys.resetTo({...p,y,yaw,speed:isFlyer?13.8:98,grounded:false,gearDown:false});
   }else if(damStart&&BASIN){
     const p=localPoint(BASIN,0,840);
     let y=Math.max(BASIN.h+102,heightAt(p.x,p.z)+92);
@@ -250,8 +338,7 @@ function reset(message) {
       const q=localPoint(BASIN,0,v);
       y=Math.max(y,heightAt(q.x,q.z)+72);
     }
-    phys.resetTo({...p,y,yaw:Math.atan2(BASIN.s,BASIN.c),speed:61,grounded:false,gearDown:false});
-    phys.quat.setFromEuler(new THREE.Euler(.045,Math.atan2(BASIN.s,BASIN.c),0,'YXZ'));
+    phys.resetTo({...p,y,yaw:Math.atan2(BASIN.s,BASIN.c),speed:isFlyer?13.8:98,grounded:false,gearDown:false});
   }
   input.resetFlight(0.65);
   updatePlaneVisual(plane, input, phys, 0);
@@ -265,8 +352,8 @@ function reset(message) {
 
 input.onReset = () => reset('RESET');
 input.onMute = () => hud.msg(sound.toggleMute() ? 'MUTED' : 'SOUND ON', 1200);
-input.onGear = () => { if (!paused && !chase.free && !phys.crashed) phys.toggleGear(); };
-input.onFlaps = () => { if (!paused && !chase.free && !phys.crashed) phys.setFlaps((phys.flapSetting + 1) % 3); };
+input.onGear = () => { if (!paused && !chase.free && !phys.crashed) isFlyer?hud.msg('FIXED SKIDS'):phys.toggleGear(); };
+input.onFlaps = () => { if (!paused && !chase.free && !phys.crashed) isFlyer?hud.msg('WING WARPING · NO FLAPS'):phys.setFlaps((phys.flapSetting + 1) % 3); };
 const ui=document.getElementById('ui');
 let display=0,hidden=false;
 function setDisplay(next,ground=false){
@@ -291,7 +378,6 @@ input.onGroundCamera=()=>{
 };
 input.onHelp=()=>{
   if(hud.clean){hidden=false;setDisplay(0);}
-  ui.classList.add('quiet');
   ui.classList.toggle('guide');
 };
 for(const button of ui.querySelectorAll('[data-display]')){
@@ -331,8 +417,21 @@ let paused = false;
 let pausedByPanel = false;   // so closing the panel only un-pauses what it paused itself
 const setPaused = (v) => {
   paused = v;
+  if(paused)sound.pulseTone(false);
   input.paused = v;
   document.querySelector('#paused').style.display = v ? 'block' : 'none';
+};
+const inFlight=()=>readyFired&&!paused&&!chase.free&&!jump.active;
+input.onJump=()=>{
+  if(!inFlight())return;
+  if(phys.crashed||phys.grounded)return hud.msg('JUMP AVAILABLE IN FLIGHT');
+  abandoned.release(phys,input);
+  jump.exit();
+};
+input.onDeploy=()=>{if(!paused)jump.deploy();};
+input.onDrop=()=>{if(inFlight()&&!phys.grounded&&!phys.crashed)drops?.tap();};
+input.onFollowDrop=()=>{
+  if(drops&&inFlight())hud.msg(drops.toggle()?'DROP CAMERA ON · U TO DROP':'DROP CAMERA OFF',1500);
 };
 input.onPause = () => { setPaused(!paused); pausedByPanel = false; };
 // Returning to a backgrounded tab must not reveal an unattended crash.
@@ -359,8 +458,12 @@ input.onFreeCam = () => {
              : 'FREE CAM OFF', on ? 4200 : 1200);
 };
 function runwayStart(approach) {
+  remoteWreck=false;
   if (!RUNWAYS.length) return hud.msg('NO RUNWAY ON THIS ISLAND', 2000);
   fx.resetCrash();
+  jump.reset();
+  drops?.reset();
+  pulses?.reset();
   sound.resetImpacts();
   wreckage.restore(plane);
   flightProbes = intactProbes;
@@ -371,7 +474,11 @@ function runwayStart(approach) {
   const back = r.length / 2 + (approach ? 1100 : -30);
   const x = r.x - fx0 * back, z = r.z - fz0 * back;
   phys.resetTo({ x, z, y: Math.max(r.elev + 82, heightAt(x,z) + 40), yaw: r.heading,
-    speed: approach ? 44 : 0, grounded: !approach, gearDown: true });
+    speed: approach ? (isFlyer?13.8:44) : 0, grounded: !approach, gearDown: true });
+  if(isHeavy&&!approach){
+    phys.flapSetting=1;
+    phys.flapTransit=.5;
+  }
   if (approach) {
     // Repeat the same gust sequence on every practice attempt.
     phys.time = 44.5; // calm entry in the procedural turbulence cycle
@@ -380,12 +487,14 @@ function runwayStart(approach) {
     // Crab into the crosswind while tracking the extended centerline.
     const along = phys.wind.x * fx0 + phys.wind.z * fz0;
     const cross = phys.wind.x * r._c - phys.wind.z * r._s;
-    const trackSpeed = along + Math.sqrt(49 * 49 - cross * cross);
+    const finalSpeed=isFlyer?13.8:isHeavy?55:49;
+    const trackSpeed = along + Math.sqrt(finalSpeed * finalSpeed - cross * cross);
     phys.vel.set(fx0 * trackSpeed, -.068 * trackSpeed, fz0 * trackSpeed);
     const yaw = Math.atan2(phys.wind.x - phys.vel.x, phys.wind.z - phys.vel.z);
-    phys.quat.setFromEuler(new THREE.Euler(.035 + Math.atan2(phys.vel.y, 49), yaw, 0, 'YXZ'));
-    phys.flapSetting = 1;
-    phys.flapTransit = .5;
+    const angle=isFlyer?phys.cruisePitch(finalSpeed):.035;
+    phys.quat.setFromEuler(new THREE.Euler(angle + Math.atan2(phys.vel.y, finalSpeed), yaw, 0, 'YXZ'));
+    phys.flapSetting = isFlyer?0:1;
+    phys.flapTransit = isFlyer?0:.5;
     phys.throttle = .47;
     phys.speed = phys.vel.length();
     phys.airspeed = phys.vel.distanceTo(phys.wind);
@@ -396,7 +505,8 @@ function runwayStart(approach) {
   chase.snap(phys);
   trails.reset();
   const name = (r.name || 'RUNWAY ' + (runwayCycle + 1)).toUpperCase();
-  hud.msg(name + (approach ? ' · 1.1 KM FINAL · GEAR DOWN' : ' — FULL THROTTLE, S TO ROTATE'), 3200);
+  hud.msg(name + (isFlyer ? (approach ? ' · 1.1 KM FINAL · SKIDS' : ' · FULL POWER · GENTLY PULL AT 43 KM/H')
+    : approach ? ' · 1.1 KM FINAL · GEAR DOWN' : isHeavy ? ' · HOLD X · PULL S AT 120 KM/H' : ' — FULL THROTTLE, S TO ROTATE'), 3800);
 }
 input.onRunwaySpawn = () => runwayStart(false);
 input.onApproach = () => runwayStart(true);
@@ -463,8 +573,9 @@ let cloudsUp = false, readyFired = false, readyFrames = 0;
 const prepStatus = (t) => { const el = document.getElementById('prep-status'); if (el) el.textContent = t; };
 const markReady = () => {
   if (readyFired) return; readyFired = true;
+  // Only the camera controls fade. Keep the primary flight keys in Simulator.
   setTimeout(()=>ui.classList.add('quiet'),8800);
-  if(!hud.clean)hud.msg(portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
+  if(!hud.clean)hud.msg(isHeavy?'B-17 · U DROP · O DROP CAMERA · Y JUMP':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');
@@ -513,7 +624,10 @@ const draw = () => {
   // rather than back with the rest of the per-frame bookkeeping.
   camera.updateMatrixWorld();
   setCloudShadowView(camera);
-  if (volClouds) volClouds.render();
+  if (volClouds) {
+    syncNear(overlay,volClouds.sceneDepth);
+    volClouds.render();
+  }
   else if (composer) composer.render();
   else renderer.render(scene, camera);
   // Only the volumetric path composites the overlay itself. Every other path — the
@@ -541,12 +655,17 @@ const collisionPrevious=new THREE.Vector3(),collisionRotation=new THREE.Quaterni
 const probeStart=new THREE.Vector3(),probeEnd=new THREE.Vector3(),terrainProbe=new THREE.Vector3();
 function collisionStep(dt,controls,wreck=false){
  collisionWorld.refresh(dt);collisionPrevious.copy(phys.pos);collisionRotation.copy(phys.quat);
+ const previousHeight=aircraftSurface(collisionPrevious.x,collisionPrevious.z).h;
  if(wreck)phys.wreckUpdate(dt);else phys.update(dt,controls);
- const probes=wreck?(phys.wreckContacts||flightProbes):flightProbes;
+ if(!wreck&&lastProbes!==flightProbes){
+   lastProbes=flightProbes;coarseProbes=supportHull(flightProbes);
+ }
+ const probes=wreck?(phys.wreckContacts||flightProbes):distantPlane()?coarseProbes:flightProbes;
  let first=null;
  // Ground obstacles are local. Traffic also occupies three high-altitude lanes.
- const nearGround=Math.min(collisionPrevious.y-heightAt(collisionPrevious.x,collisionPrevious.z),phys.pos.y-heightAt(phys.pos.x,phys.pos.z))<170;
- const candidates=nearGround||(phys.pos.y>1290&&phys.pos.y<1640)?collisionWorld.near(collisionPrevious,phys.pos,12):[];
+ const currentHeight=aircraftSurface(phys.pos.x,phys.pos.z).h;
+ const nearGround=Math.min(collisionPrevious.y-previousHeight,phys.pos.y-currentHeight)<170;
+ const candidates=nearGround||(phys.pos.y>1290&&phys.pos.y<1640)?collisionWorld.near(collisionPrevious,phys.pos,isHeavy?19:12):[];
  if(candidates.length)for(const c of probes){
   probeStart.fromArray(c).applyQuaternion(collisionRotation).add(collisionPrevious);
   probeEnd.fromArray(c).applyQuaternion(phys.quat).add(phys.pos);
@@ -563,8 +682,8 @@ function collisionStep(dt,controls,wreck=false){
  if(!wreck&&!phys.crashed&&nearGround&&!phys.grounded){
   // The generated terrain has broad features. Probe a neighbourhood larger than
   // the aircraft and retain a 25m guard before doing the detailed swept checks.
-  let ceiling=Math.max(heightAt(collisionPrevious.x,collisionPrevious.z),heightAt(phys.pos.x,phys.pos.z),0);
-  for(const dx of [-16,16])for(const dz of [-16,16])ceiling=Math.max(ceiling,heightAt(phys.pos.x+dx,phys.pos.z+dz));
+  let ceiling=Math.max(previousHeight,currentHeight,0);
+  for(const dx of [-16,16])for(const dz of [-16,16])ceiling=Math.max(ceiling,surfaceAt(phys.pos.x+dx,phys.pos.z+dz).h);
   nearTerrain=Math.min(collisionPrevious.y,phys.pos.y)<ceiling+25;
  }
  if(!wreck&&!phys.crashed&&nearTerrain&&!phys.grounded){
@@ -591,8 +710,17 @@ function collisionStep(dt,controls,wreck=false){
  }
 }
 function flightStep(dt,controls){
+ if(isHeavy){
+   phys.engineBias=0;
+   for(const e of plane.engines)if(e.engine.parent===e.wing&&e.wing.parent===plane.group)
+     phys.engineBias+=e.s*(e.inner?1:2);
+ }
  const count=Math.max(1,Math.ceil(Math.min(.1,dt)*120));
- for(let i=0;i<count&&!phys.crashed;i++)collisionStep(Math.min(.1,dt)/count,controls);
+ const step=Math.min(.1,dt)/count;
+ for(let i=0;i<count&&!phys.crashed;i++){
+   if(controls===abandoned)abandoned.step(step);
+   collisionStep(step,controls);
+ }
 }
 function airDamage(){
  if(!phys.pendingAirDamage)return;
@@ -610,16 +738,29 @@ function airDamage(){
  sound.debrisImpacts([{pos:phys.pos,type:'metal',mag:3,mass:12}],camera);
  hud.msg(label+' LOST — STRENGTH '+Math.round(phys.structuralStrength*100)+'%',2600);
 }
-function wreckStep(dt){const count=Math.max(1,Math.ceil(Math.min(.1,dt)*120));for(let i=0;i<count;i++)collisionStep(Math.min(.1,dt)/count,null,true);}
+function wreckStep(dt){
+  if(remoteWreck){
+    // Keep nearby jumper obstacle queries current even after the wreck sleeps.
+    collisionWorld.refresh(dt);
+    if(phys.wreckSettled)return;
+    const count=Math.max(1,Math.ceil(dt*45));
+    for(let i=0;i<count;i++)phys._wreckStep(dt/count);
+    phys.wreckAge+=dt;
+    return;
+  }
+  const count=Math.max(1,Math.ceil(Math.min(.1,dt)*120));
+  for(let i=0;i<count;i++)collisionStep(Math.min(.1,dt)/count,null,true);
+}
 function beginWreck() {
-  phys.wreckContacts = measureContacts(plane);
+  remoteWreck=distantPlane();
+  phys.wreckContacts = remoteWreck?supportHull(flightProbes):measureContacts(plane);
   const speed = phys.vel.length();
-  phys.startWreck();
+  phys.startWreck(remoteWreck);
   // Transfer part of the strike before the impacted panel disappears.
   // The remaining contact is handled by the active solver on its first step.
   phys.resolveWreckContact(phys.crashImpact,.46);
   const hit=phys.crashImpact;
-  if(wreckage.breakUp(plane,phys,speed) && hit.gap<.15 && hit.type!=='water' && hit.source!=='obstacle'){
+  if(wreckage.breakUp(plane,phys,speed,null,remoteWreck) && hit.gap<.15 && hit.type!=='water' && hit.source!=='obstacle'){
     // A snagged wing pulls aft until the spar tears. Limit the impulse by
     // both the incoming normal load and the available sliding speed.
     const arm=hit.lever.clone().applyQuaternion(phys.quat.clone().invert());
@@ -635,15 +776,31 @@ function beginWreck() {
   }
   // Breakup removes parts without changing the remaining pose. Keep their
   // exact support points from the measurement immediately above.
-  phys.wreckContacts = measureContacts(plane,phys.wreckContacts);
+  if(!remoteWreck)phys.wreckContacts = measureContacts(plane,phys.wreckContacts);
+  else if(plane.wreckCore){
+    const core=plane.wreckCore;
+    if(!core.geometry.boundingBox)core.geometry.computeBoundingBox();
+    const box=core.geometry.boundingBox;
+    phys.wreckContacts=[];
+    for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z])
+      phys.wreckContacts.push(terrainProbe.set(x,y,z).applyMatrix4(core.matrix).toArray());
+  }else if(plane.breakawayParts){
+    // After losing a wing the original span cannot support the wreck.
+    phys.wreckContacts=supportHull(aircraftProbes(measureParts(plane)));
+  }
   input.throttle = 0;
-  sound.crash();
-  fx.impact(phys.crashImpact,Math.max(phys.crashImpact.normalSpeed,speed*.15));
+  if(!jump.active)sound.crash();
+  else sound.cue('boom',jump.pos.distanceTo(phys.pos));
+  fx.impact(phys.crashImpact,Math.max(phys.crashImpact.normalSpeed,speed*.15),remoteWreck);
 }
 function wreckImpact() {
   const thud = phys.justWreckHit;
   if (!thud) return;
   phys.justWreckHit = 0;
+  if(remoteWreck){
+    if(phys.crashImpact)fx.groundFire.impact(phys.crashImpact,thud*2,true);
+    return;
+  }
   if (wreckage.breakUp(plane,phys,phys.vel.length())) {
     phys.wreckContacts = measureContacts(plane);
     phys.wreckDriver?.begin(phys); // rebuild colliders only when a part actually separates
@@ -654,17 +811,47 @@ function wreckImpact() {
 
 function debrisEffects() {
   sound.debrisImpacts(wreckage.hits,camera);
-  for(const h of wreckage.hits)fx.touchdown(h.pos,h.type,h.mag,.9,true,true);
+  for(const h of wreckage.hits){
+    fx.groundFire.debris(h);
+    fx.touchdown(h.pos,h.type,h.mag,.9,true,true);
+  }
+}
+
+// Keep the centre of the debris field in view when the shell is gone.
+// Ignore parts lost in flight, and downweight single fast outliers.
+const wreckFocus=new THREE.Vector3(),wreckMean=new THREE.Vector3();
+let trackingDebris=false;
+function updateChase(dt){
+  if(jump.active||(paused&&drops?.following))return;
+  if(!plane.wreckCore||!phys.crashed){
+    trackingDebris=false;
+    chase.update(dt,phys,input);
+    return;
+  }
+  if(!trackingDebris){wreckFocus.copy(phys.pos);trackingDebris=true;}
+  if(!paused&&!chase.free){
+    wreckMean.set(0,0,0);
+    let total=0;
+    for(const part of wreckage.bodies){
+      if(part.age>phys.wreckAge+.25)continue;
+      const p=part.pivot.position;
+      const weight=Math.min(1.5,part.half.length())/(1+p.distanceToSquared(wreckFocus)/625);
+      wreckMean.addScaledVector(p,weight);total+=weight;
+    }
+    if(total>0)wreckFocus.lerp(wreckMean.divideScalar(total),1-Math.exp(-11*dt));
+  }
+  chase.update(dt,phys,input,wreckFocus);
 }
 
 window.__ff = {
-  phys, input, chase, reset, fx, trails, hud, sound, scene, camera, renderer, plane, world, wreckage, collisionWorld,
+  get wreckLOD(){return remoteWreck?'remote':'full';},
+  phys, input, chase, reset, fx, pulses, jump, drops, trails, hud, sound, scene, camera, renderer, plane, world, wreckage, collisionWorld,
   heightAt, surfaceAt, RUNWAYS, seed: terrainSeed, planeBlob,
   updatePlaneVisual, measureParts, measureContacts, setPaused,
   step(dt) {
     input.update(dt);
-    phys.wreckDriver?.prepare?.(phys);
-    const controls = { pitch: input.pitchSm, roll: input.rollSm, yaw: input.yawSm, throttle: input.throttle, brake: input.brake, overdrive: input.overdrive };
+    prepareCrash();
+    const controls = flightControls();
     // free cam and pause freeze the sim, as in the real loop. This has to be its OWN
     // branch: folding it into the `if (!phys.crashed)` condition drops the healthy
     // aeroplane into the else, which starts a wreck and drops it out of the sky.
@@ -677,14 +864,16 @@ window.__ff = {
     syncPlaneToPhysics();
     if (!chase.free && !paused) {
       updateWingFlex(dt);
-      updatePlaneVisual(plane, input, phys, dt);
-      if (wreckage.active) { wreckage.update(dt); debrisEffects(); }
+      updatePlaneVisual(plane, jump.active?abandoned:input, phys, dt);
+      if (wreckage.active) { wreckage.update(dt,jump.active?jump.pos:phys.pos); debrisEffects(); }
     }
-    chase.update(dt, phys, input);
+    updateChase(dt);
     if (!chase.free && !paused) trails.update(dt, phys);
     if (!chase.free && !paused) fx.update(dt, phys);
-    world.update(chase.free ? chase.camera.position : phys.pos, simTime += (!chase.free && !paused ? dt : 0),phys.wind);
-    hud.update(phys, input, dayNight.state);
+    if (!chase.free && !paused) updateFlightFX(dt);
+    if(paused&&jump.active)jump.frame(dt);
+    world.update(jump.active ? jump.pos : chase.free ? chase.camera.position : phys.pos, simTime += (!chase.free && !paused ? dt : 0),phys.wind);
+    if(!jump.active)hud.update(phys, input, dayNight.state);
   },
   render() { draw(); },
 };
@@ -699,12 +888,13 @@ let odWasOn = false;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
   input.update(dt);
-  phys.wreckDriver?.prepare?.(phys);
+  prepareCrash();
 
   // The free camera FREEZES the simulation. An inspection camera you have to chase a
   // moving aeroplane with is not an inspection camera, and leaving the aircraft flying
   // itself while you look elsewhere just means finding it crashed when you come back.
   const frozen = !readyFired || chase.free || paused;
+  if(frozen)sound.pulseTone(false);
   // world time only feeds animation — ground drift, scatter sway, water, runway lights —
   // and terrain streaming ignores it, so holding it still is safe and stops the sea too
   if (!frozen) simTime += dt;
@@ -715,7 +905,7 @@ renderer.setAnimationLoop(() => {
   // live, and shadows that lag those by a frame land in a different place from the
   // clouds casting them, which is the one failure mode that reads as a bug.
   if (volClouds) syncCloudShadow(volClouds);
-  const controls = { pitch: input.pitchSm, roll: input.rollSm, yaw: input.yawSm, throttle: input.throttle, brake: input.brake, overdrive: input.overdrive };
+  const controls = flightControls();
   // flightStep already subdivides to at most 1/120 s per collision sweep.
   if (!frozen && !phys.crashed) flightStep(dt, controls);
 
@@ -723,7 +913,7 @@ renderer.setAnimationLoop(() => {
 
   // OVERDRIVE announce, on the input's latch rather than the spooled value, so the message
   // lands the instant the engine takes it instead of part way up the ramp.
-  if (input._odOn !== odWasOn) {
+  if (!isFlyer && input._odOn !== odWasOn) {
     odWasOn = input._odOn;
     if (!frozen) hud.msg(odWasOn ? 'OVERDRIVE' : 'OVERDRIVE OFF', odWasOn ? 1400 : 900);
   }
@@ -741,10 +931,7 @@ renderer.setAnimationLoop(() => {
     const sink = phys.justTouchedDown;
     phys.justTouchedDown = null;
     sound.touchdown(sink);
-    // sized by what touches: the main gear, whose tyres measure 1.65 m either side of the
-    // centreline — or the belly at 0.68 m if the wheels are still up
-    fx.touchdown(phys.pos, phys.onRunwaySurface ? 'runway' : 'grass', sink,
-      phys.gearTransit > 0.5 ? (plane.groundContact.mainHalfTrack || 1.65) : 0.68);
+    fx.landing(phys,sink);
     hud.msg(landingReport(phys, sink), 3800);
   }
   if (frozen && phys.crashed) {
@@ -763,32 +950,35 @@ renderer.setAnimationLoop(() => {
     wreckImpact();
   }
 
-  sound.setBrake(input.brake);
+  sound.setBrake(input.brake&&!jump.active);
   syncPlaneToPhysics();
   // FROZEN STOPS EVERYTHING THAT MOVES ON ITS OWN, and no more than that. The camera and
   // the terrain streamer keep running below, because you still want to look around while
   // stopped — and in free flight the streamer is the only thing loading ground under you.
   if (!frozen) {
     updateWingFlex(dt);
-    updatePlaneVisual(plane, input, phys, dt);
+    updatePlaneVisual(plane, jump.active?abandoned:input, phys, dt);
     if (wreckage.active) {
       // after updatePlaneVisual: debris poses must win over control-surface writes
-      wreckage.update(dt);
+      wreckage.update(dt,jump.active?jump.pos:phys.pos);
       debrisEffects();
     }
   }
-  chase.update(dt, phys, input);
+  updateChase(dt);
   if (!frozen) {
     trails.update(dt, phys);
     fx.update(dt, phys);
+    updateFlightFX(dt);
   }
   // stream terrain around the CAMERA in free flight, or you fly a few km out and the
   // island stops loading under you
-  world.update(chase.free ? chase.camera.position : phys.pos, simTime,phys.wind);
+  if(paused&&jump.active)jump.frame(dt);
+  world.update(jump.active ? jump.pos : chase.free ? chase.camera.position : phys.pos, simTime,phys.wind);
   updatePlaneShadowCulling();
-  planeBlob.update(phys.pos, _maxVisAGL, phys.quat, phys.surfaces);
+  if(plane.wreckCore)planeBlob.mesh.visible=false;
+  else planeBlob.update(phys.pos, _maxVisAGL, phys.quat, phys.surfaces);
   sound.update(dt, phys);
-  hud.update(phys, input, dayNight.state);
+  if(!jump.active)hud.update(phys, input, dayNight.state);
   // the panel needs no per-frame tick: every control writes into the params object the
   // cloud pass already re-reads each frame
 

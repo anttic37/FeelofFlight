@@ -15,7 +15,7 @@ attribute float age;
 attribute float intensity;
 attribute vec3 dir;
 varying float vAlpha,vSide,vFade,vPhase;
-uniform float clock,spin;
+uniform float clock,spin,substep;
 void main() {
   vec3 wp = position;
   vec3 perp = cross(cameraPosition - wp, dir);
@@ -23,19 +23,23 @@ void main() {
   perp = pl > 1e-4 ? perp / pl : vec3(0.0, 1.0, 0.0);
   vSide=side;
   // Advect structure with the air parcel, with opposite swirl at each tip.
-  float born=clock-age*1.7;
-  float phase=born*8.6+age*4.4+spin*1.94+sin(born*4.1);
-  float breakup=smoothstep(.008,.22,age);
-  float curl=born*19.7+spin*2.35+age*7.+.75*sin(born*7.9);
+  // The head moves every frame. All other samples belong to the fixed clock.
+  float life=max(0.,age-substep);
+  float born=clock-life*1.7;
+  float phase=born*8.6+life*4.4+spin*1.94+sin(born*4.1);
+  float breakup=smoothstep(.008,.22,life);
+  float curl=born*19.7+spin*2.35+life*7.+.75*sin(born*7.9);
   vec3 lateral=cross(dir,vec3(0.,1.,0.));
-  wp+=breakup*spin*((.19*sin(curl)+.28*sin(phase))*lateral+
-    vec3(0.,.14*cos(curl)+.18*cos(phase*1.36),0.));
-  float width=mix(.075,1.04,sqrt(age))*(.61+.56*intensity);
+  vec3 up=cross(lateral,dir);
+  wp+=breakup*spin*((.17*sin(curl)+.28*sin(phase))*lateral+
+    up*(.14*cos(curl)+.18*cos(phase*1.36)));
+  float width=mix(.082,1.21,sqrt(life))*(.61+.56*intensity);
   width*=1.+breakup*(.24*cos(phase*2.)+.16*sin(phase*3.1));
   wp+=perp*(side*.5*width);
   vPhase=phase+.62*curl;
   vFade=breakup;
-  vAlpha=intensity*pow(1.-age,1.67)*(.62+.16*sin(curl)+.12*sin(phase*1.8));
+  vAlpha=intensity*pow(1.-life,1.76)*(.62+.16*sin(curl)+.12*sin(phase*1.8))
+    *smoothstep(.85,3.8,distance(cameraPosition,wp));
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`;
 
@@ -53,13 +57,15 @@ void main() {
   float core=exp(-thread*thread*19.);
   float veil=(1.-smoothstep(.0,1.,abs(vSide)))*(.6+.17*cos(vPhase+vSide*4.));
   float holes=mix(1.,.28+.72*smoothstep(-.8,.58,sin(vPhase*1.63)+.4*cos(vPhase*3.1)),vFade);
-  gl_FragColor=vec4(uTint*vec3(.87,.94,1.),vAlpha*holes*(core*.29+veil*.62));
+  float filament=vFade*exp(-52.*pow(abs(vSide-.55*cos(vPhase*1.4)),2.));
+  float feather=1.-smoothstep(.73,1.,abs(vSide));
+  gl_FragColor=vec4(uTint*vec3(.87,.94,1.),vAlpha*holes*feather*(core*.32+veil*.57+filament*.19));
 }`;
 
 function getRibbonMat(spin) {
     return new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG,
-      uniforms: { spin:{value:spin},clock:{value:0},uTint: { value: SURFACE_TINT } },
+      uniforms: { spin:{value:spin},clock:{value:0},substep:{value:0},uTint: { value: SURFACE_TINT } },
       // Depth is off entirely. depthWrite must stay off or the ribbon occludes
       // ITSELF — a faint near segment writes depth and rejects the bright far
       // segments behind it, and the strip folds over itself constantly in a turn
@@ -153,13 +159,15 @@ class Ribbon {
       c[5]=c[2]+(p.z-c[2])*t+wz*this.phase;
       w[1]=w[0]+(val-w[0])*t;
     }
+    this.mesh.material.uniforms.substep.value=(STEP-this.phase)/((N-1)*STEP);
     c[0]=p.x;c[1]=p.y;c[2]=p.z;w[0]=val;
     const pos = this.posA.array, dir = this.dirA.array, inten = this.intA.array;
     let dx = 0, dy = 0, dz = 1; // carried into degenerate (stationary) segments
     for (let i = 0; i < N; i++) {
       const ci = i * 3, vi = i * 6;
       const j = i < N - 1 ? ci + 3 : ci;
-      const ex = c[ci] - c[j], ey = c[ci + 1] - c[j + 1], ez = c[ci + 2] - c[j + 2];
+      const a = i ? ci-3 : ci;
+      const ex = c[a] - c[j], ey = c[a+1] - c[j+1], ez = c[a+2] - c[j+2];
       const len = Math.sqrt(ex * ex + ey * ey + ez * ez);
       if (len > 1e-5) { dx = ex / len; dy = ey / len; dz = ez / len; }
       pos[vi] = pos[vi + 3] = c[ci];
@@ -200,13 +208,21 @@ export class WingTrails {
   update(dt, phys) {
     if(dt<=0)return;
     if(phys.crashed){
-      if(!this.wasCrashed)this.crashStrength=Math.max(.55,this.smoothed);
+      if(!this.wasCrashed)this.crashStrength=this.smoothed;
       this.wasCrashed=true;
       for(const [tip,ribbon] of [[this.tipL,this.l],[this.tipR,this.r]]){
         const body=tip.crashBody,speed=body?body.vel.length():phys.speed;
-        const fade=Math.exp(-Math.max(0,phys.wreckAge||0)/1.1);
-        const strength=body?.asleep?0:this.crashStrength*THREE.MathUtils.smoothstep(speed,8,45)*fade;
-        ribbon.push(tip.getWorldPosition(this._p),strength,dt,phys.wind);
+        const fade=Math.exp(-Math.max(0,phys.wreckAge||0)/.53);
+        // Let existing condensation dissipate. A tumbling tip can only shed
+        // a short new thread while clear of the surface.
+        tip.getWorldPosition(this._p);
+        let strength=0;
+        if(!body?.asleep && speed>12 && fade>.01){
+          const gap=this._p.y-Math.max(0,phys.surfaceAt(this._p.x,this._p.z).h);
+          strength=Math.max(body?.28:0,this.crashStrength)*THREE.MathUtils.smoothstep(speed,12,52)
+            *THREE.MathUtils.smoothstep(gap,.35,3.8)*fade;
+        }
+        ribbon.push(this._p,strength,dt,phys.wind);
       }
       return;
     }
@@ -225,8 +241,9 @@ export class WingTrails {
       const side=ribbon===this.l?-1:1;
       const clock=ribbon.mesh.material.uniforms.clock.value+dt;
       const pulses=.93+.085*Math.sin(7.46*clock+side*1.2)+.066*Math.cos(13.45*clock+side*3.7);
+      const attached=side<0?phys.surfaces.wingPort:phys.surfaces.wingStarboard;
       const strength=body?(body.asleep?0:.55*THREE.MathUtils.smoothstep(body.vel.length(),8,45)*Math.exp(-body.age/1.1))
-        :Math.min(1,this.smoothed*pulses*(1-side*bias));
+        :attached?Math.min(1,this.smoothed*pulses*(1-side*bias)):0;
       ribbon.push(tip.getWorldPosition(this._p),strength,dt,phys.wind);
     }
   }

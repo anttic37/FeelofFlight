@@ -25,7 +25,7 @@ import { SUN_DIR } from './atmosphere.js';
 const SPAN = 11.3;      // P-51D wingspan, m
 const LENGTH = 9.8;     // nose to tail, m
 
-function silhouetteTexture(mask = 15) {
+function silhouetteTexture(mask = 15, jet = false,flyer=false,heavy=false) {
   const S = 256;
   const cv = document.createElement('canvas');
   cv.width = cv.height = S;
@@ -39,16 +39,36 @@ function silhouetteTexture(mask = 15) {
   const poly = (pts) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill(); };
   // fuselage: a long lozenge, nose at -4.9, tail at +4.9, widest at the wing root
   ctx.beginPath();
-  ctx.ellipse(0, 0.3, 0.62, 4.9, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, flyer ? 0 : .3, flyer ? .48 : .62, flyer?1.12:4.9, 0, 0, Math.PI * 2);
   ctx.fill();
   // wing: laminar-flow planform, straight-ish leading edge, tapered, slight sweep
   for (const side of [-1,1]) {
+    if(flyer){
+      if(mask & (side<0?1:2))ctx.fillRect(0,-.91,side*(side<0?5.59:5.68),1.82);
+      ctx.fillRect(side*.63-.055,-2.81,.11,3.83);
+      if(mask & (side<0?4:8))ctx.fillRect(0,-3.08,side*1.7,.56);
+      poly([[side*.69,.8],[side*.21,2.2],[side*.11,2.2],[side*.58,.8]]);
+      ctx.fillRect(side*.165-.05,2.18,.1,.61);
+      continue;
+    }
+    if(heavy){
+      if(mask & (side<0?1:2)){
+        poly([[0,-1.56],[side*5.5,-.35],[side*5.55,.29],[0,.6]]);
+        for(const x of [1.32,2.59])ctx.fillRect(side*x-.29,-1.97+x*.28,.58,1.56);
+      }
+      continue;
+    }
+    if(jet){
+      ctx.fillRect(side*1.24-.67,.62,1.34,2.52);
+      if(mask & (side < 0 ? 1 : 2))poly([[0,-1.06],[side*5.65,-.42],[side*5.65,1.43],[0,1.5]]);
+      continue;
+    }
     if (mask & (side < 0 ? 1 : 2))
       poly([[0,-.75],[side*.7,-.75],[side*5.65,.35],[side*5.65,1.05],[side*.7,1.75],[0,1.75]]);
   }
   // horizontal stabiliser
   for (const side of [-1,1]) {
-    if (mask & (side < 0 ? 4 : 8))
+    if (!flyer && mask & (side < 0 ? 4 : 8))
       poly([[0,3.4],[side*.4,3.4],[side*2.15,3.85],[side*2.15,4.25],[side*.4,4.7],[0,4.7]]);
   }
   // soften the edge: a real shadow from altitude has a penumbra long before this texture
@@ -96,9 +116,10 @@ export function groundHitAlongSun(pos, heightAt, out) {
   return t;
 }
 
-export function createPlaneBlob(scene, heightAt) {
+export function createPlaneBlob(scene, heightAt, jet=false,flyer=false,heavy=false) {
+  const size=heavy ? 2.8 : jet ? 1.56 : flyer?1.09:1;
   const mat = new THREE.MeshBasicMaterial({
-    map: silhouetteTexture(), color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
+    map: silhouetteTexture(15,jet,flyer,heavy), color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
   });
   // unit quad in XZ: local +x = canvas right, local +z = canvas DOWN (tail); nose is -z
@@ -131,8 +152,9 @@ export function createPlaneBlob(scene, heightAt) {
       * THREE.MathUtils.smoothstep(sunUp, 0.02, 0.12);
     if (k <= 0.002) { mesh.visible = false; return; }
     const mask = surfaces ? surfaces.wingPort | surfaces.wingStarboard<<1 |
-      surfaces.stabilizerPort<<2 | surfaces.stabilizerStarboard<<3 : 15;
-    if (!silhouettes.has(mask)) silhouettes.set(mask, silhouetteTexture(mask));
+      (flyer?surfaces.elevatorPort:surfaces.stabilizerPort)<<2 |
+      (flyer?surfaces.elevatorStarboard:surfaces.stabilizerStarboard)<<3 : 15;
+    if (!silhouettes.has(mask)) silhouettes.set(mask, silhouetteTexture(mask,jet,flyer,heavy));
     mat.map = silhouettes.get(mask);
     mesh.visible = true;
     mat.opacity = 0.6 * k;
@@ -146,8 +168,8 @@ export function createPlaneBlob(scene, heightAt) {
     const grow = 1 + agl * 0.00045;
     _right.set(1, 0, 0).applyQuaternion(quat);
     _fwd.set(0, 0, -1).applyQuaternion(quat);
-    shadowOf(_right, _x).multiplyScalar(SPAN * grow);
-    shadowOf(_fwd, _z).multiplyScalar(-LENGTH * grow);   // local +z is the tail, forward is -z
+    shadowOf(_right, _x).multiplyScalar(SPAN * grow * size);
+    shadowOf(_fwd, _z).multiplyScalar(-LENGTH * grow * size);   // local +z is the tail, forward is -z
     // guard the degenerate case of a vertical wing at a horizon sun: never let an axis vanish
     if (_x.lengthSq() < 1) _x.set(SPAN * 0.3, 0, 0);
     if (_z.lengthSq() < 1) _z.set(0, 0, LENGTH * 0.3);

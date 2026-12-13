@@ -1,25 +1,22 @@
 import * as THREE from 'three';
+import {addNear} from './near-air.js';
+import {clearWaterFX,advanceWaterFX,strikeWater} from './water-disturbance.js';
 import { createCrashFX } from './crashfx.js';
+import { createGroundFire } from './ground-fire.js';
 import { SURFACE_TINT } from './atmosphere.js';
 
 // Pooled ground-contact puffs: touchdown bursts + rolling dust. Normal
 // blending (smoke/dust must read solid, not glowy), soft radial canvas
 // sprite, fixed pool recycled round-robin — zero allocation at runtime.
 
-// 120 was sized for ground contact alone. Exhaust runs ~60 puffs/s for about a second, so
-// on the deck in overdrive it would evict the wash and dust it shares the pool with — the
-// recycling is round-robin, and the newest spawn always wins.
-const POOL = 200;
-// Flame gets its own pool rather than sharing: it is additive where the smoke is not, and
-// at ~46/s it would otherwise evict the smoke and dust from the shared round-robin.
-const FLAME_POOL = 40;
-const COL_FLAME = new THREE.Color(1.0, 0.42, 0.10);
+const POOL = 200, FLAME_POOL = 40;
+const COL_FLAME = new THREE.Color(1.0, 0.61, 0.19);
 const COL_SMOKE = new THREE.Color(0xd3d3cd); // grey-white, runway
 const COL_DUST = new THREE.Color(0xb29062);  // sandy-brown, grass
 const COL_SPRAY = new THREE.Color(0xe4f1f4); // pale, water
 const COL_EXHAUST = new THREE.Color(0x4a4844); // dark, oily — engine smoke, not dust
 
-function makePuffTexture() {
+function makePuffTexture(exhaust=false) {
   const c=document.createElement('canvas');
   c.width=c.height=128;
   const g=c.getContext('2d');
@@ -37,9 +34,12 @@ function makePuffTexture() {
   const pixels=g.getImageData(0,0,128,128);
   for(let y=0;y<128;y++)for(let x=0;x<128;x++){
     const i=4*(y*128+x)+3,d=Math.hypot(x-64,y-64)/64;
-    const folds=.73+.15*Math.sin(.28*x+Math.sin(y*.34)*2)*Math.cos(.22*y)
-      +.09*Math.sin(.72*y+.3*x)*Math.cos(.62*x);
-    pixels.data[i]*=folds*Math.exp(-d*d*3.4);
+    const swirl=Math.sin(.14*x+.65*Math.sin(y*.36))*Math.cos(.12*y+1.6*Math.cos(.18*x));
+    const folds=.54+.31*swirl+.24*Math.sin(.28*x+Math.sin(y*.34)*2)*Math.cos(.22*y)
+      +.15*Math.sin(.72*y+.3*x)*Math.cos(.62*x);
+    pixels.data[i]=exhaust
+      ? 240*(.83+.28*folds)*Math.exp(-d*d*4.7)*(1-Math.min(d,1)**4)
+      : pixels.data[i]*folds*Math.exp(-d*d*2.65);
   }
   g.putImageData(pixels,0,0);
   return new THREE.CanvasTexture(c);
@@ -47,7 +47,7 @@ function makePuffTexture() {
 
 // A compact stream of billboards for each blend mode. World-space centres
 // keep fog correct and the camera-facing corners are expanded in view space.
-function puffBatch(group,tex,size,additive){
+function puffBatch(group,tex,size,additive,exhaust=false){
   const geo=new THREE.InstancedBufferGeometry();
   const quad=new THREE.PlaneGeometry(1,1);
   geo.setIndex(quad.index);
@@ -57,48 +57,166 @@ function puffBatch(group,tex,size,additive){
     geo.setAttribute(name,attr.setUsage(THREE.DynamicDrawUsage));
     return attr;
   };
-  const centre=stream('aCentre',3),scale=stream('aSize',2),rgba=stream('aTint',4);
+  const centre=stream('aCentre',3),scale=stream('aSize',2),rgba=stream('aTint',4),motion=stream('aMotion',3);
   const mat=new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,
     blending:additive?THREE.AdditiveBlending:THREE.NormalBlending,toneMapped:!additive});
   mat.onBeforeCompile=shader=>{
-    shader.vertexShader='attribute vec3 aCentre; attribute vec2 aSize; attribute vec4 aTint; varying vec4 vTint;\n'+shader.vertexShader
+    shader.vertexShader='attribute vec3 aCentre; attribute vec3 aMotion; attribute vec2 aSize; attribute vec4 aTint; varying vec4 vTint;\n'+shader.vertexShader
       .replace('#include <project_vertex>',`
         vec4 mvPosition=modelViewMatrix*vec4(aCentre,1.);
-        mvPosition.xy+=mat2(aSize.x,aSize.y,-aSize.y,aSize.x)*position.xy;
+        vec2 axis=(mat3(modelViewMatrix)*aMotion).xy;
+        float len=length(axis);
+        vec2 stretch=axis/max(len,.0001);
+        vec2 offset=mat2(aSize.x,aSize.y,-aSize.y,aSize.x)*position.xy;
+        offset+=stretch*dot(offset,stretch)*min(1.85,len);
+        mvPosition.xy+=offset;
         gl_Position=projectionMatrix*mvPosition;
-        vTint=aTint;`);
+        vTint=aTint;
+        vTint.a*=smoothstep(.15,.55+length(aSize)*.5,-mvPosition.z);
+        ${exhaust?'vTint.a*=1.-smoothstep(100.,310.,length(mvPosition.xyz));':''}`);
     shader.fragmentShader='varying vec4 vTint;\n'+shader.fragmentShader
       .replace('#include <color_fragment>','diffuseColor*=vTint;');
   };
+  mat.customProgramCacheKey=()=>exhaust?'engine-puff-1':'contact-puff-1';
   const mesh=new THREE.Mesh(geo,mat);
   mesh.name=additive?'Exhaust flames':'Dust, smoke and spray';
   mesh.frustumCulled=false;mesh.visible=false;mesh.renderOrder=additive?6:5;group.add(mesh);
   const pool=Array.from({length:size},()=>({visible:false,position:new THREE.Vector3(),
-    scale:new THREE.Vector3(),material:{rotation:0,opacity:0,color:additive?COL_FLAME:new THREE.Color()}}));
-  function upload(){
+    scale:new THREE.Vector3(),material:{rotation:0,opacity:0,color:new THREE.Color()}}));
+  function upload(velocities,ballistic,flow){
     let n=0;
-    for(const s of pool)if(s.visible){
+    for(let i=0;i<pool.length;i++){
+      const s=pool[i];
+      if(!s.visible)continue;
+      const stretch=flow ? .046 : additive ? .034 : ballistic[i] ? .067 : .023;
+      motion.setXYZ(n,(velocities[3*i]-(flow?.x||0))*stretch,
+        (velocities[3*i+1]-(flow?.y||0))*stretch,(velocities[3*i+2]-(flow?.z||0))*stretch);
       const p=s.position,{rotation:a,color:c,opacity:o}=s.material;
       centre.setXYZ(n,p.x,p.y,p.z);scale.setXY(n,s.scale.x*Math.cos(a),s.scale.x*Math.sin(a));
       rgba.setXYZW(n++,c.r,c.g,c.b,o);
     }
     mesh.visible=n>0;geo.instanceCount=n;
-    if(n)centre.needsUpdate=scale.needsUpdate=rgba.needsUpdate=true;
+    if(n)centre.needsUpdate=scale.needsUpdate=rgba.needsUpdate=motion.needsUpdate=true;
   }
-  return {pool,upload};
+  return {pool,upload,mesh};
 }
 
-export function createFX(scene) {
+// Exhaust has its own budget so a low pass never evicts the ground spray.
+function engineWake(group){
+  const count=152,batch=puffBatch(group,makePuffTexture(true),count,false,true);
+  batch.mesh.name='Engine wake';
+  addNear(group,batch.mesh);
+  const velocity=new Float32Array(count*3);
+  const radial=new THREE.Color(0x363739),turbine=new THREE.Color(0x47515b);
+  let next=0,active=false;
+  function emit(p,v,lag,load,jet,scale=1){
+    active=true;
+    const i=next;
+    next=(next+1)%count;
+    const s=batch.pool[i];
+    s.visible=true;s.position.copy(p);
+    s.age=lag;s.life=(jet?.45:.54)*Math.sqrt(scale)+Math.min(1,load)*.27;
+    s.opacity=load*(jet?.37:.56);
+    s.initial=(jet?1.64:1.04)*scale;s.growth=(jet?4.55:3.85)*(.9+.2*Math.random())*scale;
+    s.material.color.copy(jet?turbine:radial).multiply(SURFACE_TINT);
+    s.material.rotation=Math.random()*6.28;
+    v.toArray(velocity,i*3);
+  }
+  function update(dt,phys){
+    if(!active)return;
+    const loss=Math.exp(-dt*1.76);
+    for(let i=0;i<count;i++){
+      const s=batch.pool[i];
+      if(!s.visible)continue;
+      s.age+=dt;
+      if(s.age>=s.life){s.visible=false;continue;}
+      const j=i*3,u=s.age/s.life;
+      s.position.x+=velocity[j]*dt;s.position.y+=velocity[j+1]*dt;s.position.z+=velocity[j+2]*dt;
+      velocity[j]=velocity[j]*loss+(phys.wind?.x||0)*(1-loss);
+      velocity[j+1]=velocity[j+1]*loss+dt*1.35;
+      velocity[j+2]=velocity[j+2]*loss+(phys.wind?.z||0)*(1-loss);
+      s.scale.x=s.initial+s.growth*u;
+      s.material.rotation+=dt*(i%2?.91:-.86);
+      s.material.opacity=s.opacity*(1-u)**1.24;
+    }
+    batch.upload(velocity,null,phys.vel);
+    active=batch.mesh.visible;
+  }
+  function reset(){
+    for(const s of batch.pool)s.visible=false;
+    batch.mesh.visible=active=false;next=0;
+  }
+  return {emit,update,reset};
+}
+
+// A single instanced exposure for all hubs. The actual blades stay in
+// the aircraft rig and the blurred sweep never enters collision geometry.
+function propBlur(group,hubs,plane){
+  const flyer=!!plane.props,blades=flyer?2:plane.engines?3:4;
+  const radius=flyer?1.295:plane.engines?1.835:1.702;
+  const c=document.createElement('canvas');c.width=c.height=256;
+  const ctx=c.getContext('2d'),im=ctx.createImageData(256,256);
+  const tint=flyer?[102,67,37]:[23,29,39],tips=[211,161,72];
+  for(let i=0;i<256*256;i++){
+    const x=(i%256-127.5)/128,y=((i>>8)-127.5)/128,r=Math.hypot(x,y);
+    if(r>1)continue;
+    const phase=blades*(Math.atan2(y,x)-.11*r);
+    const sweep=Math.pow(.5+.5*Math.cos(phase),2);
+    const edge=flyer?0:THREE.MathUtils.smoothstep(r,.92,.975)*(.45+.55*sweep);
+    for(let n=0;n<3;n++)im.data[i*4+n]=tint[n]*(1-edge)+tips[n]*edge;
+    im.data[i*4+3]=(29+116*sweep)*THREE.MathUtils.smoothstep(r,.13,.34)
+      *(1-THREE.MathUtils.smoothstep(r,.936,1));
+  }
+  ctx.putImageData(im,0,0);
+  const map=new THREE.CanvasTexture(c);map.colorSpace=THREE.SRGBColorSpace;
+  const mat=new THREE.MeshBasicMaterial({map,transparent:true,side:THREE.DoubleSide,
+    forceSinglePass:true,depthWrite:false});
+  const disks=new THREE.InstancedMesh(new THREE.PlaneGeometry(radius*2,radius*2),mat,hubs.length);
+  disks.name='Propeller exposure';disks.visible=false;disks.frustumCulled=false;
+  addNear(group,disks);
+  const transform=new THREE.Matrix4();
+  return (phys,power)=>{
+    disks.visible=false;
+    if(!phys||phys.crashed||!plane.group.visible)return;
+    mat.opacity=flyer?.43*phys.flyerRPM/1020:.69*THREE.MathUtils.smoothstep(power,.08,.92);
+    if(mat.opacity<.01)return;
+    let count=0;
+    for(const hub of hubs){
+      let root=hub;
+      while(root&&root!==plane.group&&root.visible)root=root.parent;
+      if(root!==plane.group)continue;
+      hub.updateWorldMatrix(true,false);
+      transform.copy(hub.matrixWorld);
+      disks.setMatrixAt(count++,transform);
+    }
+    disks.count=count;disks.visible=count>0;disks.instanceMatrix.needsUpdate=true;
+  };
+}
+
+export function createFX(scene,plane) {
   const crashFX = createCrashFX(scene);
   const tex = makePuffTexture();
   const group = new THREE.Group();
   scene.add(group);
 
   const mist=puffBatch(group,tex,POOL,false),fire=puffBatch(group,tex,FLAME_POOL,true);
+  const wake=engineWake(group);
+  const hubs=plane.engines?.map(e=>e.prop)??plane.props??(plane.propeller?[plane.propeller]:[]);
+  const rotors=hubs.length?propBlur(group,hubs,plane):null;
+  let power=null;
   const sprites=mist.pool;
   const gravity=new Float32Array(POOL);
   const powder=new THREE.Color(0xe4e9ef),splinters=new THREE.Color(0x9f8964);
-  let smokeTime=0,smokeAcc=0;
+  let mistActive=false,flameActive=false;
+  const rise=new Float32Array(POOL);
+  const soot=new THREE.Color(0x272527);
+  const groundFire=createGroundFire(scene,(s,h,heat)=>{
+    const j=cursor;
+    spawn(s.x+(Math.random()-.5)*h*.34,s.y+h*.48,s.z+(Math.random()-.5)*h*.34,
+      Math.random()<.66?soot:COL_EXHAUST,1.24*heat,1.6+h*.55,8+Math.random()*7,4+Math.random()*2,
+      Math.random()*2-1,4+Math.random()*2,Math.random()*2-1);
+    rise[j]=2.6+Math.random()*1.9;
+  });
   const age = new Float32Array(POOL);
   const life = new Float32Array(POOL); // -1 = free slot
   const vel = new Float32Array(POOL * 3);
@@ -127,6 +245,7 @@ export function createFX(scene) {
 
   function spawnFlame(x, y, z, opac, size0, size1, dur, vx, vy, vz) {
     const i = flCursor;
+    flameActive=true;
     flCursor = (flCursor + 1) % FLAME_POOL;
     const s = flames[i];
     s.position.set(x, y, z);
@@ -145,6 +264,8 @@ export function createFX(scene) {
 
   function spawn(x, y, z, color, opac, size0, size1, dur, vx, vy, vz) {
     const i = cursor;
+    mistActive=true;
+    rise[i]=0;
     cursor = (cursor + 1) % POOL; // steal oldest slot when the pool is full
     const s = sprites[i];
     s.position.set(x, y, z);
@@ -164,26 +285,51 @@ export function createFX(scene) {
     vel[i * 3 + 2] = vz;
   }
 
-  // A DUST RING, NOT A CLOUD ON THE CAMERA. This used to spawn inside a 2 m radius of the
-  // aeroplane's own centre, at up to 7 m across and 0.8 opacity — 18 of them, on top of an
-  // 8 m airframe, so the thing you crashed vanished behind its own dust at the one moment
-  // you want to watch it. Real impact dust is thrown OUT from the contact and hangs low; the
-  // hole in the middle is what lets you see the wreck. So: spawn on a ring that starts
-  // outside the wingspan, keep it at ground level rather than at the fuselage, and throw it
-  // outward rather than up.
-  // THE BURST IS SIZED BY WHAT ACTUALLY TOUCHES THE GROUND. `rad` is the half-width of the
-  // contact, in metres, and every term below is derived from it.
-  //
-  // It used to be a fixed 6-11 m ring with puffs up to 6 m across, on the reasoning that it
-  // should clear "the 10.7 m wingspan". Two things were wrong with that. The wingspan is not
-  // what touches: on a landing it is the main gear, whose tyres are 1.65 m either side of the
-  // centreline, so the dust appeared in a ring four to seven times wider than the thing making
-  // it. And in a CRASH the wings are already gone — wreckage.js shears them at 15 m/s — so the
-  // body throwing the dust is 0.68 m wide and the ring was up to sixteen times too big. Either
-  // way the effect had no visible relationship to the aeroplane, which is exactly how it read.
-  //
-  // The small constants that survive are there so a narrow contact still makes a plume rather
-  // than a point: dust spreads wider than the object dragging through it, just not by 16x.
+  // Wheel effects use the same measured tire bottoms as the landing solver.
+  const wheels=[plane.groundContact.mainPort,plane.groundContact.mainStarboard];
+  const wheelPos=new THREE.Vector3(),jet=new THREE.Vector3();
+  const outlets=plane.exhaustPorts;
+  let exhaustIndex=0,rollingSide=0,jetMist=0;
+  function wheel(phys,side,sink,rolling){
+    if(phys.gearTransit<.9 || !phys.surfaces[side?'wingStarboard':'wingPort'])return;
+    wheelPos.fromArray(wheels[side]).applyQuaternion(phys.quat).add(phys.pos);
+    const surface=phys.surfaceAt(wheelPos.x,wheelPos.z);
+    if(wheelPos.y-surface.h>.48||surface.type==='water')return;
+    const paved=surface.type==='runway',snow=!paved&&surface.h>660;
+    const tint=paved?COL_SMOKE:snow?powder:COL_DUST;
+    const k=Math.min(1,.17+Math.max(0,sink)*.14);
+    const speed=Math.min(1,phys.speed/45);
+    const n=rolling?1:Math.round(3+5*k);
+    for(let i=0;i<n;i++){
+      const sideSpeed=(side?1:-1)*(.5+Math.random()*1.7);
+      const carry=.05+Math.random()*.21;
+      const stretch=i*.004;
+      spawn(wheelPos.x-phys.vel.x*stretch,surface.h+.13,wheelPos.z-phys.vel.z*stretch,tint,
+        rolling?(paved?.065:.33)*speed:(.23+.46*k)*speed,
+        .49+.43*Math.random(),(paved?2.45:3.35)*(.85+k*.68),.53+Math.random()*.55+k*.43,
+        phys.vel.x*carry+sideSpeed*phys.vel.z/Math.max(1,phys.speed),
+        .56+Math.random()*(.56+k*1.35),phys.vel.z*carry-sideSpeed*phys.vel.x/Math.max(1,phys.speed));
+    }
+  }
+  function landing(phys,sink){
+    wheel(phys,0,sink,false);
+    wheel(phys,1,sink,false);
+  }
+
+  function exhaust(phys,flame,lag,dt,strength){
+    if(!outlets.length)return;
+    const origin=outlets[exhaustIndex++%outlets.length];
+    p.copy(origin.lip).applyQuaternion(phys.quat).add(phys.pos);
+    // Backdate within the frame so a long frame doesn't stack all pulses.
+    jet.copy(origin.axis).applyQuaternion(phys.quat).multiplyScalar(flame?6+Math.random()*6:4);
+    jet.addScaledVector(phys.vel,flame?1:.87);
+    p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
+    const od=phys.overdrive;
+    if(flame)spawnFlame(p.x,p.y,p.z,(.56+Math.random()*.42)*od,.23,.49+Math.random()*.32,
+      .054+Math.random()*.055,jet.x,jet.y,jet.z);
+    else wake.emit(p,jet,lag-dt,strength,false,.43);
+  }
+
   function touchdown(pos, groundType, sink, rad = 1.6, atSurface=false, fragment=false) {
     const k = Math.min(1, Math.max(0, sink) / 6); // 6 m/s sink = max drama
     const color=groundType==='grass'?(pos.y>660?powder:COL_DUST):
@@ -207,14 +353,18 @@ export function createFX(scene) {
   }
 
   function update(dt, phys) {
-    crashFX.update(dt, phys);
+    if(!(dt>0))return;
+    crashFX.update(dt, phys, groundFire);
+    advanceWaterFX(dt,phys);
     // LOW PASS WASH: propwash and wingtip vortices scuff the surface when you
     // scream past a few metres up. Nothing sells "fast and low" like the ground
     // reacting to you — emitted behind and below, so it streams away astern.
-    if (!phys.grounded && !phys.crashed && phys.speed > 28) {
+    const minWash=phys.isFlyer?8:28;
+    if (!phys.grounded && !phys.crashed && phys.speed > minWash) {
       const agl = phys.altitude;
       if (agl < 18) {
-        const k = (1 - agl / 18) * Math.min(1, (phys.speed - 28) / 40);
+        const k = phys.isFlyer ? .46*Math.max(0,1-agl/4)*phys.throttle :
+          Math.min(1,1 - agl / 18) * Math.min(1, (phys.speed - 28) / 40);
         washAcc += dt * k * 34;
         while (washAcc >= 1) {
           washAcc -= 1;
@@ -223,103 +373,106 @@ export function createFX(scene) {
           const speed=Math.max(1,Math.hypot(phys.vel.x,phys.vel.z));
           const fx=phys.vel.x/speed,fz=phys.vel.z/speed;
           const back=5+Math.random()*12,side=Math.random()<.5?-1:1;
-          const offset=side*(1.3+Math.random()*3.8);
+          const offset=side*(2.3+back*.105+Math.random()*1.25);
           const bx=phys.pos.x-fx*back+fz*offset,bz=phys.pos.z-fz*back-fx*offset;
           const s=phys.surfaceAt(bx,bz),water=s.type==='water',paved=s.type==='runway';
           const snow=!water&&!paved&&s.h>660;
           const spread=side*(1.8+Math.random()*2.9);
-          const alpha=water?.79:paved?.13:snow?.67:.51;
+          const alpha=water?.47:paved?.065:snow?.69:.46;
+          if(water&&agl>11)continue;
           spawn(bx,Math.max(0,s.h)+.32+Math.random()*.42,bz,
             water?COL_SPRAY:paved?COL_SMOKE:snow?powder:COL_DUST,
-            alpha*k,1.55+Math.random(),7+Math.random()*4,.8+Math.random()*.66,
+            alpha*k*(water?Math.min(1,(11-agl)/4):1),1.55+Math.random(),6+Math.random()*4,.8+Math.random()*.66,
             spread*fz-fx, (water?2.3:1.2)+Math.random(), -spread*fx-fz);
         }
       } else washAcc = 0;
     } else washAcc = 0;
 
-    // EXHAUST SMOKE while the engine is being forced past its stop. Spawned at the stacks
-    // and given the aircraft's own velocity minus a bit, so it falls astern instead of
-    // hanging in the air where it was born — at 90 m/s a puff with no inherited velocity is
-    // a stationary blob the aeroplane visibly flies away from.
-    const od = phys.overdrive || 0;
-    if (od > 0.05 && !phys.crashed) {
-      // THIN. Both numbers matter and only one of them is obvious: at 60 puffs a second with
-      // a one second life there are ~60 alive at once, all stacked along the same line
-      // astern — which is exactly where the chase camera sits. Twenty overlapping puffs at
-      // 0.5 alpha each are effectively opaque however "light" any single one looks, so the
-      // rate had to come down with the opacity or it stays a wall you fly inside.
-      odAcc += dt * od * 22;
-      while (odAcc >= 1) {
-        odAcc -= 1;
-        // the stacks sit just behind and below the cowling, both sides
-        const back = 2.4 + Math.random() * 1.2;
-        const side = (Math.random() < 0.5 ? -1 : 1) * 0.7;
-        p.set(side, -0.25, back).applyQuaternion(phys.quat).add(phys.pos);
-        spawn(
-          p.x, p.y, p.z,
-          COL_EXHAUST,
-          0.075 * od,
-          0.4 + Math.random() * 0.3, 3.2 + Math.random() * 1.8,
-          0.7 + Math.random() * 0.4,
-          phys.vel.x * 0.72 + (Math.random() - 0.5) * 2,
-          phys.vel.y * 0.72 + 0.6 + Math.random(),
-          phys.vel.z * 0.72 + (Math.random() - 0.5) * 2,
-        );
-      }
-
-      // FLAME at the stacks. Additive and very short-lived, so it reads as light coming off
-      // the aeroplane rather than as more matter hanging behind it — which is the whole
-      // reason it lives in its own pool instead of the smoke's: additive stacked on additive
-      // brightens, it never occludes, so it can be dense without costing visibility.
-      flAcc += dt * od * 46;
-      while (flAcc >= 1) {
-        flAcc -= 1;
-        const side = (Math.random() < 0.5 ? -1 : 1) * (0.62 + Math.random() * 0.14);
-        p.set(side, -0.22, 2.5 + Math.random() * 0.5).applyQuaternion(phys.quat).add(phys.pos);
-        spawnFlame(
-          p.x, p.y, p.z,
-          0.55 + Math.random() * 0.45,
-          0.28 + Math.random() * 0.22, 0.75 + Math.random() * 0.4,
-          0.10 + Math.random() * 0.09,
-          phys.vel.x, phys.vel.y, phys.vel.z,
-        );
-      }
-    } else { odAcc = 0; flAcc = 0; }
-
-    if(smokeTime>0 && phys.crashed){
-      smokeTime=Math.max(0,smokeTime-dt);
-      smokeAcc+=dt*8;
-      while(smokeAcc>=1){
-        smokeAcc--;
-        const s=phys.surfaceAt(phys.pos.x,phys.pos.z);
-        if(s.type==='water'){smokeTime=0;break;}
-        spawn(phys.pos.x,phys.pos.y+.56,phys.pos.z,COL_EXHAUST,.34*Math.min(1,smokeTime),
-          .6,4.7,2.1,1.1+Math.random(),2.3+Math.random(),-.5);
+    const od=phys.overdrive||0;
+    const demand=phys.crashed?0:phys.throttle||0;
+    power=power===null?demand:THREE.MathUtils.damp(power,demand,3,dt);
+    rotors?.(phys,power);
+    const surge=Math.min(1,Math.abs(demand-power)*4);
+    if(phys.isFlyer&&phys.flyerRPM&&!phys.crashed){
+      const rate=phys.flyerRPM/48;
+      jetMist+=dt*rate;
+      while(jetMist>=1){
+        jetMist--;
+        const lag=jetMist/rate,port=exhaustIndex++%4;
+        p.set(.59,-.41,-.295+.186*port).applyQuaternion(phys.quat).add(phys.pos);
+        jet.set(.51,1.12+.32*Math.sin(phys.time*18),2.7+power).applyQuaternion(phys.quat).addScaledVector(phys.vel,.57);
+        p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
+        wake.emit(p,jet,lag-dt,.19+.26*power+.28*surge,false,.235);
       }
     }
+    if(phys.isHeavy&&!phys.crashed){
+      jetMist+=dt*44;
+      while(jetMist>=1){
+        jetMist--;
+        for(const e of plane.engines){
+          if(e.engine.parent!==e.wing||e.wing.parent!==plane.group)continue;
+          const pulse=.86+.14*Math.sin(2*e.phase);
+          const k=e.spool*(.73+.32*od)*pulse+Math.abs(phys.throttle-e.spool)*.58;
+          p.set(e.s*.82,-.5,1.96);
+          e.engine.localToWorld(p);
+          jet.set(e.s*.42+.88*Math.cos(e.phase),.28+.75*Math.sin(e.phase),8+e.spool*4)
+            .applyQuaternion(phys.quat).addScaledVector(phys.vel,.72);
+          const lag=jetMist/44;
+          p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
+          wake.emit(p,jet,lag-dt,k,false);
+        }
+      }
+    }
+    if(phys.isJet&&!phys.crashed){
+      jetMist+=dt*54;
+      while(jetMist>=1){
+        jetMist--;
+        for(const side of plane.sides){
+          const strength=side.heat;
+          if(!strength||side.engine.parent!==plane.group)continue;
+          const swirl=phys.time*17+side.s;
+          side.engine.localToWorld(p.set(0,0,5.08));
+          jet.set(.86*Math.sin(swirl),.75*Math.cos(swirl),14+strength*14)
+            .applyQuaternion(phys.quat).addScaledVector(phys.vel,.86);
+          // Keep the newborns spaced along the wake on slow frames.
+          const lag=jetMist/54;
+          p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
+          wake.emit(p,jet,lag-dt,Math.sqrt(strength)*(.78+.46*side.surge),true);
+        }
+      }
+    }
+    if(outlets.length && !phys.crashed && phys.surfaces.propeller){
+      const rate=28+52*power;
+      odAcc+=dt*rate;
+      while(odAcc>=1)exhaust(phys,false,--odAcc/rate,dt,.105+.16*power+.27*surge+.22*od);
+      if(od>.05){
+        flAcc+=dt*od*67;
+        while(flAcc>=1)exhaust(phys,true,--flAcc/(od*67),dt);
+      }else flAcc=0;
+    }else odAcc=flAcc=0;
+    wake.update(dt,phys);
+
+    if(phys.crashed)groundFire.update(dt,phys);
     if (phys.grounded && phys.speed > 8) {
-      emitAcc += dt * (phys.crashed?Math.min(26,phys.speed*.6):1 + Math.min(1, (phys.speed - 8) / 32)); // 1-2 puffs/sec
-      while (emitAcc >= 1) {
-        emitAcc -= 1;
-        const rwy = phys.onRunwaySurface;
-        spawn(
-          phys.pos.x + (Math.random() - 0.5) * 1.5,
-          Math.max(0,phys.surfaceAt(phys.pos.x,phys.pos.z).h)+.26,
-          phys.pos.z + (Math.random() - 0.5) * 1.5,
-          rwy ? COL_SMOKE : COL_DUST,
-          rwy ? 0.16 : 0.4,
-          1 + Math.random() * 0.6, 2.5 + Math.random(),
-          0.9 + Math.random() * 0.4,
-          Math.random() - 0.5, 0.6 + Math.random() * 0.6, Math.random() - 0.5,
-        );
+      const rate=phys.crashed?Math.min(26,phys.speed*.6):Math.min(22,phys.speed*.55);
+      emitAcc+=dt*rate;
+      while(emitAcc>=1){
+        emitAcc--;
+        if(!phys.crashed){
+          wheel(phys,rollingSide++%2,0,true);
+          continue;
+        }
+        const s=phys.surfaceAt(phys.pos.x,phys.pos.z);
+        if(s.type==='water')continue;
+        spawn(phys.pos.x,s.h+.28,phys.pos.z,s.type==='runway'?COL_SMOKE:s.h>660?powder:COL_DUST,
+          .46,1.1,3.7+Math.random(),1.1+Math.random()*.5,
+          .17*phys.vel.x+Math.random()-.5,1.2+Math.random(),.17*phys.vel.z+Math.random()-.5);
       }
-    } else {
-      emitAcc = 0;
-    }
+    }else emitAcc=0;
 
     const drag=Math.exp(-dt*1.6);
     const driftX=(phys.wind?.x||0)*(1-drag),driftZ=(phys.wind?.z||0)*(1-drag);
-    for (let i = 0; i < POOL; i++) {
+    if(mistActive)for (let i = 0; i < POOL; i++) {
       if (life[i] < 0) continue;
       age[i] += dt;
       const s = sprites[i];
@@ -331,7 +484,7 @@ export function createFX(scene) {
       const drift=gravity[i]?.12:.8;
       vel[i*3]=vel[i*3]*drag+driftX*drift;
       vel[i*3+2]=vel[i*3+2]*drag+driftZ*drift;
-      vel[i*3+1]=gravity[i]?vel[i*3+1]-dt*gravity[i]:vel[i*3+1]*drag+dt*.5;
+      vel[i*3+1]=gravity[i]?vel[i*3+1]-dt*gravity[i]:vel[i*3+1]*drag+dt*.5+rise[i]*(1-drag);
       s.position.x += vel[i * 3] * dt;
       s.position.y += vel[i * 3 + 1] * dt;
       s.position.z += vel[i * 3 + 2] * dt;
@@ -340,12 +493,12 @@ export function createFX(scene) {
       const sc = s0[i] + (s1[i] - s0[i]) * t;
       s.scale.set(sc, sc, 1);
       const u = 1 - t;
-      s.material.opacity = op[i] * u * Math.sqrt(u);
+      s.material.opacity = op[i] * u * Math.sqrt(u)*Math.min(1,.34+age[i]*17);
     }
 
     // flame: no drag and no buoyancy — it is gone long before either would show. Fades on
     // t^2 so it dies hard rather than lingering as a soft orange smear.
-    for (let i = 0; i < FLAME_POOL; i++) {
+    if(flameActive)for (let i = 0; i < FLAME_POOL; i++) {
       if (flLife[i] < 0) continue;
       flAge[i] += dt;
       const s = flames[i];
@@ -361,35 +514,90 @@ export function createFX(scene) {
       const sc = flS0[i] + (flS1[i] - flS0[i]) * t;
       s.scale.set(sc, sc, 1);
       const u = 1 - t;
+      s.material.color.copy(COL_FLAME);
+      s.material.color.g*=.27+.73*u;
+      s.material.color.b*=u*u;
       s.material.opacity = flOp[i] * u * u;
     }
-    mist.upload();fire.upload();
+    if(mistActive){mist.upload(vel,gravity);mistActive=mist.mesh.visible;}
+    if(flameActive){fire.upload(flVel);flameActive=fire.mesh.visible;}
   }
 
-  function impact(contact, severity) {
+  function pulseMist(p,v){
+    spawn(p.x,p.y,p.z,COL_SMOKE,.33,1.04,5.2,.39,
+      .73*v.x+Math.random()*3-1.5,.73*v.y+1.6,.73*v.z+Math.random()*3-1.5);
+  }
+  function burstAt(point,type){
+    const water=type==='water',shade=water?COL_SPRAY:type==='runway'?COL_SMOKE:point.y>660?powder:COL_DUST;
+    const phase=Math.random()*6.28;
+    if(water)strikeWater(point,jet.set(0,0,0),1);
+    for(let i=0;i<31;i++){
+      const a=phase+i*2.4,x=Math.cos(a),z=Math.sin(a),r=2+Math.random()*5;
+      const plume=i<13,v=plume?5+Math.random()*9:15+Math.random()*19;
+      const j=cursor;
+      spawn(point.x+x*r,point.y+1,point.z+z*r,plume&&!water?COL_EXHAUST:shade,
+        plume?1.1:.82,plume?6:3,plume?24:11,water?2.3:plume?4.8:2,
+        x*v,plume?(water?39:19)+Math.random()*17:3+Math.random()*7,z*v);
+      if(water)gravity[j]=plume?33:14;
+      if(!water&&i<14)spawnFlame(point.x+x*r,point.y+r*.49,point.z+z*r,1.41,
+        5+Math.random()*7,19+Math.random()*8,.44+Math.random()*.54,x*6,7+Math.random()*14,z*6);
+    }
+  }
+  function pulseHit(point,type){
+    const water=type==='water';
+    const soil=type==='grass';
+    const tint=water?COL_SPRAY:soil?(point.y>660?powder:COL_DUST):COL_SMOKE;
+    const phase=Math.random()*6.28;
+    for(let i=0;i<8;i++){
+      const a=i*2.4+phase,r=1+Math.random()*(i<3?10:4);
+      const j=cursor;
+      const low=i<3&&!water;
+      spawn(point.x,point.y+.18,point.z,tint,soil ? .87 : .66,low?3:1.75,water?7.4:low?8:11,.86+Math.random()*.69,
+        Math.sin(a)*r,low?1.85:(water?9:6)+Math.random()*(water?13:7),Math.cos(a)*r);
+      gravity[j]=water?17:low?1.85:7;
+    }
+    if(water)strikeWater(point,jet.set(0,0,0),.32);
+    else if(!soil)spawnFlame(point.x,point.y+.32,point.z,.83,1.5,5,.24,0,3,0);
+  }
+  function impact(contact, severity, distant=false) {
     if (!contact || contact.gap > 1.5) return;
-    crashFX.impact(contact,severity);
+    if(!distant)crashFX.impact(contact,severity);
+    groundFire.impact(contact,severity,distant);
     const v=contact.velocity,p=contact.point,water=contact.type==='water';
     const k=Math.min(1,severity/30);
     touchdown(p,contact.type,Math.min(8,severity*.3),.65+k,true);
     if(water){
+      strikeWater(p,v,k);
       // A fan of ballistic droplets above a low layer of drifting mist.
       for(let i=0;i<12+26*k;i++){
-        const a=i*2.4,r=2+Math.random()*(3+k*7),rise=2+Math.random()*(4+k*9);
+        const a=i*2.4,r=2+Math.random()*(3+k*9),rise=1.5+Math.random()*(3+k*6);
         const j=cursor,carry=.07+Math.random()*.22;
-        spawn(p.x,Math.max(0,p.y)+.16,p.z,COL_SPRAY,.75,.44+Math.random()*.86,2.7+k*2.7,2*rise/9.81,
+        spawn(p.x,Math.max(0,p.y)+.16,p.z,COL_SPRAY,.57,.64+Math.random()*.86,3.8+k*3.6,2*rise/9.81,
           Math.cos(a)*r+v.x*carry,rise,Math.sin(a)*r+v.z*carry);
         gravity[j]=9.81;
       }
-    }else if(severity>13)smokeTime=Math.max(smokeTime,1.4+3.8*k);
+    }else if(severity>13){
+      // Brief, asymmetric flashes at the contact. Leave the wreck visible.
+      if(contact.type!=='wood')for(let i=0;i<3+6*k;i++){
+        spawnFlame(p.x,p.y+.18,p.z,(.37+Math.random()*.39)*k,.7+k,2.4+Math.random()*3.8,
+          .13+Math.random()*.28,.14*v.x+Math.random()*6-3,3+Math.random()*4,.14*v.z+Math.random()*6-3);
+      }
+    }
   }
   function reset(){
     crashFX.reset();
-    smokeTime=smokeAcc=emitAcc=washAcc=odAcc=flAcc=0;
+    groundFire.reset();
+    wake.reset();power=null;
+    rotors?.(null,0);
+    clearWaterFX();
+    rollingSide=exhaustIndex=jetMist=0;
+    mistActive=flameActive=false;
+    emitAcc=washAcc=odAcc=flAcc=0;
     life.fill(-1);flLife.fill(-1);
     for(const s of sprites)s.visible=false;
     for(const s of flames)s.visible=false;
-    mist.upload();fire.upload();
+    mist.upload(vel,gravity);fire.upload(flVel);
   }
-  return { touchdown, update, impact, crashStats: crashFX.stats, resetCrash: reset };
+  return { landing, touchdown, update, impact, pulseHit, pulseMist, burstAt, puffTexture:tex,
+    groundFire, crashStats:()=>({...crashFX.stats(),...groundFire.stats()}), resetCrash:reset };
 }

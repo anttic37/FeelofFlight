@@ -12,7 +12,8 @@ const RHO = 1.225;
 
 // air spawn speed. The spawn POSITION is a random bearing off the coast (see reset), so this
 // is a cruise entry rather than a final-approach speed.
-const SPAWN_SPEED = 55;
+const SPAWN_SPEED = 106;
+export const SPEED_CAUTION = 680, SPEED_LIMIT = 740; // km/h
 
 // Overdrive: the fraction of extra thrust on top of the normal 100% gate, so 0.50 is a
 // 150% engine. Exported because the tachometer reads out the same number — the gauge saying
@@ -52,7 +53,8 @@ function lowestSupport(points, ux, uy, uz) {
 }
 
 export class FlightModel {
-  constructor(surfaceAt) {
+  constructor(surfaceAt,flyer=false) {
+    this.isFlyer=flyer;
     this.surfaceAt = surfaceAt;
 
     // airframe
@@ -60,7 +62,7 @@ export class FlightModel {
     this.wingArea = 16;
     this.clSlope = 4.2;        // per radian
     this.stallAoA = 0.32;      // ~18 deg
-    this.cd0 = 0.05;
+    this.cd0 = 0.0105;
     this.inducedK = 0.07;
     this.maxThrust = 5200;
     this.overdrive = 0;   // 0..1 spooled, 1 = the extra OD_GAIN is fully in
@@ -134,6 +136,15 @@ export class FlightModel {
       e: new THREE.Euler(0, 0, 0, 'YXZ'),
     };
 
+    if(flyer){
+      // Playable low-speed envelope for the fabric biplane and fixed skids.
+      // 1903 dimensions and loaded mass. Incidence and camber contribute
+      // lift even with level skids. Power limits thrust as speed builds.
+      this.mass=347.45;this.wingArea=47.38;this.cd0=.032;this.maxThrust=785;
+      this.clBias=.27;this.stallAoA=.226;this.stallBreak=17600;
+      this.trim=.134;this.ailPower=3050;this.rudPower=2060;
+      this.inertia.set(2300,3800,1720);
+    }
     this.reset();
   }
 
@@ -152,8 +163,8 @@ export class FlightModel {
     const point = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
     if (!point(contact.main) || !point(contact.tail) ||
         !Number.isFinite(contact.bellyHeight) || contact.bellyHeight <= 0 ||
-        contact.tail[2] - contact.main[2] <= 1e-4) {
-      throw new TypeError('groundContact requires finite main/tail [x,y,z] points, tail behind main, and a positive bellyHeight');
+        (contact.tail[2] - contact.main[2]) * (contact.tricycle ? -1 : 1) <= 1e-4) {
+      throw new TypeError('groundContact requires finite main/third wheel points in gear order and positive bellyHeight');
     }
     let supportPoints = null;
     if (contact.supportPoints != null) {
@@ -171,7 +182,8 @@ export class FlightModel {
       supportPoints,
     };
     // Rotating around +X sends body +Z downward: equal world tire heights solve this angle.
-    this._stancePitch = Math.atan2(contact.tail[1] - contact.main[1], contact.tail[2] - contact.main[2]);
+    const direction=contact.tricycle ? -1 : 1;
+    this._stancePitch = Math.atan2(direction*(contact.tail[1] - contact.main[1]), direction*(contact.tail[2] - contact.main[2]));
     if (supportPoints) {
       const difference = pitch => {
         const uy = Math.cos(pitch), uz = -Math.sin(pitch);
@@ -216,6 +228,7 @@ export class FlightModel {
       const main = contact.main, tail = contact.tail;
       mainY = uy * main[1] + uz * main[2] - Math.abs(ux * main[0]);
       tailY = ux * tail[0] + uy * tail[1] + uz * tail[2];
+      if(this.isFlyer)tailY-=Math.abs(ux*main[0]); // both skid heels touch
     }
     const belly = Math.max(0, contact.bellyHeight * uy);
     const wheels = Math.max(belly, -mainY, -tailY);
@@ -239,11 +252,12 @@ export class FlightModel {
     // yaw 0 faces -Z, so forward is (-sin y, -cos y) and atan2(x, z) points back at the
     // origin. Offset by up to +-35 degrees so you arrive at an angle rather than dead-on.
     const yaw = Math.atan2(x, z) + (Math.random() - 0.5) * 1.2;
-    this.quat.setFromEuler(new THREE.Euler(0.05, yaw, 0)); // slight nose-up
+    const entry=this.isFlyer?13.8:SPAWN_SPEED;
+    this.quat.setFromEuler(new THREE.Euler(this.cruisePitch(entry), yaw, 0, 'YXZ'));
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     // spawn at SPAWN_SPEED of AIRSPEED — drift with the air mass so the tuned
     // cruise feel is identical whatever the wind is doing right now
-    this.vel.set(this.wind.x + fx * SPAWN_SPEED, 0, this.wind.z + fz * SPAWN_SPEED);
+    this.vel.set(this.wind.x + fx * entry, 0, this.wind.z + fz * entry);
     this.angVel.set(0, 0, 0);
     this.throttle = 0.65;
     this.speed = this.vel.length();
@@ -253,9 +267,10 @@ export class FlightModel {
     this.crashed = false;
     this.stalled = false;
     this.stallMargin = 0;
+    this.flyerGust=this.flyerShear=0;
     this.gLoad = 1;
-    this.gearDown = false;
-    this.gearTransit = 0;
+    this.gearDown = this.isFlyer;
+    this.gearTransit = this.isFlyer?1:0;
     this.grounded = false;
     this.onRunwaySurface = false;
     this.justTouchedDown = null;
@@ -275,21 +290,28 @@ export class FlightModel {
     if (this.wreckDriver) this.wreckDriver.end();
   }
 
-  sampleWind(agl) {
+  sampleWind(agl,out=this.wind,time=this.time) {
     // wind: steady SW breeze + slow gusts (magnitude ±35%, heading wander ±10°),
     // eased down through the boundary layer — ~57% strength at the surface, full
     // by 60 m AGL. Keeps every strip landable and the low phugoid dip gentle.
     const bl = clamp(agl / 60, 0, 1);
-    const gustM = (1 + this.gustDepth * fbm1(this.time * 0.11, 7)) * (0.55 + 0.45 * bl * bl * (3 - 2 * bl));
-    const gustA = 0.175 * fbm1(this.time * 0.08, 8);
+    const gustM = (1 + this.gustDepth * fbm1(time * 0.11, 7)) * (0.55 + 0.45 * bl * bl * (3 - 2 * bl));
+    const gustA = 0.175 * fbm1(time * 0.08, 8);
     const cga = Math.cos(gustA), sga = Math.sin(gustA);
-    this.wind.set((WIND_X * cga + WIND_Z * sga) * gustM, 0, (WIND_Z * cga - WIND_X * sga) * gustM);
+    out.set((WIND_X * cga + WIND_Z * sga) * gustM, 0, (WIND_Z * cga - WIND_X * sga) * gustM);
+  }
+
+  get flyerRPM(){
+    return this.crashed || !this.surfaces.propeller ? 0 : 295+725*Math.sqrt(this.throttle);
+  }
+  cruisePitch(speed){
+    return (this.mass*G/(.5*RHO*speed*speed*this.wingArea)-(this.clBias||0))/this.clSlope;
   }
 
   resetTo({ x, z, y, yaw, speed, grounded, gearDown }) {
     const t = this._tmp;
     this.resetAeroSurfaces();
-    this.gearDown = !!gearDown;
+    this.gearDown = this.isFlyer||!!gearDown;
     this.gearTransit = this.gearDown ? 1 : 0;
     this.grounded = !!grounded;
     const surf = this.surfaceAt(x, z);
@@ -297,11 +319,14 @@ export class FlightModel {
     this._gYaw = yaw || 0;
     this._gPitch = this.grounded ? this.stancePitch : 0; // sit on the tailwheel from frame one
     this._gBank = 0;
-    this.quat.setFromEuler(t.e.set(this._gPitch, this._gYaw, 0));
+    const cruisePitch = !grounded && speed>(this.isFlyer?12:75) ? this.cruisePitch(speed) : 0;
+    this.quat.setFromEuler(t.e.set(this._gPitch+cruisePitch, this._gYaw, 0,'YXZ'));
     const gearH = this.groundHeight();
     this.pos.set(x, this.grounded ? contact + gearH : (y != null ? y : contact + 170), z);
     const fwd = t.v.set(0, 0, -1).applyQuaternion(this.quat);
+    if(cruisePitch)fwd.set(-Math.sin(this._gYaw),0,-Math.cos(this._gYaw));
     this.vel.copy(fwd).multiplyScalar(speed || 0);
+    if(this.isFlyer&&!grounded){this.sampleWind(this.altitude);this.vel.add(this.wind);}
     this.angVel.set(0, 0, 0);
     this.throttle = this.grounded ? 0 : 0.65;
     this.speed = this.vel.length();
@@ -311,6 +336,7 @@ export class FlightModel {
     this.crashed = false;
     this.stalled = false;
     this.stallMargin = 0;
+    this.flyerGust=this.flyerShear=0;
     this.gLoad = 1;
     this.justTouchedDown = null;
     this.justGearMoved = false;
@@ -345,7 +371,7 @@ export class FlightModel {
     this.damageCooldown = Math.random() * 2 * this.structuralStrength;
   }
 
-  startWreck() {
+  startWreck(simple=false) {
     if (this._wreck) return;
     this._wreck = true;
     this.crashImpact = this.crashImpact?.source === "obstacle" ? this.crashImpact : crashContact(this);
@@ -353,7 +379,7 @@ export class FlightModel {
     this.throttle = 0; this.overdrive = 0;
     // Carry linear and angular momentum into the solver. Contact supplies torque.
     this.justWreckHit = 0;
-    if (this.wreckDriver) this.wreckDriver.begin(this);
+    if (!simple && this.wreckDriver) this.wreckDriver.begin(this);
   }
 
   wreckUpdate(dt) {
@@ -433,6 +459,7 @@ export class FlightModel {
     this.gLoad = 1;
     this.stalled = false;
     this.stallMargin = 0;
+    this.flyerGust=this.flyerShear=0;
     this.overspeed = 0;
     // "resting on the ground" is now a contact test rather than a height test: deepest is the
     // penetration of whichever part is lowest, so >= -0.05 means something is actually
@@ -441,12 +468,13 @@ export class FlightModel {
   }
 
   toggleGear() {
-    if (this.grounded) return; // can't cycle the gear on the ground
+    if (this.grounded || this.isFlyer) return;
     this.gearDown = !this.gearDown;
     this.justGearMoved = true;
   }
 
   setFlaps(n) {
+    if(this.isFlyer)return;
     n = clamp(Math.round(n), 0, 2);
     if (n === this.flapSetting) return;
     this.flapSetting = n;
@@ -469,7 +497,11 @@ export class FlightModel {
     const tail = (s.stabilizerPort + s.stabilizerStarboard) * .5;
     const elevator = (s.stabilizerPort*s.elevatorPort + s.stabilizerStarboard*s.elevatorStarboard) * .5;
     const aileron = (s.wingPort*s.aileronPort + s.wingStarboard*s.aileronStarboard) * .5;
-    const rudder = s.fin*s.rudder;
+    const rudder = this.isJet ? Math.min(s.fin,s.rudder) : s.fin*s.rudder;
+    // A single cradle drives both the twist and twin rudder. Keep Q/E
+    // available as a gentler way to command the same linkage in flight.
+    const warp=this.isFlyer ? clamp(controls.roll+.55*controls.yaw,-1,1) : controls.roll;
+    const steer=this.isFlyer ? warp : controls.yaw;
     const leftArea = s.wingPort*(.84 + .06*s.aileronPort + .10*s.flapPort);
     const rightArea = s.wingStarboard*(.84 + .06*s.aileronStarboard + .10*s.flapStarboard);
     const ft = this.flapTransit * (s.wingPort*s.flapPort + s.wingStarboard*s.flapStarboard) / Math.max(1,s.wingPort+s.wingStarboard);
@@ -477,7 +509,7 @@ export class FlightModel {
     // throttle spool lag
     this.throttle += (controls.throttle - this.throttle) * Math.min(1, dt * 1.4);
 
-    // OVERDRIVE. The engine has 40% more than the gate normally lets through; forcing the
+    // OVERDRIVE. The engine has 50% more than the gate normally lets through; forcing the
     // lever past its stop opens it. Spooled separately and SLOWER than the throttle so it
     // arrives as a surge you feel building rather than a step in the numbers.
     //
@@ -485,7 +517,7 @@ export class FlightModel {
     // prop torque, P-factor, the drag rise, Vne buffet — responds to the extra power on its
     // own terms rather than through a special case, and running it fast enough to shake the
     // wings is something the flight model already knows how to punish.
-    this.overdrive += ((controls.overdrive || 0) - this.overdrive) * Math.min(1, dt * 0.9);
+    if(!this.isFlyer)this.overdrive += ((controls.overdrive || 0) - this.overdrive) * Math.min(1, dt * 0.9);
 
     const agl = this.altitude;
 
@@ -507,19 +539,22 @@ export class FlightModel {
 
     // ground effect: within a wingspan of the surface, induced drag fades to 45%
     // and lift firms up +8% — floaty flare
-    const gh = clamp(1 - agl / WINGSPAN, 0, 1);
+    const gh = clamp(1 - agl / (this.isHeavy ? 31.65 : WINGSPAN), 0, 1);
     const ge = gh * gh * (3 - 2 * gh); // 1 at the surface -> 0 by one wingspan up
 
     // lift coefficient with flaps and stall break (flaps lower the stall AoA)
     const stallEff = this.stallAoA - 0.03 * ft;
-    let cl = this.clSlope * this.aoa + 0.55 * ft;
+    let cl = (this.clBias||0) + this.clSlope * this.aoa + 0.55 * ft;
     const clMax = this.clSlope * stallEff;
     this.stalled = wings > 0 && aero && Math.abs(this.aoa) > stallEff && airSpeed > 8;
-    let cd = this.cd0 + this.inducedK * cl * cl * (1 - 0.55 * ge)
+    // Distinct drag rise at high speeds without a hard velocity cap.
+    const fast = clamp((airSpeed - (this.isJet ? 161 : 166))/30,0,1.8);
+    let cd = this.cd0 + (this.isJet ? .003 : 0) + fast*fast*(this.isJet ? .0068 : .0037)
+           + this.inducedK * cl * cl * (1 - 0.55 * ge)
            + (0.035 + 0.06 * ft) * ft; // flap drag
     if (Math.abs(this.aoa) > stallEff) {
       const over = Math.abs(this.aoa) - stallEff;
-      cl = Math.sign(this.aoa) * Math.max(0.25, clMax - over * 2.4) + 0.55 * ft;
+      cl = (this.clBias||0) + Math.sign(this.aoa) * Math.max(0.25, clMax - over * 2.4) + 0.55 * ft;
       const sa = Math.sin(this.aoa);
       cd += 0.05 + 0.9 * sa * sa; // flat-plate drag when the wing lets go
     }
@@ -527,7 +562,7 @@ export class FlightModel {
 
     // flap blowback buffet past 62 m/s (shake flag only — no auto-retract)
     this.flapBuffet = ft > 0.05 ? clamp((airSpeed - 62) / 8, 0, 1) * ft : 0;
-    this.overspeed = clamp((airSpeed - 108) / 18, 0, 1); // Vne ~115
+    this.overspeed = this.isFlyer ? clamp((airSpeed*3.6-66)/17,0,1) : clamp((airSpeed*3.6 - SPEED_LIMIT + 10) / 80, 0, 1);
 
     // PRE-STALL MARGIN: how far into the last ~4 deg before the break we are,
     // 0 well clear -> 1 at the break itself. A real wing warns for seconds
@@ -535,15 +570,25 @@ export class FlightModel {
     // warning is most of the seat-of-the-pants feel in slow flight and the
     // flare. Camera, sound and the wing flex all read this, so the airplane
     // starts talking BEFORE `stalled` flips.
-    this.stallMargin = wings > 0 && aero && airSpeed > 12
+    this.stallMargin = wings > 0 && aero && airSpeed > (this.isFlyer?8:12)
       ? clamp((Math.abs(this.aoa) - (stallEff - 0.075)) / 0.075, 0, 1) : 0;
 
+    // Sample one pocket of moving air for both dynamics and fabric flex.
+    // Fade out over the skids so gusts don't roll a wing into the runway.
+    if(this.isFlyer){
+      const flow=this.grounded?0:clamp((agl-1.6)/6,0,1)*clamp(airSpeed/13,0,1)*wings;
+      this.flyerGust=flow*(fbm1(this.time*1.14,41)+.42*fbm1(this.time*3.35,42));
+      this.flyerShear=flow*(fbm1(this.time*1.46,43)+.34*fbm1(this.time*4.3,44));
+      this.stallMargin=Math.max(this.stallMargin,flow*clamp((13.1-airSpeed)/3.7,0,.8));
+    }
     // --- forces (world frame) ---
     const force = t.force.set(0, -G * this.mass, 0);
 
     const fwd = t.v2.set(0, 0, -1).applyQuaternion(this.quat);
-    const propEff = Math.max(0.35, 1 - airSpeed / 220);
-    force.addScaledVector(fwd, this.maxThrust * this.throttle * propEff * (1 + OD_GAIN * this.overdrive) * s.propeller);
+    const propEff = this.isFlyer ? Math.min(1,8950*.77/(this.maxThrust*Math.max(1,airSpeed))) : this.isJet ? .92 : Math.max(.38, 1 - airSpeed / 586);
+    // Higher static thrust on the four-prop model for the island's short strips.
+    const staticBoost=this.isHeavy ? 1+.57*clamp((72-airSpeed)/36,0,1) : 1;
+    force.addScaledVector(fwd, this.maxThrust * staticBoost * this.throttle * propEff * (1 + OD_GAIN * this.overdrive) * s.propeller);
 
     let liftN = 0, liftRollMoment = 0;
     if (aero) {
@@ -574,10 +619,10 @@ export class FlightModel {
       // rudder input: ambient (wind-crab) sideslip adds NO side force, keeping
       // hands-off glides exactly on the regression-tested baseline.
       const bodyRight = t.v2.set(1, 0, 0).applyQuaternion(this.quat);
-      force.addScaledVector(bodyRight, -beta * q * this.wingArea * 1.1 * Math.abs(controls.yaw) * rudder);
+      force.addScaledVector(bodyRight, -beta * q * this.wingArea * 1.1 * Math.abs(steer) * rudder);
 
       // vertical turbulence gust (not while rolling on wheels)
-      if (!this.grounded) force.y += fbm1(this.time * 0.45, 4) * 2200 * (.12+.88*wings);
+      if (!this.grounded) force.y += this.isFlyer ? 780*this.flyerGust : fbm1(this.time * 0.45, 4)*2200 * (.12+.88*wings);
     } else {
       this.gLoad = this.grounded ? 1 : 0;
     }
@@ -588,7 +633,7 @@ export class FlightModel {
     this.damageCooldown = Math.max(0, this.damageCooldown - dt);
     // Damage reduces the load margin above ordinary 1g flight, so the
     // cascade can be arrested by easing off even on a badly damaged aircraft.
-    const loadLimit = 1 + 3.5 * this.structuralStrength;
+    const loadLimit = 1 + (this.isFlyer?1.55:3.5) * this.structuralStrength;
     this.overG = this.grounded ? 0 : clamp((Math.abs(this.gLoad) - loadLimit) / (2.5 * this.structuralStrength), 0, 1);
     if (this.overG > 0) {
       let rate = this.overG / 0.6;
@@ -631,7 +676,7 @@ export class FlightModel {
     const contact = Math.max(0, surf.h);
     this.onRunwaySurface = surf.type === 'runway';
 
-    const qn = Math.min(2.5, q / 1500);          // control authority factor
+    const qn = Math.min(2.5, q / (this.isFlyer?138:1500));
     const qnD = Math.max(0.55, qn);              // damping keeps a floor → mushy at low speed
     const qnS = Math.max(0.35, qn);              // stability floor → nose still drops in a deep stall
     const w = this.angVel;
@@ -647,9 +692,9 @@ export class FlightModel {
       w.y = -controls.yaw * steerRate;
 
       // wind weathervane: nothing parked, mild while rolling (same sign as -beta*yawStab)
-      this._gYaw -= beta * 0.09 * clamp((speed - 2) / 18, 0, 1) * dt;
+      this._gYaw -= beta * (this.isHeavy ? .008 : .09) * clamp((speed - 2) / 18, 0, 1) * dt;
       // prop P-factor: gentle nose-left bias on the power, only once rolling
-      this._gYaw += (480 * this.throttle * Math.max(0, 1 - airSpeed / 45) / this.inertia.y)
+      if (!this.isJet&&!this.isHeavy&&!this.isFlyer) this._gYaw += (480 * this.throttle * Math.max(0, 1 - airSpeed / 45) / this.inertia.y)
                   * Math.min(1, speed / 6) * dt;
 
       // wheels level the wings
@@ -657,16 +702,17 @@ export class FlightModel {
       w.z += (0 - w.z) * Math.min(1, dt * 8);
 
       // pitch: elevator keeps flight authority; gear geometry pulls to stance when slow
-      const tqx = (controls.pitch + this.trim) * this.elevPower * qn * elevator
+      const tqx = (controls.pitch*(this.isFlyer ? .18:this.isHeavy ? .38:1) + this.trim) * this.elevPower * qn * elevator
                 - this.aoa * this.pitchStab * qnS * tail
                 - w.x * this.pitchDamp * qnD * (.15+.85*tail)
                 - 900 * ft * qn; // flap balloon trim nudge
       w.x += (tqx / this.inertia.x) * dt;
       this._gPitch += w.x * dt;
-      const slow = Math.max(0, 1 - speed / 18);
+      const slow = Math.max(0, 1 - (this.isFlyer ? airSpeed/12 : speed/18));
       this._gPitch += (this.stancePitch - this._gPitch) * Math.min(1, dt * 4 * slow);
       if (this._gPitch < -0.06) { this._gPitch = -0.06; if (w.x < 0) w.x = 0; } // prop guard
-      if (this._gPitch > 0.32) { this._gPitch = 0.32; if (w.x > 0) w.x = 0; }   // tail strike guard
+      const pitchLimit=this.isHeavy ? this.stancePitch : .32;
+      if (this._gPitch > pitchLimit) { this._gPitch = pitchLimit; if (w.x > 0) w.x = 0; }   // tail strike guard
       // yaw-then-pitch: default XYZ order would corrupt pitch into roll on
       // runways whose heading isn't 0
       this.quat.setFromEuler(t.e.set(this._gPitch, this._gYaw, this._gBank, 'YXZ'));
@@ -683,29 +729,33 @@ export class FlightModel {
     // --- torques (body frame) ---
     const tq = t.torque.set(0, 0, 0);
 
-    const pitchIn = controls.pitch + this.trim;
+    // Reduce nose-up trim at speed while keeping full landing authority.
+    const trimFactor = this.isFlyer ? Math.min(1,(112/Math.max(1,q))**.86)
+      : Math.min(1,2100/Math.max(1,q));
+    const pitchIn = controls.pitch * (this.isFlyer ? .32:1) * Math.pow(trimFactor,.40) + this.trim * trimFactor;
     tq.x = pitchIn * this.elevPower * qn * elevator
          - this.aoa * this.pitchStab * qnS * tail
          - w.x * this.pitchDamp * qnD * (.15+.85*tail)
-         - 900 * ft * qn; // flaps balloon, then need nose-down retrim
-    tq.y = -controls.yaw * this.rudPower * qn * rudder
+         - (this.isHeavy ? 690 : 900) * ft * qn; // flap trim
+    tq.y = -steer * this.rudPower * qn * rudder
          - beta * this.yawStab * qn * (.1+.9*s.fin) * (.7+.3*s.rudder)
          - w.y * this.yawDamp * qnD * (.2+.8*s.fin)
-         + controls.roll * 700 * qn * aileron; // adverse yaw: aileron drags the nose opposite
-    tq.z = -controls.roll * this.ailPower * qn * aileron
+         + warp * 700 * qn * aileron; // adverse yaw: aileron drags the nose opposite
+    tq.z = -warp * this.ailPower * qn * aileron
          + beta * this.dihedral * qn * wings
          - w.z * this.rollDamp * qnD * (.12+.88*wings);
     tq.z += liftRollMoment;
+    if(this.isHeavy)tq.y+=this.throttle*2050*this.engineBias;
     tq.y += q * this.wingArea * cd * .5 * (s.wingPort-s.wingStarboard) * WINGSPAN * .22;
     // rudder banks the plane toward ~29° into the turn (gated by rudder input):
     // the tilted lift vector turns the flight path far harder than the skid
     // alone, and a touch of automatic back pressure pulls the nose through the
     // turn instead of letting it dive
-    if (controls.yaw !== 0 && rudder > 0 && wings > 0) {
+    if (steer !== 0 && rudder > 0 && wings > 0) {
       const ry = 2 * (this.quat.x * this.quat.y + this.quat.w * this.quat.z); // world-y of body-right
       const bank = Math.asin(clamp(ry, -1, 1)); // negative = banked right
-      const ryd = Math.abs(controls.yaw);
-      tq.z += (-0.5 * controls.yaw - bank) * 4500 * qn * ryd * rudder * wings;
+      const ryd = Math.abs(steer);
+      tq.z += ((this.isFlyer ? -.11 : -.5) * steer - bank) * 4500 * qn * ryd * rudder * wings;
       tq.x += ryd * Math.min(0.6, Math.abs(bank)) * 2600 * qn * rudder * elevator * wings;
     }
     if (Math.abs(this.aoa) > stallEff) {
@@ -726,8 +776,10 @@ export class FlightModel {
 
     // prop torque / P-factor: high power at low airspeed rolls and yaws LEFT —
     // takeoff and climb-out want a touch of right rudder
-    tq.z += 320 * this.throttle * Math.max(0, 1 - airSpeed / 55);
-    tq.y += 480 * this.throttle * Math.max(0, 1 - airSpeed / 45);
+    if (!this.isJet&&!this.isHeavy&&!this.isFlyer) {
+      tq.z += 320 * this.throttle * Math.max(0, 1 - airSpeed / 55);
+      tq.y += 480 * this.throttle * Math.max(0, 1 - airSpeed / 45);
+    }
 
     // overspeed airframe buffet past ~Vne
     if (this.overspeed > 0) {
@@ -739,10 +791,16 @@ export class FlightModel {
     // turbulence: slow noise nudging pitch/roll, a little yaw — orographic factor
     // makes the air bumpier near the terrain (kept below elevator authority on final)
     const oh = clamp((120 - agl) / 105, 0, 1);
-    const turb = (0.4 + Math.min(1.2, q / 3000)) * (1 + this.oroBoost * (oh * oh * (3 - 2 * oh)));
-    tq.x += fbm1(this.time * 0.55, 1) * 1500 * turb;
+    const turb = (0.4 + Math.min(1.2, q / 3000)) * (1 + this.oroBoost * (oh * oh * (3 - 2 * oh))) * Math.sqrt(trimFactor)*(this.isFlyer ? .38 : this.isHeavy ? .43 : 1);
+    tq.x += fbm1(this.time * 0.55, 1) * 1500 * turb * Math.sqrt(trimFactor);
     tq.z += fbm1(this.time * 0.62, 2) * 2300 * turb;
     tq.y += fbm1(this.time * 0.4, 3) * 500 * turb;
+    if(this.isFlyer){
+      const bankSin=2*(this.quat.x*this.quat.y+this.quat.w*this.quat.z);
+      tq.x+=this.flyerGust*520;
+      tq.z+=this.flyerShear*1100-bankSin*1640*qn*wings*(1-Math.abs(warp));
+      tq.y+=this.flyerShear*340;
+    }
 
     w.x += (tq.x / this.inertia.x) * dt;
     w.y += (tq.y / this.inertia.y) * dt;

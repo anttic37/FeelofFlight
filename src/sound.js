@@ -39,9 +39,18 @@ export class SoundFX {
     this.engFilter.connect(this.engGain);
     this.engGain.connect(this.master);
     this.oscs = [];
-    for (const detune of [-7, 6]) {
+    if(this.engines)this.radials=this.engines.map(e=>{
+      const tone=ctx.createOscillator(),gain=ctx.createGain(),pan=ctx.createStereoPanner();
+      pan.pan.value=e.s*(e.inner ? .27 : .62);
+      tone.type=e.inner?'triangle':'sawtooth';
+      gain.gain.value=0;
+      tone.connect(gain).connect(pan).connect(this.engFilter);
+      tone.start();
+      return {e,tone,gain};
+    });
+    for (const detune of this.isJet||this.engines?[]:[-7, 6]) {
       const o = ctx.createOscillator();
-      o.type = 'sawtooth';
+      o.type = this.isFlyer ? 'triangle' : 'sawtooth';
       o.frequency.value = 80;
       o.detune.value = detune;
       o.connect(this.engFilter);
@@ -55,6 +64,31 @@ export class SoundFX {
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     this.noiseBuf = buf;
+    if(this.isJet){
+      // Independent, continuously running voices. Each side follows the
+      // corresponding animated fan, including its rundown after separation.
+      this.jetVoices=this.turbines.map(side=>{
+        const pan=ctx.createStereoPanner(),gain=ctx.createGain();
+        pan.pan.value=side.s*.36;gain.gain.value=0;
+        gain.connect(pan).connect(this.master);
+        const air=ctx.createBufferSource(),roar=ctx.createBiquadFilter();
+        air.buffer=buf;air.loop=true;
+        roar.type='lowpass';roar.Q.value=1.6;
+        air.connect(roar).connect(gain);air.start(0,side.s<0 ? .21 : 1.04);
+        const fan=ctx.createOscillator(),hum=ctx.createOscillator();
+        const whistle=ctx.createGain(),bass=ctx.createGain();
+        whistle.gain.value=.052;bass.gain.value=.074;
+        fan.connect(whistle).connect(gain);hum.connect(bass).connect(gain);
+        hum.type='triangle';fan.start();hum.start();
+        // A second, higher band opens during spool changes. The two
+        // turbines beat against each other even at constant throttle.
+        const rush=ctx.createBiquadFilter(),breath=ctx.createGain();
+        rush.type='bandpass';rush.Q.value=.72;breath.gain.value=0;
+        air.connect(rush).connect(breath).connect(gain);
+        return {side,fan,hum,air,roar,gain,rush,breath,bass,whistle};
+      });
+      this.initBurst();
+    }
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.loop = true;
@@ -132,8 +166,114 @@ export class SoundFX {
     src.start();
   }
 
+  // Reuse a single filtered noise channel, without queuing a voice per contact.
+  surfacePop(type,distance){
+    const ctx=this.ctx;
+    if(!ctx||this.muted||distance>480||ctx.currentTime<(this.popNext||0))return;
+    const t=ctx.currentTime;
+    if(!this.pop){
+      const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();
+      src.buffer=this.noiseBuf;src.loop=true;filter.type='bandpass';filter.Q.value=.82;
+      gain.gain.value=0;src.connect(filter).connect(gain).connect(this.master);src.start();
+      this.pop={filter,gain};
+    }
+    const {gain,filter}=this.pop;
+    const hard=type==='runway',water=type==='water';
+    filter.frequency.setTargetAtTime(hard?1900:water?940:410,t,.008);
+    gain.gain.cancelScheduledValues(t);gain.gain.setValueAtTime(0,t);
+    gain.gain.linearRampToValueAtTime(.48*(1-distance/480)**2,t+.009);
+    gain.gain.exponentialRampToValueAtTime(.0001,t+(water ? .34 : .21));
+    this.popNext=t+.13;
+  }
+
+  // Three voices, allocated once. Fast irregular chatter and a low growl
+  // share an envelope. The filtered air layer decays more slowly.
+  initBurst(){
+    const ctx=this.ctx,rate=ctx.sampleRate;
+    const buffer=ctx.createBuffer(1,rate*2,rate);
+    const data=buffer.getChannelData(0);
+    let rough=0,low=0;
+    for(let i=0;i<data.length;i++){
+      const a=i*Math.PI/rate;
+      const phase=84*a+.72*Math.sin(a*7)+.33*Math.sin(a*15);
+      const bite=(1-Math.cos(phase))**3*.125;
+      const grain=Math.random()*2-1;
+      rough+=.32*(grain-rough);low+=.041*(rough-low);
+      const body=.39*Math.sin(phase*2+.6*Math.sin(phase))+.22*Math.sin(phase*3)
+        +.19*Math.sin(phase*5+.42*Math.sin(3*a));
+      const sound=body*(.48+bite)+low*1.6+(.15+1.4*bite)*rough+.19*grain*bite;
+      data[i]=Math.tanh(1.6*sound)*Math.min(1,i/96,(data.length-1-i)/96);
+    }
+    const loop=(buf,type,hz)=>{
+      const voice=ctx.createBufferSource(),gain=ctx.createGain(),filter=ctx.createBiquadFilter();
+      voice.buffer=buf;voice.loop=true;gain.gain.value=0;filter.type=type;filter.frequency.value=hz;
+      voice.connect(filter).connect(gain).connect(this.master);voice.start();
+      return {rate:voice.playbackRate,gain:gain.gain};
+    };
+    this.burst=loop(buffer,'lowpass',5600);
+    this.tail=loop(this.noiseBuf,'lowpass',590);
+    const thump=ctx.createOscillator(),level=ctx.createGain();
+    level.gain.value=0;thump.connect(level).connect(this.master);thump.start();
+    this.punch={hz:thump.frequency,gain:level.gain};
+  }
+
+  pulseTone(enabled,cut=true) {
+    if(!this.burst)return;
+    const on=enabled&&!this.muted;
+    if(on===!!this.pulseOn&&!(cut&&this.ringing))return;
+    this.pulseOn=on;
+    this.ringing=!on&&!cut;
+    const t=this.ctx.currentTime;
+    const set=(param,value,tau)=>{
+      if(param.cancelAndHoldAtTime)param.cancelAndHoldAtTime(t);
+      else{
+        const valueNow=param.value;
+        param.cancelScheduledValues(t);
+        param.setValueAtTime(valueNow,t);
+      }
+      param.setTargetAtTime(value,t,tau);
+    };
+    set(this.burst.rate,on?1.06:.68,on ? .063:.087);
+    set(this.burst.gain,on ? .81:0,on ? .007:cut ? .006:.041);
+    set(this.tail.gain,on ? .69:0,on ? .044:cut ? .006:.134);
+    set(this.punch.gain,on ? .52:0,.005);
+    if(on){
+      set(this.punch.hz,172,.002);
+      this.punch.hz.setTargetAtTime(54,t+.008,.026);
+      this.punch.gain.setTargetAtTime(0,t+.017,.044);
+    }
+  }
+
   setBrake(on) {
     this.braking = !!on;
+  }
+
+  cue(kind,distance=0){
+    const ctx=this.ctx;
+    if(!ctx||this.muted||distance>1500)return;
+    const [duration,hz,cut,gain,body]={
+      exit:[.39,186,3100,.41,.13],silk:[.89,101,4600,.56,.14],
+      land:[.34,97,830,.47,.29],splash:[1.21,76,2900,.74,.18],
+      drop:[.26,237,1350,.29,.12],boom:[1.72,119,1200,1.27,.62]
+    }[kind];
+    const t=ctx.currentTime,level=1/(1+distance/204);
+    const src=ctx.createBufferSource(),tone=ctx.createOscillator(),filter=ctx.createBiquadFilter();
+    src.buffer=this.noiseBuf;
+    filter.type='lowpass';filter.frequency.setValueAtTime(cut,t);
+    filter.frequency.exponentialRampToValueAtTime(cut*.15,t+duration);
+    tone.frequency.setValueAtTime(hz,t);
+    tone.frequency.exponentialRampToValueAtTime(33,t+duration*.42);
+    const play=(node,volume,len)=>{
+      const env=ctx.createGain();
+      env.gain.setValueAtTime(0,t);
+      env.gain.linearRampToValueAtTime(volume*level,t+.014);
+      env.gain.exponentialRampToValueAtTime(.0001,t+len);
+      if(node===src)node.connect(filter).connect(env);else node.connect(env);
+      env.connect(this.master);
+      node.onended=()=>{node.disconnect();env.disconnect();if(node===src)filter.disconnect();};
+      node.start(t);node.stop(t+len);
+    };
+    play(src,gain,duration);play(tone,body,duration*.67);
   }
 
   update(dt, phys) {
@@ -143,29 +283,62 @@ export class SoundFX {
     }
     this.time += dt;
     const t = this.ctx.currentTime;
+    if(this.jumpSpeed!=null){
+      for(const node of [this.hornGain,this.creakGain,this.burbleGain,this.engGain,this.rumbleGain,this.squealGain])
+        node.gain.setTargetAtTime(0,t,.15);
+      if(this.jetVoices)for(const {gain} of this.jetVoices)gain.gain.setTargetAtTime(0,t,.23);
+      this.windGain.gain.setTargetAtTime(this.muted?0:Math.min(.62,this.jumpSpeed*.009),t,.13);
+      this.windFilter.frequency.setTargetAtTime(430+this.jumpSpeed*18,t,.09);
+      this.windFilter.Q.setTargetAtTime(.61,t,.1);
+      return;
+    }
+    if(this.radials)for(const {e,tone,gain} of this.radials){
+      tone.frequency.setTargetAtTime((31+e.spool*69)*(1+e.s*.007+(e.inner?0:.018)),t,.048);
+      gain.gain.setTargetAtTime(Math.sqrt(e.spool)*(.63+.054*Math.sin(e.phase*2)),t,.063);
+    }
     const thr = phys.crashed ? 0 : phys.throttle, spd = phys.speed;
 
     // OVERDRIVE lifts the note past where the throttle alone can take it, and opens the
     // filter further than full power does — the engine has to sound like it is being asked
     // for something it does not normally give, or the extra 40% is invisible to the ear.
     const od = Math.min(1, Math.max(0, phys.overdrive ?? 0));
-    const engFreq = 42 + thr * 78 + spd * 0.25 + od * 26;
-    this.oscs.forEach(o => o.frequency.setTargetAtTime(engFreq, t, 0.06));
-    this.engFilter.frequency.setTargetAtTime(300 + thr * 950 + spd * 4 + od * 1100, t, 0.08);
-    this.engGain.gain.setTargetAtTime(this.muted || phys.crashed ? 0 : 0.045 + thr * 0.16 + od * 0.06, t, phys.crashed ? .25 : .08);
+    if(this.jetVoices)for(const {side,fan,hum,air,roar,gain,rush,breath,bass,whistle} of this.jetVoices){
+      const n=side.spool;
+      const beat=1+side.s*.011+.004*Math.sin(this.time*2.7+side.s)+.002*Math.sin(this.time*13);
+      const surge=side.surge;
+      const flutter=.93+.045*Math.sin(this.time*(5.2+side.s))+.025*Math.sin(side.phase);
+      rush.frequency.setTargetAtTime(660+2290*n+880*surge,t,.052);
+      breath.gain.setTargetAtTime((.07+.21*n+.53*surge)*flutter,t,.036);
+      bass.gain.setTargetAtTime(.148+.098*n+.14*surge,t,.064);
+      whistle.gain.setTargetAtTime(.047+.016*n+.05*surge,t,.068);
+      fan.frequency.setTargetAtTime((215+735*n*n)*beat,t,.05);
+      hum.frequency.setTargetAtTime((44+89*n)*beat,t,.065);
+      air.playbackRate.setTargetAtTime((.5+.78*n)*beat,t,.08);
+      roar.frequency.setTargetAtTime(175+1810*n*n+420*surge,t,.065);
+      gain.gain.setTargetAtTime(this.muted?0:Math.sqrt(n)*(.37+.21*n+.14*surge)*flutter*(this.pulseOn ? .72:1),t,.055);
+    }
+    if(!this.isJet){
+      const engFreq = this.isFlyer ? phys.flyerRPM/15+.46*Math.sin(this.time*5):42 + thr * 78 + spd * 0.25 + od * 26;
+      this.oscs.forEach(o => o.frequency.setTargetAtTime(engFreq, t, 0.06));
+      this.engFilter.frequency.setTargetAtTime(300 + thr * 950 + spd * 4 + od * 1100, t, 0.08);
+      this.motorPhase=((this.motorPhase||0)+dt*engFreq)%(2*Math.PI);
+      const engine=this.isFlyer ? (.068+thr*.19)*(.84+.16*Math.sin(this.motorPhase))*phys.surfaces.propeller : .045 + thr*.16 + od*.06;
+      this.engGain.gain.setTargetAtTime(this.muted || phys.crashed ? 0 : engine, t, phys.crashed ? .25 : .08);
+    }
 
-    // wind: gain cap and filter keep rising past 95 m/s with overspeed — the
+    // Wind gain and filter keep rising with overspeed so the
     // scream gets louder, brighter and rougher the deeper into the red you go
     const ovs = Math.min(1, Math.max(0, phys.overspeed ?? 0));
-    let wind = Math.min(0.5 + ovs * 0.4, Math.pow(spd / 95, 2) * 0.45);
+    let wind = Math.min(.50+ovs*.34,Math.pow(spd/165,1.4)*.43);
+    if(this.isFlyer)wind*=3.2+Math.abs(phys.flyerGust||0)*2.5+3*phys.stallMargin;
     if (phys.stalled) wind *= 1 + 0.5 * Math.sin(this.time * Math.PI * 2 * 9); // buffet
     if (ovs > 0) wind *= 1 + 0.18 * ovs * Math.sin(this.time * Math.PI * 2 * 11); // flutter
     this.windGain.gain.setTargetAtTime(this.muted ? 0 : wind, t, 0.05);
-    this.windFilter.frequency.setTargetAtTime(280 + spd * 13 + ovs * 950, t, 0.1);
+    this.windFilter.frequency.setTargetAtTime(280 + spd * 8 + ovs * 950, t, 0.1);
     this.windFilter.Q.setTargetAtTime(0.55 + ovs * 1.5, t, 0.2);
 
     // airframe creak: sustained g bends the wings — slow attack, slow AM wobble
-    const drive = Math.min(1, (phys.overG ?? 0) + Math.abs((phys.gLoad ?? 1) - 1) / 3);
+    const drive = Math.min(1, Math.abs(phys.flyerShear||0)*.62 + (phys.overG ?? 0) + Math.abs((phys.gLoad ?? 1) - 1) / 3);
     const wob = 0.62 + 0.28 * Math.sin(this.time * 2.3) + 0.1 * Math.sin(this.time * 0.83);
     const creak = this.muted ? 0 : drive * 0.05 * wob;
     this.creakGain.gain.setTargetAtTime(creak, t, creak > this._creakPrev ? 0.45 : 0.15);
@@ -316,6 +489,12 @@ export class SoundFX {
   }
 
   resetImpacts() {
+    if(this.pop){
+      const t=this.ctx.currentTime;
+      this.pop.gain.gain.cancelScheduledValues(t);
+      this.pop.gain.gain.setValueAtTime(0,t);
+      this.popNext=0;
+    }
     this.nextImpact=-Infinity;
     for(const source of this.impactVoices)source.stop();
     this.impactVoices.clear();
@@ -340,6 +519,7 @@ export class SoundFX {
 
   toggleMute() {
     this.muted = !this.muted;
+    if(this.muted)this.pulseTone(false);
     if(this.muted)this.resetImpacts();
     return this.muted;
   }

@@ -5,6 +5,7 @@ import {getTerrainSeed,BASIN} from './heightcore.js';
 import * as THREE from 'three';
 import { terrainDetail, loadGroundDetail } from './grounddetail.js';
 import { ATMO } from './atmosphere.js';
+import { crashUniforms, SCAR_GLSL } from './ground-fire.js';
 import { COAST_PALETTE } from './colorcore.js';
 
 // Shared per-pixel ground detail for standard materials, injected via
@@ -28,6 +29,9 @@ export const uBumpScale = { value: 0.65 };
 
 const NOISE_GLSL = `
 uniform sampler2D uWoodlandCoverage;
+uniform sampler2D uScars;
+uniform vec3 uScarFrame;
+uniform vec4 uBurn[3];
 uniform sampler2D uAssetGround;
 uniform sampler2D uAssetPages;
 uniform sampler2D uFields;
@@ -482,7 +486,7 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
     // here too. Without this the terrain compiles a fog chunk referencing uAtmSunDir that
     // nothing ever supplies — it reads as zero, and the ground alone stops responding to
     // the time of day while everything around it moves.
-    Object.assign(shader.uniforms, ATMO);
+    Object.assign(shader.uniforms, ATMO, crashUniforms);
     shader.uniforms.uWoodlandCoverage = woodlandUniform;
     shader.uniforms.uBasinFrame={value:BASIN?new THREE.Vector4(BASIN.x,BASIN.z,BASIN.c,BASIN.s):new THREE.Vector4()};
     shader.uniforms.uLakeHeight={value:BASIN?BASIN.h:-999.};
@@ -512,7 +516,8 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
       .replace('#include <common>', '#include <common>' + NOISE_GLSL + (coast ? SEABED_GLSL : ''))
       .replace('#include <color_fragment>',
         '#include <color_fragment>' + (coast ? COAST_GLSL + STAMPS_GLSL : '') + (detail ? DETAIL_GLSL : '') + (coast ? DISTRICTS_GLSL + WOODLAND_GLSL + ASSET_GLSL : '')
-        + (splat && coast ? SPLAT_GLSL : '') + (runway ? RUNWAY_GLSL : ''));
+        + (splat && coast ? SPLAT_GLSL : '') + (runway ? RUNWAY_GLSL : '')
+        + (coast || runway ? SCAR_GLSL : ''));
     if (coast) shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
       '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(roughnessFactor,.92,gStampCover),.19,gWet);');
     if (splat && coast) {

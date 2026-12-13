@@ -39,12 +39,19 @@
   @keyframes pulsewarn { 50% { opacity: 0.35; transform: translate(-50%, -50%) scale(1.09); } }
   #overspd { position: absolute; top: 39%; left: 50%; transform: translate(-50%, -50%); font-size: 16px; letter-spacing: 5px; color: #ff5a4d; text-shadow: 0 0 12px rgba(255,60,40,0.8); display: none; animation: pulsewarn 0.55s ease-in-out infinite; }
   #msg { position: absolute; top: 44%; left: 50%; transform: translate(-50%, -50%); font-size: 20px; letter-spacing: 3px; color: #ffe9b0; text-shadow: 0 1px 8px rgba(0,0,0,0.7); opacity: 0; transition: opacity 0.3s; }
-  /* moved up from bottom-left: the dial strip now owns the bottom of the screen */
-  #help { position: absolute; top: 14px; left: 16px; padding: 9px 13px; font-size: 11.5px; line-height: 1.75; color: rgba(210,232,250,0.82); }
-  #help kbd { background: rgba(140,190,240,0.16); border: 1px solid rgba(160,210,255,0.25); border-radius: 4px; padding: 0 5px; font-family: inherit; }
-  #help { max-width: calc(100vw - 206px); box-sizing: border-box; }
-  #help,#camera-tools { transition:opacity .55s; }
-  #ui.quiet:not(.guide) #help { opacity:0; }
+  #help { position:absolute; top:14px; left:16px; max-width:calc(100vw - 202px); box-sizing:border-box;
+    padding:9px 13px; background:rgba(8,21,34,.74); font-size:12px; line-height:1.55; color:#d5e6f3; }
+  #help .keys { display:flex; flex-wrap:wrap; gap:5px 16px; }
+  #help .keys + .keys { margin-top:6px; }
+  #help span { white-space:nowrap; }
+  #help kbd { background:#98c7ed21; border:1px solid #b6dafe47; border-radius:4px;
+    padding:1px 5px; font:inherit; color:white; }
+  #help kbd + kbd { margin-left:2px; }
+  #help .more kbd { color:#ffd58b; border-color:#ffd58b70; }
+  #ui:not(.guide) #help .extra, #ui.guide #help .more,
+  html[data-plane="flyer"] #help .retractable { display:none; }
+  #help .extra { border-top:1px solid #b6dafe38; margin-top:8px; padding-top:8px; }
+  #camera-tools { transition:opacity .55s; }
   #ui.quiet:not(.guide) #camera-tools:not(:hover):not(:focus-within) { opacity:0; }
   #ui.clean :is(#stall,#gearwarn,#overspd) { display:none !important; }
   #compact { display:none; }
@@ -60,13 +67,29 @@
   #ui.clean :is(#help,#panel,#minimap,#brand,#camera-tools) { display:none; }
   #msg { width:max-content; max-width:88vw; text-align:center; font-size:clamp(13px,1.3vw,20px); line-height:1.55; top:17%; }
   #chips .chip { background:rgba(9,19,30,.66); color:#c0d2df; }
+  @media(max-width:900px), (max-height:620px) {
+    #help { top:8px; left:8px; font-size:11px; padding:6px 8px; }
+    #help .keys { gap:3px 9px; }
+    #help kbd { padding:0 3px; }
+    #help .keys + .keys { margin-top:3px; }
+    #ui:not(.guide) #help .secondary { display:none; }
+  }
   @media(max-width:600px) {
-    #panel { transform:translateX(-50%) scale(calc((100vw - 12px) / 1023px)); }
-    #help { display:none; }
+    #panel { width:calc(100vw - 12px); transform:translateX(-50%); }
+    #panel #gauges { width:100%!important; height:auto!important; }
+    #help { max-width:calc(100vw - 126px); font-size:10px; }
+    #brand { font-size:9px; letter-spacing:1px; }
+    #ui.guide #help { max-width:calc(100vw - 16px); }
+    #ui.guide :is(#minimap,#brand) { display:none; }
     #ui #camera-tools { display:none; }
     #minimap { width:92px; height:92px; }
   }
   #paused { top: 130px; }
+  #ui.jumping > :not(#paused) {display:none!important}
+  #jump-strip {position:fixed;bottom:max(4vh,18px);left:50%;transform:translateX(-50%);z-index:6;
+    color:#fff1cf;background:#0b1c2ce0;border:1px solid #aac7df57;letter-spacing:.7px;
+    font:600 clamp(11px,1.15vw,15px)/1.8 ui-monospace,Consolas,monospace;text-align:center;
+    width:max-content;max-width:86vw;white-space:pre-wrap;padding:10px 18px;border-radius:12px;pointer-events:none}
   #camera-tools { position: absolute; right: 16px; top: 196px; width: 234px; padding: 10px; pointer-events: auto; }
   #camera-tools .camera-label { font-size: 10px; letter-spacing: 2px; color: #b5cce1; margin-bottom: 7px; }
   #camera-tools .camera-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 5px; }
@@ -162,11 +185,36 @@
   <div id="gearwarn">GEAR!</div>
   <div id="overspd">OVERSPEED</div>
   <div id="msg"></div>
-  <div id="help" class="panel">
-    <kbd>S</kbd> pull up &nbsp; <kbd>W</kbd> nose down &nbsp; <kbd>A</kbd>/<kbd>D</kbd> roll &nbsp; <kbd>Q</kbd>/<kbd>E</kbd> rudder<br>
-    <kbd>X</kbd>/<kbd>Z</kbd> throttle &nbsp; <kbd>G</kbd> gear &nbsp; <kbd>F</kbd> flaps &nbsp; <kbd>Space</kbd> brake &nbsp; <kbd>T</kbd> next runway &nbsp; <kbd>L</kbd> landing practice &nbsp; <kbd>H</kbd> clean view<br>
-    <kbd>J</kbd> simulator / minimal / cinema &nbsp; <kbd>K</kbd> ground camera &nbsp; <kbd>?</kbd> controls<br>
-    <kbd>R</kbd> reset &nbsp; <kbd>C</kbd> chase feel &nbsp; <kbd>V</kbd> chase / close / wing &nbsp; <kbd>B</kbd> free cam &nbsp; <kbd>P</kbd> tuning &nbsp; <kbd>Esc</kbd> pause &nbsp; <kbd>I</kbd> invert &nbsp; <kbd>M</kbd> mute &nbsp; mouse drag orbit &nbsp; wheel or <kbd>+</kbd>/<kbd>−</kbd> zoom &nbsp; gamepad
+  <div id="help" class="panel" role="group" aria-label="Flight controls">
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>S</kbd> Pitch</span>
+      <span><kbd>A</kbd><kbd>D</kbd> Roll</span><span><kbd>Q</kbd><kbd>E</kbd> Rudder</span>
+      <span><kbd>X</kbd><kbd>Z</kbd> Throttle +/−</span>
+    </div>
+    <div class="keys">
+      <span class="retractable"><kbd>G</kbd> Gear</span><span class="retractable"><kbd>F</kbd> Flaps</span>
+      <span class="secondary"><kbd>Space</kbd> Brake</span><span><kbd>Y</kbd> Jump</span>
+      <span id="pulse-key" hidden><kbd>U</kbd> Pulse burst</span>
+      <span><kbd>R</kbd> Reset</span><span class="more"><kbd>?</kbd> More</span>
+    </div>
+    <div class="extra">
+      <div class="keys">
+        <span><kbd>T</kbd> Next runway</span><span><kbd>L</kbd> Landing practice</span>
+        <span><kbd>Space</kbd> Open parachute</span><span><kbd>N</kbd> Aircraft</span>
+      </div>
+      <div class="keys">
+        <span><kbd>V</kbd> Camera</span><span><kbd>C</kbd> Chase feel</span><span><kbd>B</kbd> Free cam</span>
+        <span><kbd>K</kbd> Ground camera</span><span><kbd>H</kbd> Clean view</span>
+      </div>
+      <div class="keys">
+        <span><kbd>J</kbd> Simulator / minimal / cinema</span><span>Drag to orbit</span>
+        <span>Wheel or <kbd>+</kbd><kbd>−</kbd> to zoom</span>
+      </div>
+      <div class="keys">
+        <span><kbd>Esc</kbd> Pause</span><span><kbd>I</kbd> Invert</span><span><kbd>M</kbd> Mute</span>
+        <span><kbd>P</kbd> Tuning</span><span><kbd>?</kbd> Close</span>
+      </div>
+    </div>
   </div>
   <div id="camera-tools" class="panel" aria-label="Camera controls">
     <div class="camera-label">CAMERA · V TO CYCLE</div>
@@ -185,11 +233,12 @@
       <button type="button" data-display="1" aria-pressed="false">Minimal</button>
       <button type="button" data-display="2" aria-pressed="false">Cinema</button>
     </div>
+    <button id="hangar-back" type="button" style="width:100%;margin-top:5px">Change aircraft · N</button>
     <div class="camera-hint">Drag to orbit · Scroll to change distance</div>
   </div>
   <div id="gvign"></div>
   <div id="gvign-red"></div>
 </div>
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/hangar.js"></script>
 </body>
 </html>

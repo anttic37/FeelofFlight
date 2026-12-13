@@ -17,6 +17,7 @@ function noiseMap(){
  tex.generateMipmaps=tex.needsUpdate=true;
  return tex;
 }
+import {waterFX,waterFXGLSL} from './water-disturbance.js';
 const common=`
  uniform sampler2D sprayMap;
  uniform float seconds;
@@ -63,6 +64,7 @@ const ripples=`
             *(1.-smoothstep(7.,28.,abs(center.x)+6.*(swell.g-.5)));
  float streak=eddy((p-down*2.)*vec2(.64,.22)+swell.ba*2.).g;
  float foam=clamp(fringe*.62+vLower*(spray*(.54+.53*froth)+plume*smoothstep(.35,.8,streak*.6+froth*.4)),0.,1.);
+ foam=max(foam,disturbedWater(vLakeWorld,froth));
 `;
 const optics=`
  vec3 sky=mix(lakeHorizon,lakeSky,sqrt(max(0.,ray.y)));
@@ -82,14 +84,14 @@ export function addBasinWater(parent,site,clock){
  const base=lake.onBeforeCompile;
  lake.onBeforeCompile=(shader,r)=>{
   base.call(lake,shader,r);
-  Object.assign(shader.uniforms,{seconds:clock,sprayMap:map,lakeSky:{value:SKY.zenith},
+  Object.assign(shader.uniforms,waterFX,{seconds:clock,sprayMap:map,lakeSky:{value:SKY.zenith},
    lakeHorizon:{value:SKY.horizon},lakeTint:{value:SURFACE_TINT},lightDir:{value:SUN_DIR}});
   shader.vertexShader='attribute vec2 bed; varying vec3 vPool,vLakeWorld; varying float vLower;\n'+shader.vertexShader
    .replace('#include <begin_vertex>',`#include <begin_vertex>
     vLower=bed.y;
     vPool=vec3(position.x,position.z,bed.x);
     vLakeWorld=(modelMatrix*vec4(position,1.)).xyz;`);
-  shader.fragmentShader=common+surface+shader.fragmentShader
+  shader.fragmentShader=common+surface+waterFXGLSL+'\n'+shader.fragmentShader
    .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+ripples)
    .replace('#include <opaque_fragment>',optics+'\n#include <opaque_fragment>');
  };

@@ -1,4 +1,4 @@
-import { OD_GAIN } from './physics.js';
+import { OD_GAIN, SPEED_CAUTION, SPEED_LIMIT } from './physics.js';
 
 // Light-aircraft instrument panel: a row of real round dials across the bottom
 // of the screen in place of text readouts. Layout follows the classic six-pack
@@ -10,8 +10,8 @@ import { OD_GAIN } from './physics.js';
 // moving horizon/compass card are drawn over that blit. Redrawing the faces
 // every frame costs several times more for a picture that never changes.
 //
-// Arc markings are the airframe's real numbers (physics.js): 1 g stall 98 km/h,
-// full-flap stall 86, caution 389, Vne 414.
+// Stall arcs use the game's 98/86 km/h values. The high-speed arcs share
+// the thresholds used by the flight model.
 
 const R = 50;      // dial radius, design units
 const CELL = 116;  // horizontal pitch between dials
@@ -32,7 +32,7 @@ const FACE = '#0b1119';
 const INK = 'rgba(228,241,255,0.94)';
 const DIM = 'rgba(168,204,240,0.5)';
 const WARN = '#ff5a4d';
-const V_MAX = 450;   // ASI full scale, km/h
+const V_MAX = 900;   // ASI full scale, km/h
 const VS_MAX = 15;   // VSI full scale, m/s
 const RPM_MAX = 3000;
 
@@ -215,6 +215,9 @@ function digital(g, cx, cy, text, color = INK) {
 
 export class Gauges {
   constructor(canvas) {
+    this.flyer=document.documentElement.dataset.plane==='flyer';
+    this.vMax=this.flyer?90:V_MAX;
+    this.rpmMax=this.flyer?1200:RPM_MAX;
     this.W = CELL * N;
     canvas.width = Math.round(this.W * SCALE * DPR); canvas.height = Math.round(HGT * SCALE * DPR);
     canvas.style.width = Math.round(this.W * SCALE) + 'px';
@@ -238,13 +241,14 @@ export class Gauges {
 
     // --- airspeed: colour arcs are this airframe's real speeds
     let cx = this.cx[ASI];
-    const tv = (kmh) => kmh / V_MAX;
-    ring(g, cx, cy, R - 11, sweepAng(tv(86)), sweepAng(tv(200)), 'rgba(240,248,255,0.85)', 3);   // flap range
-    ring(g, cx, cy, R - 15, sweepAng(tv(98)), sweepAng(tv(389)), 'rgba(110,225,140,0.9)', 3);    // normal
-    ring(g, cx, cy, R - 15, sweepAng(tv(389)), sweepAng(tv(414)), 'rgba(255,200,80,0.95)', 3);   // caution
-    ring(g, cx, cy, R - 15, sweepAng(tv(414)), sweepAng(1), WARN, 3);                            // never exceed
-    ticks(g, cx, cy, A0, A0 + SWEEP, 18, 2, R - 6, 3.5, 7);
-    for (let v = 0; v <= 400; v += 100) label(g, cx, cy, A0 + SWEEP * tv(v), String(v), R - 20, 8.5);
+    const tv = (kmh) => kmh / this.vMax;
+    const caution=this.flyer?55:SPEED_CAUTION, red=this.flyer?66:SPEED_LIMIT;
+    if(!this.flyer)ring(g, cx, cy, R - 11, sweepAng(tv(86)), sweepAng(tv(200)), 'rgba(240,248,255,0.85)', 3);
+    ring(g, cx, cy, R - 15, sweepAng(tv(this.flyer?35:98)), sweepAng(tv(caution)), 'rgba(110,225,140,0.9)', 3);
+    ring(g, cx, cy, R - 15, sweepAng(tv(caution)), sweepAng(tv(red)), 'rgba(255,200,80,0.95)', 3);
+    ring(g, cx, cy, R - 15, sweepAng(tv(red)), sweepAng(1), WARN, 3);
+    ticks(g, cx, cy, A0, A0 + SWEEP, 18, 4, R - 6, 3.5, 7);
+    for (let v = 0; v < this.vMax; v += this.flyer?15:200) label(g, cx, cy, A0 + SWEEP * tv(v), String(v), R - 20, 8.5);
     caption(g, cx, cy, 'AIRSPEED km/h');
 
     // --- attitude: only the fixed bank scale is static
@@ -287,11 +291,12 @@ export class Gauges {
 
     // --- tachometer
     cx = this.cx[TAC];
-    const tr = (r) => r / RPM_MAX;
-    ring(g, cx, cy, R - 13, sweepAng(tr(1800)), sweepAng(tr(2700)), 'rgba(110,225,140,0.9)', 3);
-    ring(g, cx, cy, R - 13, sweepAng(tr(2800)), sweepAng(1), WARN, 3);
-    ticks(g, cx, cy, A0, A0 + SWEEP, 30, 5, R - 6, 3.5, 7);
-    for (let r = 5; r <= 30; r += 5) label(g, cx, cy, A0 + SWEEP * tr(r * 100), String(r), R - 19, 8.5);
+    const tr = (r) => r / this.rpmMax;
+    ring(g, cx, cy, R - 13, sweepAng(tr(this.flyer?730:1800)), sweepAng(tr(this.flyer?1020:2700)), 'rgba(110,225,140,0.9)', 3);
+    ring(g, cx, cy, R - 13, sweepAng(tr(this.flyer?1050:2800)), sweepAng(1), WARN, 3);
+    const step=this.flyer?2:5;
+    ticks(g, cx, cy, A0, A0 + SWEEP, this.rpmMax/100, step, R - 6, 3.5, 7);
+    for (let r = step; r <= this.rpmMax/100; r += step) label(g, cx, cy, A0 + SWEEP * tr(r * 100), String(r), R - 19, 8.5);
     caption(g, cx, cy, 'RPM x100');
 
     // --- G meter: amber from sustained-load territory, red at the 4.5 g limit
@@ -373,7 +378,7 @@ export class Gauges {
     let cx = this.cx[ASI];
     const kmh = phys.airspeed * 3.6;
     const hot = (phys.overspeed ?? 0) > 0.12;
-    needle(g, cx, cy, sweepAng(kmh / V_MAX), R - 12, hot ? WARN : INK);
+    needle(g, cx, cy, sweepAng(kmh / this.vMax), R - 12, hot ? WARN : INK);
     hub(g, cx, cy);
     digital(g, cx, cy, String(Math.round(kmh)), phys.stalled ? WARN : INK);
 
@@ -404,10 +409,10 @@ export class Gauges {
     // there is something beyond full throttle, and it costs one multiply.
     const od = dead ? 0 : (phys.overdrive || 0);
     const power = dead ? 0 : phys.throttle * (1 + OD_GAIN * od);
-    const rpm = dead ? 0 : 600 + power * 2400;
+    const rpm = dead ? 0 : this.flyer ? phys.flyerRPM : 600 + power * 2400;
     // clamped just past full scale so the needle PINS against the stop rather than
     // wrapping back around the dial and reading as a low RPM
-    needle(g, cx, cy, sweepAng(Math.min(1.04, rpm / RPM_MAX)), R - 12, od > 0.05 ? WARN : INK);
+    needle(g, cx, cy, sweepAng(Math.min(1.04, rpm / this.rpmMax)), R - 12, od > 0.05 ? WARN : INK);
     hub(g, cx, cy);
     digital(g, cx, cy, Math.round(power * 100) + '%', od > 0.05 ? WARN : INK);
 
