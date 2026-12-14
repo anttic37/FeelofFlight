@@ -9,6 +9,66 @@ const texture=new THREE.DataTexture(data,RES,RES,THREE.RGFormat);
 texture.minFilter=texture.magFilter=THREE.LinearFilter;
 texture.generateMipmaps=false;texture.needsUpdate=true;
 export const woodlandUniform={value:texture};
+// 32 m cells describe the island before its first flyover. The same small
+// residency map gates every 320 m batch and its footprint on the terrain.
+const MAP=512,TILES=64;
+const remote=new THREE.DataTexture(new Uint8Array(MAP*MAP),MAP,MAP,THREE.RedFormat);
+remote.minFilter=remote.magFilter=THREE.LinearFilter;
+remote.needsUpdate=true;
+const ready=new THREE.DataTexture(new Uint8Array(TILES*TILES),TILES,TILES,THREE.RedFormat);
+ready.needsUpdate=true;
+export const forestUniforms={
+ uForestEye:{value:new THREE.Vector3()},uForestReady:{value:ready},
+ uForestMap:{value:remote},uForestMix:{value:0}
+};
+export function streamWoodland(seed){
+ const worker=new Worker(new URL('./forest-worker.js',import.meta.url),{type:'module'});
+ let complete=false,previous=performance.now();
+ worker.onmessage=({data})=>{
+  remote.image.data=data;remote.needsUpdate=true;complete=true;worker.terminate();
+ };
+ worker.onerror=()=>{console.warn('Distant woodland unavailable');worker.terminate();};
+ worker.postMessage({type:'skyline',seed,res:MAP});
+ const ages=new Map();
+ function write(slot,v){
+  if(ready.image.data[slot]===v)return;
+  ready.image.data[slot]=v;ready.needsUpdate=true;
+ }
+ return {
+  enter(x,z){
+   const slot=(z+TILES/2)*TILES+x+TILES/2;
+   ages.set(slot,0);write(slot,0);
+  },
+  leave(x,z){
+   const slot=(z+TILES/2)*TILES+x+TILES/2;
+   ages.delete(slot);write(slot,0);
+  },
+  update(pos){
+   forestUniforms.uForestEye.value.copy(pos);
+   const now=performance.now(),dt=Math.min(.09,(now-previous)*.001);previous=now;
+   if(complete)forestUniforms.uForestMix.value=Math.min(1,forestUniforms.uForestMix.value+dt/1.1);
+   for(const [slot,age] of ages){
+    const t=Math.min(1,age+dt/.82);
+    write(slot,Math.round(255*t*t*(3-2*t)));
+    if(t===1)ages.delete(slot);else ages.set(slot,t);
+   }
+  },
+  get fading(){return ages.size;},
+  get ready(){return complete;},
+  dispose(){worker.terminate();ages.clear();ready.image.data.fill(0);ready.needsUpdate=true;forestUniforms.uForestMix.value=0;}
+ };
+}
+export const forestFadeGLSL=`
+ uniform vec3 uForestEye;
+ uniform sampler2D uForestReady;
+ float forestReady(vec2 p){
+   return textureLod(uForestReady,(floor(p/320.)+32.5)/64.,0.).r;
+ }
+ float forestRange(vec3 p){
+   vec3 delta=p-uForestEye;
+   return max(length(delta.xz),length(delta)*.84);
+ }
+`;
 let dirty=false,lastUpload=-Infinity,uploads=0,treesRecorded=0;
 let minX=RES,minZ=RES,maxX=-1,maxZ=-1,uploadedBytes=0,initialized=false;
 const patch=new THREE.DataTexture(null,1,1,THREE.RGFormat),offset=new THREE.Vector2();

@@ -16,10 +16,10 @@ const ANCHORS = ['HILLS_C', 'DESERT_C', 'FOREST_C', 'MTN_A', 'MTN_B', 'PEAK'];
 const BASELINE = {
   "1": {
     "count": 1988,
-    "heights": "c916419617da22bf741b3a1b7477763895772bc65df5f68c3b56c7c7735fd41a",
+    "heights": "d08590d9c1aff75a1f9da0b6831dbf085c12293b0a79636dbc61dc9b2be36caa",
     "weights": "ac0f871750f12bff696a7f3a1818753b54147f03651d54355d39774631e405eb",
-    "colors": "95e4669dbe428ae49a4fdc64113c20d72dd4202255d714c04ee2e35ffbfe102e",
-    "surfaces": "6d8994c2f8901dcbd027456798b8906b891deb6aa414238dd8ad70c72b827534",
+    "colors": "73a48d94c6c25877072aa3020a1bce1bb6158d59a315832275fb72992b212ae5",
+    "surfaces": "818e9fc5b653727a6ab59c30ae3de5cfa7898deff86b1d9813bede89e4e7e126",
     "layout": "806bb8e3dc94e97fcd0eaf1bc65039f45514917feabf850f7d10960ee4748c88",
     "bounds": [
       -20,
@@ -29,10 +29,10 @@ const BASELINE = {
   },
   "2": {
     "count": 1988,
-    "heights": "175726ba1a881bda4ea17c55c54c3adb6e29e6a1cf4da928c782dd9b83e22def",
+    "heights": "78a8157262ec123d9793a75eaac97c2c5edb369b6879f7d7b73f9a9cc10af3c8",
     "weights": "c6e5013c91a3a4a6c707c4581a8216430e67560f9b652bc051af127252419cd4",
-    "colors": "dee3cb2ff28c4acc05e093fb1d229c2dd5ea31150adab493bc4ab7e4a0295997",
-    "surfaces": "2da7b2f65b39a94a372e6920832165872a9f704e6760d2f6a94afd943b532cde",
+    "colors": "861a51015847d5ba85aa955dd5707de463b7fe06c857d4ee03b3162cabf47920",
+    "surfaces": "5fea7d1e98d14f1e6ce78b9654edab5d97d3c100a46ef2e1c4b30c30b8626f27",
     "layout": "ca41599c9d16ae9b1422c9515615c993b48b869fd4715593d4831390d2163231",
     "bounds": [
       -25.420893187723035,
@@ -42,10 +42,10 @@ const BASELINE = {
   },
   "1234": {
     "count": 1979,
-    "heights": "27b2d2e84684648e8a2f6c32b188d68ae3f5fc143e75a3775f8a4c4a467d3917",
+    "heights": "fadd4b857644c62714ea744f7d54130bdcbd62b58ef34f209e4231b5869547c0",
     "weights": "045f52173ddde45abc111e1987fdebe7976f82331f610a4f9ca1a3d58809ebb8",
-    "colors": "c600dbb8a0da1b6dfe352056dc25834f19f77413af4273bb4ccc5bb57c5d13a4",
-    "surfaces": "a067ad6e09e8cb37d10ebc7f4c527c7861d6ddd93ee573dfae39ab8d3e4f5ea5",
+    "colors": "8fe98881ee8153861167daa9db024d1b8207ca20d84fb9b98e98e20cc5f4a4bf",
+    "surfaces": "f02a0d1baa4f1838b22a986b3d7e9baf00157ed3519ecc923248b49108ab8879",
     "layout": "2eac9dd18b3990d01f6b301d8cf8eec91c97cbd094bf934a0910b721a21ceb41",
     "bounds": [
       -37.69112413979575,
@@ -55,10 +55,10 @@ const BASELINE = {
   },
   "4294967295": {
     "count": 2006,
-    "heights": "b64bbd17852c4c6c13c1d4163da1102c670857c5431e093abab9b27fbe417d0b",
+    "heights": "c83208ac98ed75e92803e59a300381593fa469934ea1b442b18e696c50d5632a",
     "weights": "f39586845ded91a8731f3a7b3bda067859faa54a02b75254c5e8f2661e4e8f57",
-    "colors": "a2ba5e8b97c10b18cfe905aaf00fa78689362dc798f47a555be3e01a8183e63b",
-    "surfaces": "3b9b8232d477e59f2a6f72ce4999aad60e7bf2762deade3c7cf4a4719aef0c15",
+    "colors": "de21d02cc521e37b4194dd085431af2817572df4a3f93c1377659c4c8358c2b4",
+    "surfaces": "f203909b452e6c2ec17d325c58b220f2c49aa3ff9c76b6b0f5a1f45ca08fccc4",
     "layout": "d56e4e4f5a1c002a8ab81989ba4e1e7e0bdc3e3ffbe9d38125309a28398bdff4",
     "bounds": [
       -20,

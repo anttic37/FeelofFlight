@@ -470,6 +470,14 @@ export function createRunways(scene) {
   }
   for(const s of [-1,1])for(let i=0;i<7;i++)
     panes.push(new THREE.BoxGeometry(2.37,1.24,.14).translate(-16.5+2.8*i,5.37,7.51*s));
+  // A 1 x 2.1 m personnel door on either side gives the shed a human scale.
+  for(const s of [-1,1]){
+    const z=s*7.54;
+    panes.push(new THREE.BoxGeometry(1,2.1,.09).translate(-1,1.34,z));
+    rails.push(new THREE.BoxGeometry(.78,1.18,.05).translate(-1,.98,z+s*.05),
+      new THREE.BoxGeometry(.19,.045,.09).translate(-.69,1.32,z+s*.095),
+      new THREE.BoxGeometry(1.34,.09,.63).translate(-1,2.57,z+s*.24));
+  }
   add(mergeGeometries(rails),panel,0,0,0,false);
   add(mergeGeometries(panes),glass,0,0,0,false);
   // office lean-to on the far end, lower and in the trim colour
@@ -496,15 +504,15 @@ export function createRunways(scene) {
   function vehicle(x,z,bowser){
     const parts=[],r=bowser?.46:.34,d=bowser?.93:.69;
     const box=(hex,w,h,l,x,y,z)=>parts.push(tintPart(new THREE.BoxGeometry(w,h,l).translate(x,y,z),hex));
-    box(0x444a4a,bowser?5:2.8,.43,2*d,0,r+.11,0);
-    const cab=bowser?-1.65:.07;
+    box(0x444a4a,bowser?7:2.8,.43,2*d,0,r+.11,0);
+    const cab=bowser?-2.65:.07;
     box(bowser?0xac3c29:0xe9a437,1.59,.66,1.95*d,cab,r+.56,0);
     box(0x2a4355,1.4,.69,1.84*d,cab,r+1.22,0);
     box(0xe4dbc5,1.64,.15,2*d,cab,r+1.63,0);
-    if(bowser)parts.push(tintPart(new THREE.CylinderGeometry(.83,.83,3.15,14).rotateZ(Math.PI/2).translate(.85,1.61,0),0xe3dcc9));
+    if(bowser)parts.push(tintPart(new THREE.CylinderGeometry(.94,.94,5,16).rotateZ(Math.PI/2).translate(.85,1.72,0),0xe3dcc9));
     else box(0xd99932,.64,.41,1.91*d,-1,.88,0);
     for(const s of [-1,1])for(const axle of [-1,1]){
-      const a=axle*(bowser?1.57:.93);
+      const a=axle*(bowser?2.45:.93);
       parts.push(tintPart(new THREE.CylinderGeometry(r,r,.31,12).rotateX(Math.PI/2).translate(a,r,s*d),0x252928));
       parts.push(tintPart(new THREE.CylinderGeometry(.51*r,.51*r,.06,8).rotateX(Math.PI/2).translate(a,r,s*(d+.16)),0x888f93));
       box(0x65594b,.09,.75,.084,cab+axle*.67,r+1.23,s*d*.9);

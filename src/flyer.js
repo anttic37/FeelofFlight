@@ -156,6 +156,8 @@ export async function loadPlane(){
     }
   }
   const frame=part('Fuselage skid frame');
+  // Skid to highest point of the propeller sweep is 2.80 m.
+  const shaftY=.165;
   plane.breakawayParts.unshift({object:frame,strength:24,hitPoints:40,retainCore:true,
     timber:true,cell:1.55,density:7});
   for(const s of [-1,1]){
@@ -194,19 +196,19 @@ export async function loadPlane(){
     plane.elevators.push(elevator);
     for(const h of [-.34,.34])fabric(elevator,s,h,1.85,.606,6);
     for(const d of [.65,1.75])beam(elevator,[s*d,-.34,0],[s*d,.37,0],.017,oak);
-    beam(frame,[s*1.75,-.81,.17],[s*1.75,.05,1.33],.029);
-    beam(frame,[s*1.75,.94,.21],[s*1.75,.05,1.33],.029);
-    beam(frame,[s*1.75,.05,.57],[s*1.75,.05,1.43],.044,metal);
+    beam(frame,[s*1.75,-.81,.17],[s*1.75,shaftY,1.33],.029);
+    beam(frame,[s*1.75,.94,.21],[s*1.75,shaftY,1.33],.029);
+    beam(frame,[s*1.75,shaftY,.57],[s*1.75,shaftY,1.43],.044,metal);
     beam(frame,[x,-.86,-2.85],[x,-.61,-3.055],.026);
     beam(frame,[x,-.64,-3.055],[-x,.066,-3.055],.006,metal);
     beam(frame,[x,-.79,.65],[-x,-1.27,-.78],.007,metal);
     beam(frame,[x,-.76,-.77],[-x,-.835,.68],.007,metal);
     for(const h of [-.32,.37])beam(elevator,[s*.65,h,0],[s*1.75,.05-h,0],.005,metal);
-    const prop=part(title+'wooden propeller','propeller',10,0,s*1.75,.05,1.45);
+    const prop=part(title+'wooden propeller','propeller',10,0,s*1.75,shaftY,1.45);
     for(const d of [-1,1])blade(prop,d,s);
     beam(prop,[0,0,-.071],[0,0,.058],.125,oak);
     oval(prop,0,0,0,.113,.113,.094,brass);
-    prop.rotation.z=s*.68;plane.props.push(prop);
+    prop.rotation.z=s*1.527;plane.props.push(prop);
   }
   const tail=part('Twin rudder','rudder',11,0,0,-.055,2.38);plane.rudder=tail;
   for(const x of [-.18,.18]){
@@ -246,10 +248,10 @@ export async function loadPlane(){
   for(const d of [-1,1]){
     const z=.56+.052*d;
     beam(frame,[.29,-.61,z-.014],[.29,-.61,z+.014],.048,brass);
-    beam(frame,[d*1.75,.05,z-.021],[d*1.75,.05,z+.021],.115,metal);
+    beam(frame,[d*1.75,shaftY,z-.021],[d*1.75,shaftY,z+.021],.115,metal);
     for(const b of [-1,1]){
       const dz=d<0 ? .016*b:0;
-      beam(frame,[.29,-.61+.043*b,z+dz],[d*1.75,.05+d*.105*b,z+dz],.009,metal);
+      beam(frame,[.29,-.61+.043*b,z+dz],[d*1.75,shaftY+d*.105*b,z+dz],.009,metal);
     }
   }
   // Instrument shelf, watch and small air-speed cups on the forward stay.
@@ -278,6 +280,9 @@ export async function loadPlane(){
   };
   box(frame,-.36,-.725,-.08,.51,.096,1.67,oak);
   const pilot=plane.pilot=joint(frame,'Aviator',-.36,-.53,-.14);
+  // Match the jumper's stature from cap to heels, excluding the outstretched hands.
+  pilot.scale.setScalar(.9);
+  pilot.position.y-=.022;
   const head=plane.head=joint(pilot,'Flat cap',0,.28,-.79);
   const jacket=oval(pilot,0,.048,-.266,.214,.166,.415,coat);
   jacket.rotation.x=.24;
@@ -388,7 +393,7 @@ export function updatePlaneVisual(plane,input={},phys={},dt=0){
   plane.rudder.rotation.y=roll*.37+.044*shear+.047*flutter*Math.sin(33*t);
   // Pivot about the shoulders so the left hand stays on its lever.
   plane.pilot.rotation.y=.105*roll+.016*shear;
-  plane.pilot.position.x=-.36+Math.sin(plane.pilot.rotation.y)*.95;
+  plane.pilot.position.x=-.36+Math.sin(plane.pilot.rotation.y)*.855;
   plane.pilot.rotation.z=-.106*roll-.066*shear;
   plane.pilot.rotation.x=.021*gust+.008*rattle+.006*motion*Math.sin(t*3);
   plane.head.rotation.set(-.06*(input.pitchSm||0)+.058*gust+.016*rattle,

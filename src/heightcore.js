@@ -555,7 +555,17 @@ function genTerrainHeight(x, z) {
   return h;
 }
 function baseHeightGen(x, z) {
-  return applyCorridors(x, z, applyPlatforms(x, z, genTerrainHeight(x, z)));
+  let h=genTerrainHeight(x,z);
+  // Low windrows behind the swash zone. Keep the shoreline and all graded
+  // pads intact, including the collision surface sampled by the aircraft.
+  if(h>1.3&&h<16){
+    const belt=smooth(1.3,4,h)*(1-smooth(8,16,h));
+    const u=.913*x+.408*z,v=.913*z-.408*x;
+    const drift=noise2(u*.006+43,v*.009-17);
+    const sand=noise2(u*.009+7,v*.029+drift*2);
+    h+=2.45*belt*smooth(.28,.64,drift)*smooth(.21,.89,sand);
+  }
+  return applyCorridors(x,z,applyPlatforms(x,z,h));
 }
 
 function biomeWeightsGen(x, z) { // standard moisture-map biomes + the range mask

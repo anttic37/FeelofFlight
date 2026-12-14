@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {ATMO} from './atmosphere.js';
+import {forestUniforms,forestFadeGLSL} from './woodland-coverage.js';
 
 // Cutout branch fans on the outside of each crown. One reusable texture
 // per species, no sorting, no shadow pass and no per-tree animation on CPU.
@@ -45,14 +46,16 @@ export function foliage(){
  for(const m of models){
   m.material=new T.MeshStandardMaterial({map:m.tex,alphaTest:.43,side:T.DoubleSide,roughness:1});
   m.material.onBeforeCompile=s=>{
-   Object.assign(s.uniforms,ATMO,{breeze:wind});
-   s.vertexShader='uniform vec3 breeze;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   Object.assign(s.uniforms,ATMO,forestUniforms,{breeze:wind});
+   s.vertexShader=forestFadeGLSL+'uniform vec3 breeze; varying float vLeafWeight;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
     vec3 base=instanceMatrix[3].xyz;
     float phase=dot(base.xz,vec2(.07,.1))+breeze.z*1.8;
     transformed.xz+=breeze.xy*uv.y*(.11*sin(phase)+.045*sin(phase*2.3+position.y));
-    transformed.xz*=1.-.43*smoothstep(220.,408.,distance(base,cameraPosition));`);
-   s.fragmentShader=s.fragmentShader.replace('#include <alphatest_fragment>',`
-    diffuseColor.a*=1.-smoothstep(325.,425.,vFogDepth);
+    float d=distance(base,uForestEye);
+    vLeafWeight=forestReady(base.xz)*(1.-smoothstep(250.,414.,d));
+    transformed.xz*=1.-.43*smoothstep(220.,408.,d);`);
+   s.fragmentShader='varying float vLeafWeight;\n'+s.fragmentShader.replace('#include <alphatest_fragment>',`
+    if(vLeafWeight<=fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715)))))discard;
     #include <alphatest_fragment>`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
     totalEmissiveRadiance+=diffuseColor.rgb*uAtmSunPower*(.035+.48*pow(max(0.,vFogMu),5.));`);
   };

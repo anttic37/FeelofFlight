@@ -11,7 +11,7 @@ function building(kind,width,depth){
   const wood=0xefe3c9,trim=0x56493a,window=0x25394a;
   const a=width/2,b=depth/2,h=barn?5.7:inn?6.6:small?3.2:4.1;
   const peak=h+(barn?4.6:small?3.45:inn?3.6:3.1);
-  const verts=[],colors=[],finishes=[],c=new THREE.Color();
+  const verts=[],colors=[],finishes=[],c=new THREE.Color(),walls=[];
   function face(col,A,B,C,D){
     c.setHex(col);
     for(const v of D?[A,B,C,A,C,D]:[A,B,C]){
@@ -20,11 +20,31 @@ function building(kind,width,depth){
   }
   function box(col,x,y,z,w,height,d){
     const l=x-w/2,r=x+w/2,f=z+d/2,k=z-d/2,t=y+height;
+    if(kind==='ruin'&&t>.48)walls.push(new THREE.Box3(new THREE.Vector3(l,y,k),new THREE.Vector3(r,t,f)));
     face(col,[l,y,f],[r,y,f],[r,t,f],[l,t,f]);
     face(col,[r,y,k],[l,y,k],[l,t,k],[r,t,k]);
     face(col,[l,y,k],[l,y,f],[l,t,f],[l,t,k]);
     face(col,[r,y,f],[r,y,k],[r,t,k],[r,t,f]);
     face(col,[l,t,f],[r,t,f],[r,t,k],[l,t,k]);
+  }
+  if(kind==='ruin'){
+    // Low broken masonry courses, an empty doorway and a surviving chimney.
+    const stones=[0x887e6a,0x67665b,0x98907d,0x827c73,0x757563];
+    for(const side of [-1,1]){
+      for(let i=0;i<12;i++){
+        if(side>0&&(i===5||i===6))continue;
+        const height=.42+2.55*Math.exp(-.32*i)+.57*Math.cos(i*1.16+side)**2;
+        box(stones[(i+2+side)%5],i-5.5,-2,side*(b-.33),.998,2+height,.7);
+      }
+      for(let i=0;i<8;i++){
+        const height=(side<0?2.54:.77)+.5*Math.cos(i*1.67)-.06*i;
+        box(stones[i%5],side*(a-.37),-2,i-3.5,.74,2+height,1);
+      }
+    }
+    box(0x645c51,-4.65,-2,-2.3,1.52,6.6,1.3);
+    box(0x403e36,-4.65,4.6,-2.3,.96,.04,.79);
+    for(let i=0;i<17;i++)box(stones[i%5],4*Math.sin(i*3.79),-1,3.2*Math.cos(i*7.1),.77,1.28+.17*Math.sin(i),.48);
+    return geometry();
   }
   box(0x736d63,0,-2.8,0,width+.14,3.15,depth+.14);
   box(wall,0,.35,0,width,h-.35,depth);
@@ -149,19 +169,23 @@ function building(kind,width,depth){
     box(0x955842,-a*.59,h,1,.85,peak-h+.81,.85);
     box(trim,-a*.59,peak+.78,1,1,.2,1);
   }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
-  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  g.setAttribute('finish',new THREE.Float32BufferAttribute(finishes,1));
-  g.computeVertexNormals();
-  return g;
+  return geometry();
+  function geometry(){
+    const g=new THREE.BufferGeometry();
+    if(walls.length)g.userData.walls=walls;
+    g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+    g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    g.setAttribute('finish',new THREE.Float32BufferAttribute(finishes,1));
+    g.computeVertexNormals();
+    return g;
+  }
 }
 
 // Windbreaks and garden hedges sit on the back of individual house lots.
 function plantGardens(scene,buildings,roads){
   const plants=[];
   for(const p of buildings){
-    if(p.kind==='barn')continue;
+    if(p.kind==='barn'||p.kind==='ruin')continue;
     const c=Math.cos(p.yaw),s=Math.sin(p.yaw);
     const count=p.tint>.96?5:3;
     for(let i=0;i<count;i++){
@@ -260,6 +284,7 @@ export function createSettlements(scene,obstacles,tracks){
       const lots=buildings.filter(p=>p.kind===kind);
       const mesh=new THREE.InstancedMesh(building(kind,lots[0].width,lots[0].depth),mat,lots.length);
       mesh.name=kind;
+      if(kind==='ruin')mesh.userData.solidBounds=mesh.geometry.userData.walls;
       if(kind==='church'){
         const bound=(x,y,z,w,h,d)=>new THREE.Box3(new THREE.Vector3(x-w/2,y,z-d/2),new THREE.Vector3(x+w/2,y+h,z+d/2));
         mesh.userData.solidBounds=[bound(0,-2,0,17,11.6,12),bound(-5.5,9,0,5.6,6,5.6),bound(-5.5,15,0,3.8,4,3.8),bound(-5.5,19,0,1.9,5.7,1.9)];
@@ -269,8 +294,8 @@ export function createSettlements(scene,obstacles,tracks){
         dummy.scale.set(.98+.07*Math.cos(p.z),.97+.1*Math.sin(p.x),1);dummy.updateMatrix();
         mesh.setMatrixAt(i,dummy.matrix);
         mesh.setColorAt(i,tint.setRGB(p.tint,p.tint*.97,.44+p.tint*.52));
-        groundPad(p.x,p.z,p.width*.85+3,p.depth*.93+3,p.yaw,.23);
-        groundPad(p.x,p.z,p.width*.64,p.depth*.69,p.yaw,.98);
+        groundPad(p.x,p.z,p.width*.85+3,p.depth*.93+3,p.yaw,p.remote?.12:.23);
+        groundPad(p.x,p.z,p.width*.64,p.depth*.69,p.yaw,kind==='ruin'?.17:.98);
       }
       mesh.computeBoundingSphere();mesh.castShadow=mesh.receiveShadow=true;
       group.add(mesh);
@@ -279,12 +304,13 @@ export function createSettlements(scene,obstacles,tracks){
     for(const path of data.bridgeRoads)paintLane(path,3.8,.72);
     for(const p of data.turnouts)groundPad(p.x,p.z,13,13,0,.59);
     for(const path of drives)paintLane(path,2.4,.51);
+    for(const path of data.trails)paintLane(path,1.45,.46,true);
     plantGardens(scene,buildings,roads);
     mapFarms(towns,buildings,data.fields);
     commitGround();
     scene.add(group);
     Object.assign(stats,{ready:true,towns,roads,buildings,bridgeRoads:data.bridgeRoads,links:roads.length-towns.length-towns.reduce((n,t)=>n+t.farms,0),
-      batches:group.children.length,installMs:performance.now()-start});
+      trails:data.trails,batches:group.children.length,installMs:performance.now()-start});
   };
   worker.postMessage({seed:getTerrainSeed(),obstacles:obstacles.map(({x,z})=>({x,z})),tracks});
   return stats;

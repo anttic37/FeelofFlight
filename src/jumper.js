@@ -2,8 +2,9 @@ import * as T from 'three';
 import {assembly,paint,rings} from './aircraft-art.js';
 const {smoothstep,clamp}=T.MathUtils;
 const down=new T.Vector3(0,-1,0);
-// Metres from the hip pivot to the boot sole in the standing pose.
-export const HIP_HEIGHT=.962;
+// Standing pose is 1.723 m from boot to helmet in model space.
+const suitScale=1.80/1.723, hipToSole=.962;
+export const HIP_HEIGHT=hipToSole*suitScale;
 
 export function makeJumper(rig){
   const {part,mesh,box,sphere,rod,finish}=assembly({group:rig});
@@ -200,6 +201,7 @@ export function makeJumper(rig){
     sides.push({sign,arm,fore,thigh,shin,shoe,hand,link,riser,grip,tape,toggle});
   }
   finish();
+  harness.scale.setScalar(suitScale);
   const a=new T.Vector3(),dir=new T.Vector3();
   const inv=new T.Matrix4(),suspension=new T.Euler();
   const packPoint=new T.Vector3(),pose=new T.Quaternion(),lower=new T.Quaternion();
@@ -214,7 +216,12 @@ export function makeJumper(rig){
     const t=g.clock,f=g.fill,open=g.lines;
     const land=smoothstep(settle,0,.69),hang=smoothstep(f,0,.76)*(1-land);
     const flying=ended?1-land:1;
-    const air=(1-smoothstep(g.opening,.78,1.99))*flying;
+    // Late line stretch picks the shoulders up first. The legs trail
+    // through the first pull and swing forward as the wing catches air.
+    const deployment=g.deployTime;
+    const seat=g.seated*flying,hatch=g.hatch*flying;
+    const air=(1-seat-hatch)*(1-.64*smoothstep(deployment,.55,.99)-.36*smoothstep(deployment,.99,1.72))*flying;
+    const snap=g.stretch*g.ram*flying, surge=g.bloom*g.ram*flying;
     const track=g.track,deploy=smoothstep(g.opening,-.01,.19)*(1-smoothstep(g.opening,.22,.52));
     const brace=g.catch*flying;
     const tuck=hang*smoothstep(height,1,7);
@@ -224,25 +231,31 @@ export function makeJumper(rig){
     const pitchSlope=slope?clamp(-slope.z,-.4,.4):0,rollSlope=slope?clamp(slope.x,-.4,.4):0;
     const dip=.027+.105*crouch+.003*breath+Math.abs(.154*rollSlope+.088*pitchSlope);
     const sway=clamp(g.torso*.79+.09*g.steer,-.96,.96)*hang;
-    const lean=clamp(.19+.68*g.lean-.065*g.front,-.47,.65)*hang;
-    const lag=clamp(g.legSwing,-.32,.32)*tuck;
+    const lean=clamp(.19+.76*g.lean-.085*g.front,-.93,.84)*hang;
+    const trail=g.legTrail*tuck;
+    const lag=clamp(g.legSwing,-.44,.44)*tuck*(1-.63*trail);
     const kick=clamp(g.torsoRate,-1,1)*tuck;
     const loose=flying*smoothstep(height,.65,4);
     const drift=clamp(g.legDrift,-.32,.32)*loose;
     const scissor=clamp(g.scissor,-.29,.29)*loose;
-    const tumble=air*(.24*Math.exp(-t*1.35)*Math.sin(4.5*t)+.06*g.gust);
-    body.rotation.set((-1.34-.23*track+.042*g.gust+.13*g.brake)*air+lean+.22*brace,
-      -.19*g.steer*flying+.11*kick,-sway-.32*g.steer*air+tumble,'ZXY');
-    harness.position.set(.21*(g.swing-g.torso)*hang+rest*shift,-rest*dip+.09*brace,.18*(g.pitch-g.lean)*hang+rest*.06*crouch);
+    const tumble=air*(.06*g.gust-g.fallBank);
+    const out=g.tipOut*flying;
+    body.rotation.set((-1.34-.23*track+.042*g.gust+.13*g.brake)*air+lean+.21*brace+.24*snap-.13*surge,
+      -.19*g.steer*flying+.11*kick+.7*g.twist*flying,-sway+tumble,'ZXY');
+    body.rotation.x+=.12*seat-.22*hatch-.20*out;
+    // Roll around the prone torso's long axis. Complete the turn instead
+    // of playing it backwards when the exit pose blends into freefall.
+    if(g.tipOut>0&&!ended)body.rotation.y+=2*Math.PI*smoothstep(t,0,1.04);
+    harness.position.set(.21*(g.swing-g.torso)*hang+rest*shift,-rest*dip+.09*brace+.095*snap+.075*surge,.18*(g.pitch-g.lean)*hang+rest*.06*crouch).multiplyScalar(suitScale);
     body.rotation.x-=rest*(.095+.28*crouch+.016*breath);
     body.rotation.y+=rest*(.125+.025*breath);
     body.rotation.z+=rest*(.036+.018*breath);
-    head.rotation.set(.76*air-.61*lean+.04*Math.cos(t*2.7)-.16*brace+rest*(.09+.18*crouch+.054*breath),
+    head.rotation.set(.76*air-.61*lean+.04*Math.cos(t*2.7)-.16*brace-.23*snap+.18*surge+rest*(.09+.18*crouch+.054*breath),
       -.54*g.steer*flying-.24*deploy+rest*(.31*Math.sin(settle*.97)-.13),.43*sway-.047*rest);
     for(const side of sides){
       const {sign:s,arm,fore,thigh,shin,shoe}=side;
       const pull=s<0?g.left:g.right;
-      const reach=smoothstep(g.opening,.68,1.66)*flying;
+      const reach=smoothstep(deployment,.55,1.18)*flying;
       const front=g.front*reach*(1-pull);
       arm.rotation.set(.06+.36*air+.23*reach+.47*front,0,
         s*(.135+1.24*air+reach*(2.03-1.94*pull)-.27*front),'ZXY');
@@ -251,6 +264,13 @@ export function makeJumper(rig){
       arm.rotation.z+=s*rest*(.085+.28*crouch+.04*s);
       fore.rotation.x+=rest*(.13-.1*s+.2*crouch);
       fore.rotation.z-=s*rest*.16;
+      if(seat+hatch>0){
+        const compact=seat+hatch;
+        arm.rotation.x+=.29*compact;
+        arm.rotation.z+=s*.12*compact;
+        fore.rotation.x+=1.46*compact;
+        fore.rotation.z-=s*.59*compact;
+      }
       if(air>0){
         // Belly-to-earth box position. Elbows lead a turn and the hands
         // sweep back during tracking. Aim forearms in torso space.
@@ -266,18 +286,24 @@ export function makeJumper(rig){
         lower.setFromUnitVectors(down,dir.applyQuaternion(pose.invert()));
         fore.quaternion.slerp(lower,air);
       }
-      thigh.rotation.set(.09+(-.26+.18*track+.14*g.brake)*air+.82*tuck+.32*crouch+.21*hang*g.brake+lag+.1*s*kick+s*scissor+.35*brace,
+      thigh.rotation.set(.09+(-.26+.18*track+.14*g.brake)*air+.82*tuck+.32*crouch+.21*hang*g.brake+lag+.1*s*kick+s*scissor+.24*brace-.42*snap+.53*surge,
         -.22*drift,s*(.086+(.4-.31*track)*air+.126*tuck)-.18*kick-drift);
-      shin.rotation.set(-.14-(.88-.77*track+.25*g.brake)*air-.65*tuck-.64*crouch-.68*lag+.18*s*kick-.4*brace
+      shin.rotation.set(-.14-(.88-.77*track+.25*g.brake)*air-.65*tuck-.64*crouch-.68*lag+.18*s*kick-.4*brace-.31*snap+.19*surge
         +s*(.47*scissor-.13*g.scissorRate*loose),0,-.41*drift+.08*g.driftRate*loose);
-      shoe.rotation.set(.06-.18*air+.32*crouch+.14*s*scissor+.08*g.legRate*loose,.33*drift,0);
+      // Local -Z is forward. Let the thigh extend with the torso and
+      // fold the calf behind the knee, keeping the ankle below the hip.
+      const hip=clamp(-.19-.53*lean+.05*s*scissor,-.33,.36);
+      thigh.rotation.x+=(hip-thigh.rotation.x)*trail+1.24*seat+.46*hatch;
+      shin.rotation.x+=(-.79+.31*lean+.09*s*scissor-shin.rotation.x)*trail;
+      shin.rotation.x-=1.04*seat+.62*hatch;
+      shoe.rotation.set(.06-.18*air+.23*trail+.32*crouch+.14*s*scissor+.08*g.legRate*loose,.33*drift,0);
       if(rest>0){
         // Solve each leg to its own staggered footprint, including hip
         // displacement during compression. Relaxed knees, level boot soles.
         const x=s*.154-shift,z=-s*.088-.06*crouch;
         const rise=s*(.154*rollSlope+.088*pitchSlope);
         const hip=a.copy(thigh.position).applyQuaternion(body.quaternion);
-        dir.set(x-hip.x,-HIP_HEIGHT+.122+rise+dip-hip.y,z-hip.z);
+        dir.set(x-hip.x,-hipToSole+.122+rise+dip-hip.y,z-hip.z);
         const length=clamp(dir.length(),.14,.7599);
         const flex=Math.acos(clamp((length*length-.401**2-.359**2)/(2*.401*.359),-1,1));
         const bend=Math.atan2(.359*Math.sin(flex),.401+.359*Math.cos(flex));
@@ -295,7 +321,7 @@ export function makeJumper(rig){
     for(const {hand,link,sign:s,riser,grip,tape,toggle} of sides){
       a.setFromMatrixPosition(link.matrixWorld).applyMatrix4(inv);
       grip.setFromMatrixPosition(hand.matrixWorld).applyMatrix4(inv);
-      riser.set(s*.315,.971,-.035).applyEuler(suspension.set(g.pitch+g.sweep,0,-g.swing,'ZXY'));
+      riser.set(s*.315,.971,-.035).multiplyScalar(suitScale).applyEuler(suspension.set(g.pitch+g.sweep,0,-g.swing,'ZXY'));
       riser.lerp(a,1-open*flying);
       strap(tape,a,riser,open>0&&land<.98);
       strap(toggle,grip,riser,f>.35&&land<.98);

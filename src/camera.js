@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fbm1 } from './noise.js';
+import {CameraMotion,clearSight,lens,shots} from './flight-camera.js';
 
 // Aircraft-relative chase camera. Angular/radial damping gives follow weight
 // without letting translation lag move the aim behind the eye at close zoom.
@@ -17,16 +18,22 @@ const TIGHTNESS = [
   { name: 'FLOATY', response: 2.1, look: 0.9, speedLag: 2.6 },
 ];
 
-// V cycles external views. No cockpit: this aircraft is an exterior game asset.
+// The helmet eye sits above the exterior shell.
 // The close view holds its orbit so small details can be inspected while flying.
 // Wing-side is aft of the wing, looking AT the aircraft rather than past its nose.
 const VIEWS = [
-  { name: 'CHASE', zoomMin: -14, zoomMax: 110 },
-  { name: 'CLOSE', zoomMin: -5.3, zoomMax: 40, distance: 11.5, fov: 58 },
-  { name: 'WING SIDE', zoomMin: -3.7, zoomMax: 75,
+  { zoomMin: -14, zoomMax: 110 },
+  { zoomMin: -5.3, zoomMax: 40, distance: 11.5, fov: 58 },
+  { zoomMin: -3.7, zoomMax: 75,
     off: { x: 8.4, y: 2.6, z: 8.2 }, look: { x: 0, y: 0.18, z: -0.45 }, fov: 64 },
+  { zoomMin:-13, zoomMax:7 },
+  { zoomMin:-9, zoomMax:85 },
+  { zoomMin:-10, zoomMax:18 },
 ];
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+// Compensate only part of the wingspan difference in chase view. A larger
+// aircraft should still occupy more of the frame at the same airspeed.
+const chaseScale = phys => phys.isHeavy ? 2.03 : phys.isJet ? 1.34 : phys.isFlyer ? 1.06 : 1;
 
 export class ChaseCam {
   constructor(camera, heightAt, domElement = window) {
@@ -54,7 +61,8 @@ export class ChaseCam {
     this.orbitPitch = 0;
     this.zoomOff = 0;
     this.zoomSm = 0;
-    this._viewZoom = [0, 0, 0];
+    this._viewZoom = VIEWS.map(()=>0);
+    this.motion=new CameraMotion();
     this._dragging = false;
     this._lx = 0;
     this._ly = 0;
@@ -64,6 +72,7 @@ export class ChaseCam {
 
     domElement.addEventListener('dblclick', () => {
       if(this.jumpView?.active)this.jumpView.recenter();
+      else if(!this.free)this.resetFraming();
     });
     domElement.addEventListener('pointerdown', e => {
       if ((e.button !== undefined && e.button !== 0) || e.isPrimary === false) return;
@@ -154,7 +163,9 @@ export class ChaseCam {
     return TIGHTNESS[this.mode].name;
   }
 
-  get viewName() { return this.free ? 'FREE' : VIEWS[this.view].name; }
+  get viewName() { return this.free ? 'FREE' : shots[this.view]; }
+  get viewCount() { return shots.length; }
+  get feelName(){ return TIGHTNESS[this.mode].name; }
 
   zoomBy(deltaPixels) {
     if (!Number.isFinite(deltaPixels)) return;
@@ -171,8 +182,10 @@ export class ChaseCam {
 
   setView(index, phys) {
     if (!Number.isInteger(index) || !VIEWS[index]) return this.viewName;
+    if((this.view>=3||index>=3)&&phys&&!this.free&&!phys.crashed)this.snap(phys);
     this._viewZoom[this.view] = this.zoomOff;
     this.view = index;
+    this.newShot=true;
     this.zoomOff = this._viewZoom[index];
     this.zoomSm = this.zoomOff;
     this.orbitYaw = 0; this.orbitPitch = 0; this._dragging = false;
@@ -256,10 +269,15 @@ export class ChaseCam {
   }
 
   snap(phys) {
+    this.returning=false;
+    this.fov=62;
+    lens(this.camera,this.fov);
+    this.motion.reset();
+    this.newShot=true;
     this.shot=-1;
     const t = this._t;
     const fwd = t.fwd.set(0, 0, -1).applyQuaternion(phys.quat);
-    this.pos.copy(phys.pos).addScaledVector(fwd, phys.isHeavy ? -41 : phys.isJet ? -26 : -13).addScaledVector(WORLD_UP, phys.isHeavy ? 9 : phys.isJet ? 6 : 4);
+    this.pos.copy(phys.pos).addScaledVector(fwd, -17 * chaseScale(phys)).addScaledVector(WORLD_UP, phys.isHeavy ? 9 : phys.isJet ? 6 : 4);
     this.velC.set(0, 0, 0);
     this.look.copy(phys.pos);
     // Teleports start a new horizon for _aim's roll damping.
@@ -306,7 +324,8 @@ export class ChaseCam {
   _aim(target, preferredUp, dt) {
     const t = this._t;
     const back = t.back.copy(this.camera.position).sub(target).normalize();
-    const up = t.aimUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    // Exclude the last frame's optical shake from the horizon integrator.
+    const up = t.aimUp.copy(this.camera.up);
     up.addScaledVector(back, -up.dot(back));
     if (up.lengthSq() < 1e-6) {
       up.set(1, 0, 0).addScaledVector(back, -back.x);
@@ -380,13 +399,16 @@ export class ChaseCam {
   }
 
   direct(mode){
+    if(this.director===mode)return;
+    this.newShot=true;
+    this.returning=this.director!=='off'&&mode==='off';
     this.director=mode;
     this.shot=-1;
   }
 
   _film(dt,phys){
     const t=this._t,p=phys.pos,ground=this.director==='ground';
-    const moving=phys.speed>20;
+    const moving=phys.speed>7;
     const course=this.course.copy(phys.vel);
     if(!moving)course.set(0,0,-1).applyQuaternion(phys.quat);
     course.y=0;
@@ -398,7 +420,7 @@ export class ChaseCam {
       this.shot=ground?3:(this.shot+1)%4;
       this.shotTime=0;
       const ahead=moving?clamp(phys.speed*2.7,80,265):24;
-      const sideOffset=this.shot===1?-32:clamp((p.y-this.heightAt(p.x,p.z))*.42,47,190);
+      const sideOffset=this.shot===1?-32:clamp((p.y-this.heightAt(p.x,p.z))*.96,47,1600);
       this.tripod.copy(p).addScaledVector(course,ahead).addScaledVector(right,sideOffset);
       const floor=this.heightAt(this.tripod.x,this.tripod.z);
       this.tripod.y=this.shot===3?floor+3.4:Math.max(floor+7,p.y+phys.vel.y*2.3+12);
@@ -408,52 +430,111 @@ export class ChaseCam {
     if(pass)t.des.copy(this.tripod);
     else{
       const k=this.shot===0?-1:1;
-      t.des.copy(p).addScaledVector(course,-26+1.85*age)
-        .addScaledVector(right,k*(11+age*1.7)).addScaledVector(WORLD_UP,k<0?6+age*.64:3.2);
+      const scale=chaseScale(phys);
+      t.des.copy(p).addScaledVector(course,(-26+1.85*age)*scale)
+        .addScaledVector(right,k*(11+age*1.7)*scale).addScaledVector(WORLD_UP,(k<0?6+age*.64:3.2)*scale);
     }
-    // Ease around the plane, then lock the camera in world space for the pass.
-    this._followOffset(t.des,p,pass?5.8:2.9,pass?4.3:2.7,dt);
-    if(pass&&age>1.12){
-      const lock=clamp((age-1.12)/.77,0,1);
-      this.pos.lerp(t.des,lock*lock*(3-2*lock));
-    }
+    // Cut to the tripod. Interpolating hundreds of metres introduces a
+    // streak across the screen and makes a telephoto shot lose the subject.
+    if(pass||age<=dt||this.newShot)this.pos.copy(t.des);
+    else this._followOffset(t.des,p,2.9,2.7,dt);
     const eye=this.camera.position.copy(this.pos);
-    const dist=eye.distanceTo(p);
-    if(dist>34){
-      for(let i=1;i<=7;i++){
-        const f=i/8,x=p.x+(eye.x-p.x)*f,z=p.z+(eye.z-p.z)*f;
-        eye.y=Math.max(eye.y,p.y+(this.heightAt(x,z)+.9-p.y)/f);
-      }
-    }
+    clearSight(eye,p,this.heightAt,2);
     this._constrainEye(p,2);
+    const dist=eye.distanceTo(p);
     this.pos.copy(eye);
     this.look.copy(p);
-    this._aim(p,WORLD_UP,dt);
-    const target=clamp(2*Math.atan2(24,Math.max(1,dist))*180/Math.PI,4,58);
-    this.fov+=(target-this.fov)*(1-Math.exp(-dt*(target>this.fov?11:5)));
+    if(pass||age<=dt||this.newShot){
+      this.camera.up.copy(WORLD_UP);
+      this.camera.lookAt(p);
+    }else this._aim(p,WORLD_UP,dt);
+    const target=clamp(2*Math.atan2(13*chaseScale(phys)/Math.min(1,this.camera.aspect),Math.max(1,dist))*180/Math.PI,.28,68);
+    if(pass||age<=dt||this.newShot)this.fov=target;
+    else this.fov+=(target-this.fov)*(1-Math.exp(-dt*6));
+    this.newShot=false;
     this.camera.fov=this.fov;this.camera.updateProjectionMatrix();
+  }
+
+  _special(dt,phys,scale){
+    const t=this._t,cam=this.camera,p=phys.pos;
+    this._wasCrashed=false;
+    this._prevSpeed=phys.speed;
+    this.accLagSm=0;
+    if(this.view===3){
+      const eye=t.des;
+      if(phys.isFlyer)eye.set(-.31,-.08,-1.23);
+      else if(phys.isJet)eye.set(0,1.88,-4.03);
+      else if(phys.isHeavy)eye.set(-.44,1.97,-4.97);
+      else eye.set(0,1.37,-.29);
+      if(this.motion.ready)eye.addScaledVector(this.head,.25);
+      cam.position.copy(eye).applyQuaternion(phys.quat).add(p);
+      cam.position.y=Math.max(cam.position.y,this.heightAt(cam.position.x,cam.position.z)+.48);
+      cam.quaternion.copy(phys.quat);
+      cam.rotateY(this.orbitYaw);
+      cam.rotateX(-.115-this.orbitPitch);
+      this.fov=74+this.zoomSm*3;
+      this.motion.air(cam,1.35);
+    }else{
+      const tele=this.view===5;
+      const yaw=(tele?-1.14:1.04)+this.orbitYaw;
+      const pitch=clamp((tele?.125:.21)-this.orbitPitch,-1.25,1.45);
+      const radius=scale*(tele?58:21+this.zoomSm)/Math.min(1,cam.aspect);
+      // Retain the last heading through a vertical climb.
+      const course=this.course;
+      if(phys.vel.x**2+phys.vel.z**2>4)course.copy(phys.vel);
+      else if(this.newShot||phys.grounded)course.copy(t.fwd);
+      const angle=Math.atan2(-course.x,-course.z)+yaw;
+      t.des.set(Math.sin(angle)*Math.cos(pitch),Math.sin(pitch),Math.cos(angle)*Math.cos(pitch))
+        .multiplyScalar(radius).add(p);
+      t.lt.copy(p);
+      this.motion.compose(t.des,t.lt,scale,tele?.48:.76);
+      if(this.newShot)this.pos.copy(t.des);
+      this._followOffset(t.des,p,tele?2.45:3.75,6,dt);
+      cam.position.copy(this.pos);
+      clearSight(cam.position,p,this.heightAt);
+      this._aim(t.lt,WORLD_UP,dt);
+      this.fov=tele?19+this.zoomSm:48;
+      this.motion.air(cam,tele?.12:.6);
+    }
+    this.newShot=false;
+    lens(cam,this.fov);
+    this.look.copy(p);
   }
 
   update(dt, phys, input, focus=phys.pos) {
     dt = Number.isFinite(dt) ? clamp(dt, 0, 0.05) : 0;
     const t = this._t;
-    this.time += dt;
+    if(!input?.paused)this.time += dt;
     if (this.free) { this._updateFree(dt, input); return; }
+    if(this.returning&&!phys.crashed)this.snap(phys);
     if (this._haveAnchor) {
       const travel = t.a.copy(focus).sub(this._anchor);
       this.pos.add(travel); this.look.add(travel);
     }
     this._anchor.copy(focus); this._haveAnchor = true;
+    const gust=phys.wind ? fbm1(this.time*.86,39)*Math.hypot(phys.wind.x,phys.wind.z)*.15 : 0;
+    this.motion.track(input?.paused?0:dt,phys.vel,phys.airspeed??phys.speed,gust,
+      !phys.crashed && input?.flightMotion!==0 && !input?.reduceMotion, .85+.15*this.mode);
     if(this.director!=='off'&&!phys.crashed){
       this._film(input?.paused?0:dt,phys);
       this._haveVel=false;this._prevSpeed=phys.speed;
       return;
     }
-    this._updateHead(dt, phys);
+    if(phys.crashed&&!this._wasCrashed&&(this.director!=='off'||this.view===3)){
+      this.camera.up.copy(WORLD_UP);
+      this.fov=61;
+      this.pos.copy(focus).addScaledVector(t.a.copy(phys.vel).normalize(),-18*chaseScale(phys));
+      this.pos.y=focus.y+7*chaseScale(phys);
+    }
+    if(!input?.paused)this._updateHead(dt, phys);
     const fwd = t.fwd.set(0, 0, -1).applyQuaternion(phys.quat);
     const planeUp = t.up.set(0, 1, 0).applyQuaternion(phys.quat);
 
     this.zoomSm += (this.zoomOff - this.zoomSm) * (1-Math.exp(-dt*6));
+    if(this.view>=3&&!phys.crashed){
+      this._special(dt,phys,chaseScale(phys));
+      return;
+    }
     // External detail views follow the airframe directly, with damped zoom.
     // A crash always switches to the existing world-up observer behaviour.
     if (this.view !== 0 && !phys.crashed) {
@@ -481,6 +562,7 @@ export class ChaseCam {
       }
       t.des.add(t.lt).applyQuaternion(phys.quat).add(phys.pos);
       t.lt.applyQuaternion(phys.quat).add(phys.pos);
+      this.motion.compose(t.des,t.lt,chaseScale(phys),.25);
       this._followOffset(t.des, phys.pos, 10, 10, dt);
       this.camera.position.copy(this.pos);
       this._constrainEye(phys.pos, 0.65);
@@ -492,6 +574,7 @@ export class ChaseCam {
       this.camera.fov = this.fov;
       this.camera.updateProjectionMatrix();
       this._aim(t.lt, this.view === 2 ? planeUp : WORLD_UP, dt);
+      this.motion.air(this.camera,.62);
       return;
     }
 
@@ -566,7 +649,7 @@ export class ChaseCam {
     const cinematic = clamp((this.zoomSm + 12) / 12, 0, 1);
     const dist = crashed
       ? Math.max(6.3, this._crashDist + this.zoomSm - this._crashZoom)
-      : Math.max(6.5, 17 + distSpeed * 0.04 + this.zoomSm + cinematic * (this.gLagSm * 0.9 + this.accLagSm)) * (phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1);
+      : Math.max(6.5, 17 + distSpeed * 0.04 + this.zoomSm + cinematic * (this.gLagSm * 0.9 + this.accLagSm)) * chaseScale(phys);
     const wide = clamp((dist - 6.5) / 12, 0, 1);
     // a crashed airframe's forward vector is meaningless, so hold the bearing
     // frozen at impact instead of orbiting with the tumble
@@ -591,14 +674,12 @@ export class ChaseCam {
       const rightAxis = t.right.copy(upMix).cross(dir).normalize();
       dir.applyAxisAngle(rightAxis, this.orbitPitch);
     }
-    const height=phys.isHeavy ? 4.7+7*wide : phys.isJet ? 2.4+5.7*wide : 1.6+2*wide;
+    const height=phys.isHeavy ? 4.7+6.2*wide : phys.isJet ? 2.4+4.6*wide : 1.6+2*wide;
     const des = t.des.copy(focus).addScaledVector(dir, dist).addScaledVector(upMix, crashed?0:height);
 
     // Damped angular tether: safe arcs, with a faster close-range response.
     const response = tn.response;
     const closeFollow = 1 - clamp((dist - 8) / 12, 0, 1);
-    this._followOffset(des, focus, Math.max(response, closeFollow * 10),
-      Math.max(response, 7), dt);
 
     // Look slightly ahead in wide shots; near zoom centers the aircraft. The
     // target is already translated with the plane, so only this small local lead
@@ -610,6 +691,9 @@ export class ChaseCam {
     const gOff = crashed ? 0 : cinematic * Math.max(-0.8, Math.min(1.6, (phys.gLoad - 1) * 0.55));
     const lt = t.lt.copy(focus).addScaledVector(fwd, ahead)
       .addScaledVector(crashed ? WORLD_UP : planeUp, 0.8 + gOff);
+    this.motion.compose(des,lt,chaseScale(phys),wide*cinematic/(1+orbitMag*3));
+    this._followOffset(des, focus, Math.max(response, closeFollow * 10),
+      Math.max(response, 7), dt);
     this.look.lerp(lt, 1 - Math.exp(-dt * Math.max(tn.look, 12 * closeFollow)));
 
     // FOV stretches with speed
@@ -621,7 +705,7 @@ export class ChaseCam {
     // shake: speed² + PRE-stall burble (squared so it creeps in, then bites) +
     // stall break + flaps-overspeed buffet + airframe overspeed
     const sm = phys.stallMargin ?? 0;
-    const motionScale = crashed ? 0 : 0.08 + 0.92 * cinematic;
+    const motionScale = crashed || !this.motion.ready ? 0 : 0.08 + 0.92 * cinematic;
     const amp = motionScale * (Math.pow(distSpeed / 115, 2) * 0.25 + sm * sm * 0.45 + (phys.stalled ? 0.3 : 0)
       + (phys.flapBuffet ?? 0) * 0.35 + (phys.overspeed ?? 0) * 0.4);
     const right = t.right.copy(fwd).cross(upMix).normalize();
@@ -639,5 +723,6 @@ export class ChaseCam {
     this.pos.add(t.goal.copy(this.camera.position).sub(t.hd));
 
     this._aim(this.look, WORLD_UP, dt);
+    this.motion.air(this.camera,.54*motionScale);
   }
 }

@@ -1,7 +1,55 @@
 import {grainYaw} from './fields.js';
 import {reserved} from './island-sites.js';
 import {seededNoise2 as noise,smooth,BASIN,heightAt,setTerrainSeed,getTerrainSeed,runwayInfluence,nearCorridor} from './heightcore.js';
-import {landcoverAt} from './landcover.js';
+import {landcoverAt,heathAt} from './landcover.js';
+import {ROOT_SIZE,MAX_DEPTH,GRID_RES} from './terrain-quadtree.js';
+
+// Sample the same diagonal and spacing as the final terrain leaves. One
+// triangle gives both the contact height and the normal, even on a crest.
+const cell=ROOT_SIZE/(1<<MAX_DEPTH)/GRID_RES;
+function stoneSite(x,z){
+ const x0=Math.floor(x/cell)*cell,z0=Math.floor(z/cell)*cell;
+ const u=(x-x0)/cell,v=(z-z0)/cell;
+ const b=heightAt(x0+cell,z0),c=heightAt(x0,z0+cell);
+ if(u+v<=1){
+  const a=heightAt(x0,z0);
+  return [a+u*(b-a)+v*(c-a),(b-a)/cell,(c-a)/cell];
+ }
+ const d=heightAt(x0+cell,z0+cell);
+ return [d+(1-u)*(c-d)+(1-v)*(b-d),(d-c)/cell,(d-b)/cell];
+}
+
+// A fractured core, a shoulder and a tapering apron biased downhill.
+// Each shoulder has its own ground contact, not one long tilted mesh.
+function rockBed(ground,gx,gz,x,z,dx,dz,span,kind){
+ const r=k=>rand(gx,gz,300+kind*37+k);
+ const angle=Math.atan2(dx,dz)+.65*(r(0)-.5);
+ const c=Math.cos(angle),s=Math.sin(angle),side=r(1)<.5?-1:1;
+ const tone=.17+.63*r(2),alpine=kind===5;
+ const count=kind===10?5+Math.floor(r(3)*3):3+Math.floor(r(3)*2);
+ for(let k=0;k<count;k++){
+  const a=k*2.4+r(4+k)*1.25;
+  const d=k===0?0:k===1?1.06:1.04+.18*k+.38*r(12+k);
+  const along=side*span*d*Math.cos(a);
+  const across=span*d*(.78*Math.sin(a)-.23);
+  const X=x+c*along+s*across,Z=z-s*along+c*across;
+  if(reserved(BASIN,X,Z)||runwayInfluence(X,Z)>.018||nearCorridor(X,Z))continue;
+  const [Y,sx,sz]=stoneSite(X,Z);
+  if(Y<1.6||sx*sx+sz*sz>1.18)continue;
+  const size=span*(k===0?1:k===1?.53+.2*r(20):(.32+.26*r(20+k))*Math.exp(-.29*(k-2)));
+  const yaw=angle+(r(28+k)-.5)*(k<2?.83:3.7);
+  const shade=tone+.18*(r(36+k)-.5);
+  ground.push(X,Y-.105*size,Z,size,yaw,shade,kind,sx,sz);
+  if(!alpine&&Y>4&&Y<350&&k>0&&k<=3){
+   // Grow tufts out of the sheltered cracks and rim, not through the core.
+   const dir=Math.atan2(across,along)-angle,offset=size*.91;
+   const px=X+Math.cos(dir)*offset,pz=Z+Math.sin(dir)*offset;
+   if(nearCorridor(px,pz)||runwayInfluence(px,pz)>.02||reserved(BASIN,px,pz))continue;
+   const [py,tx,tz]=stoneSite(px,pz);
+   ground.push(px,py,pz,Math.min(1.3,.51+.23*size),dir,tone*.62,k===1&&r(49)>.52?1:0,tx,tz);
+  }
+ }
+}
 const SIZE=320, GRID=22;
 function rand(x,z,s){const v=Math.sin(x*127.1+z*311.7+s*74.7+getTerrainSeed()*.17)*43758.5453;return v-Math.floor(v);}
 // Reuse the ground stream. A submerged ledge has a few large
@@ -48,33 +96,51 @@ export function forestChunk(cx,cz,ground=null){
    const alpine=h>420;
    // Talus follows narrow outcrops, with occasional lowland erratics.
    const band=1-smooth(.025,.16,Math.abs(noise(x*.009+56,z*.013)-.48));
+   // Wind-pruned islands and exposed shelves persist beyond grass range.
+   // Select parents in belts, then scatter smaller satellites along contour.
+   const shore=h<13,exposed=up<.967||h>310;
+   const open=h<455&&cover.marsh<.25&&cover.forest<.24&&cover.farm<.64&&runwayInfluence(x,z)<.02;
+   const heath=open?heathAt(x,z):0;
+   // Concentrate rock on broken slopes and coastal shelves. Leave the
+   // flatter meadows uninterrupted and keep the original scrub belts.
+   const rough=smooth(.018,.087,1-up);
+   const suitable=cover.marsh<.12&&cover.farm<.28&&runwayInfluence(x,z)<.018;
+   let bed=false;
+   if(open&&rand(gx,gz,133)<(shore?.19:exposed?.13:.105)*smooth(.49,.69,heath)){
+    const rock=suitable&&(h<3.8||exposed||rand(gx,gz,134)<(shore?.31:.09*rough));
+    if(rock){
+     rockBed(ground,gx,gz,x,z,dx,dz,1.85+rand(gx,gz,136)*2.1,10);
+     bed=true;
+    }else{
+     const angle=Math.atan2(dx,dz)+.43*(rand(gx,gz,135)-.5);
+     const span=1.75+rand(gx,gz,136)*1.65;
+     const count=3+Math.floor(rand(gx,gz,137)*4);
+     for(let k=0;k<count;k++){
+      const along=k?(k%2?1:-1)*span*(.88*k+rand(gx,gz,138+k)):0;
+      const off=k?span*(rand(gx,gz,145+k)-.5)*4.7:0;
+      const X=x+Math.cos(angle)*along+Math.sin(angle)*off;
+      const Z=z-Math.sin(angle)*along+Math.cos(angle)*off;
+      const Y=k?heightAt(X,Z):h;
+      if(Y<1.2||reserved(BASIN,X,Z)||runwayInfluence(X,Z)>.025||nearCorridor(X,Z))continue;
+      const sx=k?(heightAt(X+2,Z)-Y)*.5:dx,sz=k?(heightAt(X,Z+2)-Y)*.5:dz;
+      const size=k?span*(.24+.52*rand(gx,gz,153+k)):span;
+      const tone=rand(gx,gz,170+k);
+      ground.push(X,Y-.07*size,Z,size,angle+3.74*(tone-.5),tone,9,sx,sz);
+      if(Y>3&&Y<320)ground.push(X,Y,Z,1+tone,angle+2*k,shore?.91:tone*.5,0,sx,sz);
+     }
+    }
+   }
    const chance=stone ? (alpine ? .048 : .105)*(.16+2*band) : (.48+cover.forest*.31+cover.meadow*.32+cover.dry*.18+cover.marsh*.5)*(1-cover.farm*.93);
    const row=cover.farm>.5&&up>.977?grainYaw(x,z,h,getTerrainSeed()):null;
    if(row!==null&&rand(gx,gz,16)<.74){
     ground.push(x,h,z,.91+rand(gx,gz,17)*.29,row,rand(gx,gz,13),6,dx,dz);
    }else if(rand(gx,gz,9)<chance){
-    if(stone || (cover.forest<=0&&cover.farm<.12&&cover.marsh<.1&&band>.51&&rand(gx,gz,24)<.1)){
-     const scale=(.92+1.32*rand(gx,gz,23))*(alpine?1.52:1);
-     const bearing=Math.atan2(-dx,dz),tone=rand(gx,gz,13);
-     const count=3+Math.floor(rand(gx,gz,25)*3);
-     for(let k=0;k<count;k++){
-      const along=k?(k%2?1:-1)*scale*(1+k*.77+rand(gx,gz,29+k)):0;
-      const cross=k?(rand(gx,gz,36+k)-.5)*scale*2:0;
-      const X=x+along*Math.cos(bearing)-cross*Math.sin(bearing);
-      const Z=z+along*Math.sin(bearing)+cross*Math.cos(bearing);
-      const Y=k?heightAt(X,Z):h;
-      if(Y<1.6||reserved(BASIN,X,Z)||runwayInfluence(X,Z)>.16||nearCorridor(X,Z))continue;
-      const sx=k?(heightAt(X+1,Z)-heightAt(X-1,Z))*.5:dx;
-      const sz=k?(heightAt(X,Z+1)-heightAt(X,Z-1))*.5:dz;
-      const s=k?scale*(.29+rand(gx,gz,43+k)*.51):scale;
-      ground.push(X,Y,Z,s,bearing+rand(gx,gz,51+k)*2,tone,alpine?5:2,sx,sz);
-      if(!alpine&&Y>4){
-       ground.push(X,Y,Z,s*1.08,k*2.7,tone*.62,0,sx,sz);
-       if(k===1)ground.push(X,Y,Z,s*.84,bearing,tone*.55,1,sx,sz);
-      }
-     }
+    if(!bed&&suitable&&(stone || (cover.forest<=0&&cover.farm<.12&&band>.51&&rand(gx,gz,24)<.058*rough))){
+     const scale=(.8+1.05*rand(gx,gz,23))*(alpine?1.4:1);
+     rockBed(ground,gx,gz,x,z,dx,dz,scale,alpine?5:2);
      continue;
     }
+    if(stone||bed)continue;
     let type=cover.forest>.12||rand(gx,gz,10)<.22 ? 1 : 0;
     if(type===0&&cover.meadow>.31&&rand(gx,gz,16)>.57)type=7;
     if(cover.marsh>.3)type=3;
@@ -88,6 +154,13 @@ export function forestChunk(cx,cz,ground=null){
    }
   }
   if(h<9||h>405)continue;
+  // Small sheltered copses in otherwise bare grassland. They use the
+  // normal tree collision, canopy shadows and ground coverage.
+  if(cover.forest<=0&&h>15&&h<278&&up>.93&&cover.marsh<.18&&cover.farm<.4
+     &&runwayInfluence(x,z)<.015&&!nearCorridor(x,z)){
+   const shelter=noise(x*.0041-8,z*.0051+15);
+   if(shelter>.47)cover.forest=.74*smooth(.62,.79,heathAt(x,z))*smooth(.47,.67,shelter);
+  }
   if(cover.forest<=0)continue;
   // Broad habitat belts, smaller stands and gaps, then individual variation.
   const gap=noise(x*.016+31,z*.016-22),stand=noise(x*.006-41,z*.006+5);
@@ -106,8 +179,28 @@ export function forestChunk(cx,cz,ground=null){
  }
  return new Float32Array(trees);
 }
+// Build one island-wide estimate of crown density independently of the
+// rolling mesh cache. The terrain shader supplies local slope and altitude.
+function skyline(n){
+ const map=new Uint8Array(n*n),step=16384/n,cover={};
+ for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+  const x=(i+.5-n/2)*step,z=(j+.5-n/2)*step;
+  if(x*x+z*z>57000000||reserved(BASIN,x,z))continue;
+  landcoverAt(x,z,90,1,cover);
+  if(cover.forest<=0)continue;
+  const gap=noise(x*.016+31,z*.016-22),stand=noise(x*.006-41,z*.006+5);
+  const density=(.28+.8*smooth(.17,.57,gap))*(.74+.42*stand);
+  map[j*n+i]=Math.round(255*Math.min(1,cover.forest*density*(.91+.28*cover.oldGrowth)));
+ }
+ return map;
+}
 self.onmessage=({data})=>{
  if(data.type==='seed'){setTerrainSeed(data.seed);return;}
+ if(data.type==='skyline'){
+  setTerrainSeed(data.seed);
+  const map=skyline(data.res);
+  self.postMessage(map,[map.buffer]);return;
+ }
  try{
   const points=[],trees=forestChunk(data.x,data.z,points),ground=new Float32Array(points);
   self.postMessage({key:data.key,trees,ground},[trees.buffer,ground.buffer]);

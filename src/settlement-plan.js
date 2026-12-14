@@ -232,5 +232,38 @@ export function planSettlements(obstacles=[],tracks=[]) {
     if(path)bridgeRoads.push(path);
     else turnouts.push(localPoint(BASIN,side*(end-10),180));
   }
-  return {towns,buildings,roads,drives,bridgeRoads,turnouts};
+  // Extend the network only after farms and bridge approaches are fixed.
+  // Prefer sites away from the village core and existing crop land.
+  const trails=[],outposts=[];
+  for(const path of bridgeRoads)for(const p of path)reserve(p,5,true);
+  for(const t of towns){
+    if(outposts.length>=12)break;
+    const starts=roads.filter(r=>r.length>8&&distance(r[0],t)<280);
+    if(!starts.length)continue;
+    let best=null;
+    for(let i=0;i<42;i++){
+      const path=starts[Math.floor(random()*starts.length)];
+      const a=path[Math.floor((.3+.7*random())*path.length)];
+      const yaw=random()*Math.PI*2;
+      const anchor=offset(a,yaw,0,240+random()*480);
+      if(towns.some(q=>distance(q,anchor)<430)||outposts.some(q=>distance(q,anchor)<975))continue;
+      const h=heightAt(anchor.x,anchor.z);
+      if(h<11||h>313||approach(anchor.x,anchor.z)||!dry(anchor,h)||blocked(anchor,11))continue;
+      const score=(1-cover.farm)*.59+.24*(1-Math.min(1,h/90))+random()*.17;
+      if(best&&score<=best.score)continue;
+      const kind=outposts.length%3===0?'ruin':'cottage';
+      const lot=place(anchor,yaw,1,kind);
+      if(!lot)continue;
+      const route=road(a,anchor,(random()-.5)*157,325);
+      if(!route||route.some(p=>distance(p,lot)<9)||!road(anchor,lot,0,325))continue;
+      best={score,route,lot};
+    }
+    if(!best)continue;
+    const {route,lot}=best;
+    route.push({x:lot.x,z:lot.z});
+    for(const p of route)reserve(p,3,true);
+    lot.remote=true;
+    reserve(lot,10);buildings.push(lot);outposts.push(lot);trails.push(route);
+  }
+  return {towns,buildings,roads,drives,bridgeRoads,turnouts,trails};
 }

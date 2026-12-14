@@ -30,9 +30,28 @@ export async function loadPlane(){
   const body=[[-8.37,.96,.96,.025],[-7.44,1.14,1.12],[-6.3,1.25,1.2],[-5.46,1.34,1.28],
     [-4.33,1.41,1.46],[-2,1.45,1.49],[.6,1.43,1.46],[3.1,1.27,1.32,.095],
     [5.4,1.09,1.17,.235],[8,.821,.931,.405],[10.62,.534,.692,.55],[11.9,.384,.49,.59],
-    [12.42,.09,.19,.56],[12.52,.001,.001,.56]];
-  loft(hull,olive,body,40);
-  loft(hull,belly,body.slice(0,-2).map(([z,x,y,h=0])=>[z,x*.96,y*.7,h-.316*y]),36);
+    [12.39,.09,.19,.56],[12.485,.001,.001,.56]];
+  // Cut both skins between the hinged doors; the recess stays dark
+  // when viewed from below, even with the cabin fully sunlit.
+  function shell(rows,material,n){
+    const geometry=loft(hull,material,rows,n).geometry;
+    const keep=[],indices=geometry.index.array,p=geometry.attributes.position;
+    for(let i=0;i<indices.length;i+=3){
+      const a=indices[i],b=indices[i+1],c=indices[i+2];
+      const z=(p.getZ(a)+p.getZ(b)+p.getZ(c))/3;
+      const x=(p.getX(a)+p.getX(b)+p.getX(c))/3;
+      if(z>-2&&z<.6&&Math.abs(x)<.68&&p.getY(a)<-.78)continue;
+      keep.push(a,b,c);
+    }
+    geometry.setIndex(keep);
+  }
+  shell(body,olive,40);
+  shell(body.slice(0,-2).map(([z,x,y,h=0])=>[z,x*.96,y*.7,h-.316*y]),belly,36);
+  box(hull,black,0,-.56,-.7,1.48,.06,2.68);
+  for(const s of [-1,1]){
+    box(hull,metal,s*.69,-.94,-.7,.1,.76,2.66);
+    box(hull,black,0,-.94,-.7+1.32*s,1.4,.74,.07);
+  }
   // A glazed, ribbed nose and stepped flight deck.
   loft(hull,glass,[[-10.15,.017,.021,.015],[-9.98,.49,.51,.015],[-9.59,.738,.75,.015],
     [-8.98,.89,.87,.018],[-8.36,.96,.96,.025]],36);
@@ -75,6 +94,7 @@ export async function loadPlane(){
     label(noseID,1.208,-.225,-7.18,1.54,.146);
     const door=part(hull,'Bay door',s*.72,-1.268,-.63);
     box(door,belly,-s*.352,-.134,0,.734,.082,3.51).rotation.z=s*.287;
+    box(door,metal,-s*.35,-.061,0,.68,.054,2.51).rotation.z=s*.287;
     for(const z of [-1.34,-.6,.15,1.13])box(door,metal,-s*.36,-.186,z,.746,.028,.05).rotation.z=s*.287;
     plane.doors.push({door,s});
   }
@@ -83,24 +103,24 @@ export async function loadPlane(){
     mesh(hull,new T.TorusGeometry(r,.059,6,24),olive,0,y,z).rotateX(Math.PI/2);
     for(const a of [-.56,.56])mesh(hull,new T.TorusGeometry(r,.035,6,24),olive,0,y,z).rotateY(a);
   }
-  sphere(hull,glass,0,.63,11.86,.42,.49,.653);
+  sphere(hull,glass,0,.63,11.83,.42,.49,.653);
   rod(hull,dark,[0,1.444,.57],[0,2.418,.86],.046);
-  rod(hull,metal,[0,2.417,.86],[0,4.514,10.28],.009);
+  rod(hull,metal,[0,2.417,.86],[0,4.04,10.28],.009);
   // Swept dorsal spine and broad rounded fin.
   const fin=bind(part(root,'Vertical fin'),26,2.8,'fin',1);
   const profile=new T.Shape();
-  profile.moveTo(3.43,1.18);profile.quadraticCurveTo(7.16,1.57,8.35,3.37);
-  profile.bezierCurveTo(9.55,5.02,10.06,5.13,11.24,4.873);
+  profile.moveTo(3.43,1.18);profile.quadraticCurveTo(7.16,1.57,8.35,3.05);
+  profile.bezierCurveTo(9.55,4.54,10.06,4.65,11.24,4.393);
   profile.lineTo(11.45,.992);profile.lineTo(3.43,1.18);
   const plate=(o,m,shape,w)=>mesh(o,new T.ExtrudeGeometry(shape,{depth:w,bevelSegments:2,bevelSize:.044,bevelThickness:.045,curveSegments:11}),m,w/2).rotateY(-Math.PI/2);
   plate(fin,olive,profile,.18);
   const rudder=plane.rudder=bind(part(fin,'Rudder',0,0,11.3),16,2.42,'rudder',0);
-  const aft=new T.Shape();aft.moveTo(-.04,4.845);aft.quadraticCurveTo(1.33,4.669,1.455,2.37);
-  aft.lineTo(1.42,.998);aft.lineTo(.18,.92);aft.closePath();plate(rudder,red,aft,.137);
-  for(const s of [-1,1])mesh(fin,new T.PlaneGeometry(2.07,2.07),tailID,s*.139,3.365,10.147).rotateY(s*Math.PI/2);
-  for(const y of [1.49,2.545,3.69,4.463])box(fin,metal,0,y,11.368,.294,.078,.164);
+  const aft=new T.Shape();aft.moveTo(-.04,4.365);aft.quadraticCurveTo(1.06,4.189,1.144,2.23);
+  aft.lineTo(1.11,.998);aft.lineTo(.18,.92);aft.closePath();plate(rudder,red,aft,.137);
+  for(const s of [-1,1])mesh(fin,new T.PlaneGeometry(1.9,1.9),tailID,s*.139,3.02,10.147).rotateY(s*Math.PI/2);
+  for(const y of [1.46,2.41,3.34,4.02])box(fin,metal,0,y,11.368,.294,.078,.164);
   const beacon=plane.beacon=new T.MeshBasicMaterial({color:0xff3522});
-  sphere(fin,beacon,0,5.026,10.515,.087,.08,.09);
+  sphere(fin,beacon,0,4.546,10.515,.087,.08,.09);
   function wheel(parent,x,y,z,r,drop,name){
     const leg=bind(part(parent,name,x,y,z),23,2.4,null,null,{deployedOnly:true,density:42});
     const axle=-drop+r;
@@ -138,7 +158,7 @@ export async function loadPlane(){
       }
       o.geometry.computeVertexNormals();
     }
-    const tip=part(wing,title+'tip',15.78*s,1.16,.52);
+    const tip=part(wing,title+'tip',15.736*s,1.16,.52);
     plane[s<0?'tipL':'tipR']=tip;
     sphere(tip,new T.MeshBasicMaterial({color:s<0?0xff3f32:0x50ffa6}),0,.01,0,.088,.085,.136);
     const hinge=(parent,label,role,x,y,z,length,d,rise)=>{

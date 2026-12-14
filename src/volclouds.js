@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ATMO } from './atmosphere.js';
+import {makeLens,optics} from './lens.js';
 import { Effect, BlendFunction, EffectComposer, RenderPass, EffectPass, ToneMappingEffect, ToneMappingMode, BloomEffect } from 'postprocessing';
 import { createGodRays } from './godrays.js';
 import { CloudsEffect, CloudShape, CloudShapeDetail, LocalWeather, Turbulence } from '@takram/three-clouds';
@@ -576,52 +576,13 @@ function applyIslandCap(renderer, weather, repeat) {
   mat.dispose(); add.dispose();
 }
 
-// Same pass as bloom and tone mapping. Work in scene-linear light, with
-// a bounded highlight shoulder so metal, snow and backlit clouds retain detail.
 function createPhotoGrade() {
-  const meter = new THREE.Uniform(new THREE.Vector2(1, 0));
-  const effect = new Effect('IslandPhoto', /* glsl */`
-    uniform vec2 photoMeter;
-    void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
-      vec3 rgb = max(inputColor.rgb,vec3(0.));
-      float day = photoMeter.y;
-      const vec3 luma = vec3(.2126,.7152,.0722);
-      float y = dot(rgb,luma);
-      float green = smoothstep(.015,.14,(rgb.g - max(rgb.r,rgb.b))/(y+.04));
-      float mid = smoothstep(.022,.14,y)*(1.-smoothstep(.42,.82,y));
-      // Unsharp mask from the ungraded input, limited to low-contrast midtones.
-      vec2 dx=vec2(texelSize.x,0.), dy=vec2(0.,texelSize.y);
-      vec3 blur=.25*(texture2D(inputBuffer,uv+dx).rgb+texture2D(inputBuffer,uv-dx).rgb
-                    +texture2D(inputBuffer,uv+dy).rgb+texture2D(inputBuffer,uv-dy).rgb);
-      float detail=dot(texture2D(inputBuffer,uv).rgb-blur,luma);
-      rgb *= 1.+.21*day*mid*clamp(detail/(y+.04),-.105,.105);
-      rgb = mix(rgb,vec3(y), day*(.068+.151*green));
-      float shadow = 1.-smoothstep(.035,.26,y);
-      float sunlit = smoothstep(.22,.85,y);
-      rgb *= 1.+day*(vec3(-.037,.005,.066)*shadow+vec3(.024,.01,-.016)*sunlit);
-      float curve = .792+.274*smoothstep(.053,.42,y)+.142*(1.-smoothstep(.0,.052,y));
-      vec2 radius = uv*2.-1.;
-      float vignette = 1.-.060*smoothstep(.20,1.95,dot(radius,radius));
-      rgb *= photoMeter.x * mix(1.,curve*vignette,day);
-      float excess=max(0.,dot(rgb,luma)-.74);
-      rgb *= 1.-day*(.36*excess/(excess+1.45));
-      outputColor=vec4(rgb,inputColor.a);
-    }`, {blendFunction:BlendFunction.NORMAL, uniforms:new Map([['photoMeter',meter]])});
-  const direction = new THREE.Vector3();
-  let last = 0;
-  function update(camera, sunDir) {
-    const now = performance.now();
-    const day = ATMO.uAtmSunPower.value;
-    camera.getWorldDirection(direction);
-    const glare = THREE.MathUtils.smoothstep(direction.dot(sunDir), .54, .99);
-    const sky = THREE.MathUtils.smoothstep(direction.y, -.48, .55);
-    const target = 1 + day*(.035-.095*sky-.104*glare);
-    const weight = last ? 1-Math.exp(-Math.min(.1,(now-last)*.001)*3.2) : 1;
-    meter.value.x += (target-meter.value.x)*weight;
-    meter.value.y = day;
-    last = now;
-  }
-  return {effect,update};
+  const film=makeLens();
+  const effect=new Effect('IslandPhoto',optics,{
+    blendFunction:BlendFunction.NORMAL,uniforms:new Map(Object.entries(film.u))
+  });
+  effect.update=film.measure;
+  return {effect,update:film.frame,dispose:film.dispose};
 }
 
 export async function createVolumetricClouds({ renderer, scene, camera, sunDir, overlayScene }) {
@@ -1083,10 +1044,10 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     // rays first: the sun's screen position and the live overlay texture are per frame
     render: () => {
       rays.update(sunDir, camera, clouds.atmosphereOverlay && clouds.atmosphereOverlay.map);
-      photo.update(camera, sunDir);
+      photo.update(camera,sunDir,stableDepth,clouds.atmosphereOverlay?.map);
       composer.render();
     },
     setSize: (w, h) => composer.setSize(w, h),
-    dispose: () => { procedural.forEach(p => p.dispose && p.dispose()); composer.dispose(); },
+    dispose: () => { photo.dispose(); procedural.forEach(p => p.dispose && p.dispose()); composer.dispose(); },
   };
 }

@@ -248,15 +248,17 @@ export class SoundFX {
     this.braking = !!on;
   }
 
-  cue(kind,distance=0){
+  cue(kind,distance=0,strength=1){
     const ctx=this.ctx;
     if(!ctx||this.muted||distance>1500)return;
     const [duration,hz,cut,gain,body]={
-      exit:[.39,186,3100,.41,.13],silk:[.89,101,4600,.56,.14],
+      eject:[.54,131,5400,.85,.39],release:[.23,308,3800,.34,.12],hatch:[.46,155,1210,.41,.19],
+      exit:[.39,186,3100,.41,.13],silk:[.29,186,5700,.54,.12],
+      pilotChute:[.31,243,7600,.27,.03],canopy:[1.05,87,2850,.85,.27],
       land:[.34,97,830,.47,.29],splash:[1.21,76,2900,.74,.18],
       drop:[.26,237,1350,.29,.12],boom:[1.72,119,1200,1.27,.62]
     }[kind];
-    const t=ctx.currentTime,level=1/(1+distance/204);
+    const t=ctx.currentTime,level=strength/(1+distance/204);
     const src=ctx.createBufferSource(),tone=ctx.createOscillator(),filter=ctx.createBiquadFilter();
     src.buffer=this.noiseBuf;
     filter.type='lowpass';filter.frequency.setValueAtTime(cut,t);

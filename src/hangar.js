@@ -6,6 +6,8 @@ function fly(id){
   loading=true;
   document.getElementById('hangar')?.remove();
   document.documentElement.dataset.plane=id;
+  const jumpKey=Array.from(document.querySelectorAll('#help kbd')).find(k=>k.textContent==='Y');
+  if(jumpKey?.nextSibling?.nodeType===3)jumpKey.nextSibling.textContent=id==='flyer'?' Roll out':id==='b17'?' Belly exit':' Eject';
   const action=document.getElementById('pulse-key');
   action.hidden=id!=='a10'&&id!=='b17';
   if(id==='b17')action.innerHTML=' &nbsp; <kbd>U</kbd> drop · <kbd>O</kbd> follow drop';

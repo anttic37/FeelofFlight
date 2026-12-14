@@ -19,8 +19,8 @@ texture.minFilter=texture.magFilter=THREE.LinearFilter;texture.generateMipmaps=f
 export const assetGroundUniform={value:texture};
 // Farmland and grazing use a small, static map independent of road detail.
 import {FARM_GRID as GRID,FARM_STEP as STEP} from './fields.js';
-const fields=new Uint8Array(GRID*GRID*2);
-const parcels=new THREE.DataTexture(fields,GRID,GRID,THREE.RGFormat);
+const fields=new Uint8Array(GRID*GRID*4);
+const parcels=new THREE.DataTexture(fields,GRID,GRID,THREE.RGBAFormat);
 parcels.minFilter=parcels.magFilter=THREE.LinearFilter;
 parcels.needsUpdate=true;
 export const fieldsUniform={value:parcels};
@@ -32,11 +32,11 @@ export function mapFarms(towns,buildings,map){
 }
 export function grainSite(x,z){
  const u=x/STEP+GRID/2-.5,v=z/STEP+GRID/2-.5;
- const i=Math.floor(u),j=Math.floor(v),k=2*(j*GRID+i);
+ const i=Math.floor(u),j=Math.floor(v),k=4*(j*GRID+i);
  if(i<0||j<0||i>=GRID-1||j>=GRID-1)return false;
  const a=u-i,b=v-j;
  function sample(n){
-  return (1-b)*((1-a)*fields[n]+a*fields[n+2])+b*((1-a)*fields[n+GRID*2]+a*fields[n+GRID*2+2]);
+  return (1-b)*((1-a)*fields[n]+a*fields[n+4])+b*((1-a)*fields[n+GRID*4]+a*fields[n+GRID*4+4]);
  }
  return sample(k)>157&&sample(k+1)<45;
 }
@@ -87,7 +87,7 @@ export function groundPad(x,z,rx=15,rz=rx,yaw=0,strength=.68){
 }
 export function commitGround(){texture.needsUpdate=pageMap.needsUpdate=true;assetGroundVersion++;}
 // Linear distance profile preserves the wheel paths on diagonal roads.
-export function paintLane(path,width,strength){
+export function paintLane(path,width,strength,ruts=false){
  for(let i=1;i<path.length;i++){
   const w0=Array.isArray(width)?width[i-1]:width,w1=Array.isArray(width)?width[i]:width;
   const radius=Math.max(w0,w1)+2;
@@ -102,7 +102,12 @@ export function paintLane(path,width,strength){
    const x=(k+.5)*CELL-SPAN/2-a.x,z=(j+.5)*CELL-SPAN/2-a.z;
    const t=clamp((x*dx+z*dz)*inv,0,1);
    const u=x-t*dx,v=z-t*dz;
-   const value=Math.max(0,1-Math.sqrt(u*u+v*v)/(w0+t*(w1-w0)+1.55));
+   const d=Math.sqrt(u*u+v*v);
+   let value=Math.max(0,1-d/(w0+t*(w1-w0)+1.55));
+   if(ruts){
+    const track=Math.max(0,1-Math.abs(d-.98)/.93);
+    value=(.33*value+.72*track)*(.88+.12*Math.sin(k*.19+j*.117));
+   }
    stamp(k,j,Math.round(255*strength*value));
   }
  }

@@ -1,5 +1,7 @@
 import {parcelAt,FARM_GRID as N,FARM_STEP as step} from './fields.js';
-import {getTerrainSeed,setTerrainSeed,heightAt,smooth} from './heightcore.js';
+import {getTerrainSeed,setTerrainSeed,heightAt,smooth,runwayInfluence,BASIN} from './heightcore.js';
+import {reserved} from './island-sites.js';
+import {heathAt} from './landcover.js';
 import {planSettlements} from './settlement-plan.js';
 
 // Expand from working farms along gentle land. Accumulate vertical travel
@@ -76,7 +78,48 @@ function farmMap(towns,buildings){
   if(cells.length<6||old&&cells.length<=old.length)erase(cells);
   else {if(old)erase(old);largest.set(id,cells);}
  }
- return field;
+ // Reuse the visited terrain and pack two extra channels in the farm atlas.
+ // Follow strictly downhill flow. Repeated paths build up wider wash beds.
+ const map=new Uint8Array(N*N*4);
+ for(let i=0;i<N*N;i++){
+  map[i*4]=field[i*2];map[i*4+1]=field[i*2+1];
+  const x=(i%N+.5-N/2)*step,z=(Math.floor(i/N)+.5-N/2)*step;
+  if(x*x+z*z<57000000)map[i*4+3]=Math.round(255*heathAt(x,z));
+ }
+ let state=seed^0x6ab24185;
+ function jitter(){state=(Math.imul(state,1664525)+1013904223)>>>0;return state>>>28;}
+ for(let row=52;row<N-52;row+=18)for(let col=52;col<N-52;col+=18){
+  let i=(row+jitter())*N+col+jitter();
+  if(h(i)<26||h(i)>560)continue;
+  for(let n=0;n<68;n++){
+   const y=h(i),x=(i%N+.5-N/2)*step,z=(Math.floor(i/N)+.5-N/2)*step;
+   if(y<2||runwayInfluence(x,z)>.01||reserved(BASIN,x,z))break;
+   let best=i,drop=.054;
+   for(const d of neighbors){
+    const fall=(y-h(i+d))*(Math.abs(d)===1||Math.abs(d)===N?1:Math.SQRT1_2);
+    if(fall>drop){drop=fall;best=i+d;}
+   }
+   if(best===i)break;
+   const k=i*4+2,amount=smooth(0,6,n)*(1-smooth(53,68,n));
+   map[k]=Math.min(255,map[k]+Math.round(188*amount));
+   // Fill the two half-cells beside a diagonal so the channel is continuous.
+   const d=best-i;
+   if(Math.abs(d)!==1&&Math.abs(d)!==N){
+    const side=Math.sign(d)*N;
+    for(const j of [i+side,best-side])map[4*j+2]=Math.max(map[4*j+2],amount*88);
+   }
+   i=best;
+  }
+ }
+ // Let the crop lines end at an irregular clearing around remote lots.
+ for(const p of buildings)if(p.remote){
+  const c=cell(p.x,p.z);
+  for(let dz=-4;dz<=4;dz++)for(let dx=-4;dx<=4;dx++){
+   const k=(c+dz*N+dx)*4;
+   map[k]*=smooth(16,54,Math.hypot(dx,dz)*step+12*(map[k+3]/255-.5));
+  }
+ }
+ return map;
 }
 
 self.onmessage=({data})=>{

@@ -34,10 +34,7 @@ function ripstop(){
       }
     }
   }
-  // Fine ripstop grid and shallow gathers at each rib.
-  g.fillStyle='#fffbe812';
-  for(let x=0;x<c.width;x+=6)g.fillRect(x,0,1,512);
-  for(let y=0;y<512;y+=6)g.fillRect(0,y,c.width,1);
+  // Stitching stays on the cell boundaries. Weave comes from the nylon scan.
   for(let rib=0;rib<=CELLS;rib++)for(const d of [-1,1])for(let i=0;i<48;i++){
     const x=rib*170,y=(i*41+rib*13)%512,length=6+20*Math.sin(i*17+rib)**2;
     g.beginPath();g.moveTo(x,y);g.quadraticCurveTo(x+d*5,y+1,x+d*length,y+Math.sin(i*8)*5);
@@ -89,8 +86,36 @@ export function makeCanopy(rig){
   geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));geo.setIndex(index);
   const map=ripstop();
-  const cloth=new T.MeshStandardMaterial({map,vertexColors:true,side:T.DoubleSide,roughness:.78,
-    bumpMap:map,bumpScale:.0018,emissiveMap:map,emissive:0xffffff,emissiveIntensity:.065});
+  const nylon=new T.TextureLoader().load(new URL('../assets/nylon.webp',import.meta.url).href,undefined,undefined,()=>{
+    // Keep the livery and stitched seams if the detail image is unavailable.
+    cloth.bumpMap=null;
+    cloth.onBeforeCompile=compile;
+    cloth.needsUpdate=true;
+  });
+  nylon.wrapS=nylon.wrapT=T.MirroredRepeatWrapping;
+  nylon.repeat.set(6.7,2.52);
+  nylon.anisotropy=4;
+  const cloth=new T.MeshStandardMaterial({map,vertexColors:true,side:T.DoubleSide,roughness:.81,
+    bumpMap:nylon,bumpScale:.006,emissiveMap:map,emissive:0xffffff,emissiveIntensity:.065});
+  // The bump texture is linear greyscale. Preserve the printed livery and
+  // modulate its value with the same folds that catch the directional light.
+  const compile=cloth.onBeforeCompile;
+  cloth.onBeforeCompile=function(shader,renderer){
+    compile.call(this,shader,renderer);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      float nylonValue=texture2D(bumpMap,vBumpMapUv).r;
+      diffuseColor.rgb*=clamp(1.0+2.35*(nylonValue-.729),.49,1.42);`);
+    // Sun through a thin, dyed weave. Extra layers along seams transmit less.
+    shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`
+      #include <emissivemap_fragment>
+      #if NUM_DIR_LIGHTS > 0
+        float through=smoothstep(-.12,.91,-dot(normal,directionalLights[0].direction));
+        float seam=abs(fract(vMapUv.x*9.)-.5);
+        totalEmissiveRadiance+=diffuseColor.rgb*directionalLights[0].color*
+          (.14*through*(1.-.7*smoothstep(.35,.5,seam)));
+      #endif`);
+  };
   const wing=new T.Mesh(geo,cloth);
   wing.frustumCulled=false;wing.castShadow=wing.receiveShadow=true;fabric.add(wing);
   // Reuse the two animated skins at the back of the inlet for cavity shadow.
@@ -110,7 +135,8 @@ export function makeCanopy(rig){
   const recess=new T.Mesh(throat,new T.MeshBasicMaterial({side:T.DoubleSide,vertexColors:true}));
   recess.frustumCulled=false;fabric.add(recess);
   const tipAir=makeTipAir(rig);
-  const lineGeo=new T.BufferGeometry(),points=new T.BufferAttribute(new Float32Array(6*100),3).setUsage(T.DynamicDrawUsage);
+  const steps=8,stations=[5,11,M];
+  const lineGeo=new T.BufferGeometry(),points=new T.BufferAttribute(new Float32Array(6*(9+6+30*steps)),3).setUsage(T.DynamicDrawUsage);
   lineGeo.setAttribute('position',points);
   const lines=new T.LineSegments(lineGeo,new T.LineBasicMaterial({color:0x665848,transparent:true,opacity:.78,depthWrite:false}));
   lines.name='Suspension lines';lines.frustumCulled=false;lines.renderOrder=8;addNear(rig,lines);
@@ -141,7 +167,74 @@ export function makeCanopy(rig){
   function segment(a,b){
     points.setXYZ(n++,a.x,a.y,a.z);points.setXYZ(n++,b.x,b.y,b.z);
   }
-  const axes=new T.Euler(),rotation=new T.Quaternion(),offset=new T.Vector3();
+  // Keep the ends sewn to the moving rib and slider. Resolve the free
+  // length across the airflow, perpendicular to each line's own chord.
+  const chord=new T.Vector3(),wind=new T.Vector3(),prev=new T.Vector3(),next=new T.Vector3();
+  function line(a,b,slack,phase,settle){
+    chord.subVectors(b,a);
+    const length=chord.length();
+    if(length<.12||slack<.00015){segment(a,b);return;}
+    chord.multiplyScalar(1/length);
+    wind.set(.19*sin(phase),-.34-4*settle,1);
+    wind.addScaledVector(chord,-wind.dot(chord)).normalize();
+    // For a shallow parabolic bow, excess length is 8*bow^2/(3*chord).
+    const bow=Math.min(length*.21,Math.sqrt(.375*length*slack));
+    prev.copy(a);
+    for(let i=1;i<=steps;i++){
+      const u=i/steps;
+      next.lerpVectors(a,b,u).addScaledVector(wind,4*bow*u*(1-u)*(1+.075*sin(phase+6*u)));
+      segment(prev,next);prev.copy(next);
+    }
+  }
+  const brakeLag=[0,0];
+  // Rest lengths from the unbanked, inflated rib profile, measured from
+  // the four slider guides. The brake cascade runs on through to the hand.
+  const lengths=new Float32Array(30),correction=Array.from({length:30},()=>new T.Vector3());
+  const guide=new T.Vector3(),shift=new T.Vector3(),across=new T.Vector3();
+  for(let rib=0;rib<=CELLS;rib++)for(let row=0;row<3;row++){
+    const a=samples[cellIndex(rib*N,stations[row],0)],sign=rib<5?-1:1;
+    lengths[rib*3+row]=Math.hypot(a.X-sign*.327,a.Y+a.h-1.25,a.Z-(row===0?-.115:.053));
+  }
+  function sliderGuide(target,side,row,g){
+    const slide=.965-.29*g.unfurl-.625*g.slider;
+    target.copy(side.riser).lerp(apex,slide);
+    target.x+=side.sign*(.29+.22*g.bloom)*slide*g.unfurl;
+    target.z+=(row===0?-1:1)*(.075+.18*slide)*g.unfurl;
+  }
+  function constrain(g,pilot,amount){
+    if(amount<=0)return;
+    apex.fromBufferAttribute(position,cellIndex((WIDTH-1)/2,10,0));
+    for(const side of pilot.sides){
+      const pull=side.sign<0?g.left:g.right;
+      for(let row=0;row<3;row++){
+        sliderGuide(guide,side,row,g);
+        const takeUp=row===2?clamp(side.grip.distanceTo(side.riser)-.28,-.06,.98)
+          :row===0?.14*g.front*(1-pull):0;
+        for(let i=0;i<5;i++){
+          const rib=side.sign<0?i:9-i,index=rib*3+row;
+          const diff=correction[index].fromBufferAttribute(position,cellIndex(rib*N,stations[row],0)).sub(guide);
+          diff.multiplyScalar(amount*((lengths[index]-takeUp)/Math.max(.1,diff.length())-1));
+        }
+      }
+    }
+    // Interpolate the 30 corrections across each cell and preserve its
+    // thickness by displacing the upper and lower skins together.
+    for(let i=0;i<WIDTH;i++){
+      const rib=Math.min(CELLS-1,Math.floor(i/N)),u=i/N-rib;
+      for(let j=0;j<=M;j++){
+        const row=j<=stations[1]?0:1,k=rib*3+row;
+        const v=clamp((j-stations[row])/(stations[row+1]-stations[row]),0,1);
+        shift.lerpVectors(correction[k],correction[k+3],u);
+        across.lerpVectors(correction[k+1],correction[k+4],u);
+        shift.lerp(across,v);
+        for(let p=cellIndex(i,j,0);p<samples.length;p+=SIDE){
+          xyz.fromBufferAttribute(position,p).add(shift);
+          position.setXYZ(p,xyz.x,xyz.y,xyz.z);
+        }
+      }
+    }
+  }
+  const axes=new T.Euler(),rotation=new T.Quaternion(),trim=new T.Quaternion(),offset=new T.Vector3();
   const groundHeights=new Float32Array(SIDE);
   // Nine linked air chambers and a flexible trailing seam. Sample the
   // spring states continuously across ribs so the panels never split.
@@ -151,11 +244,56 @@ export function makeCanopy(rig){
   // pin the edges, the loose cloth between them lags behind a brake pull.
   const lobes=new Float32Array(CELLS*3),lobeSpeed=new Float32Array(CELLS*3);
   const pressureAt=new Float32Array(WIDTH),edgeAt=new Float32Array(WIDTH);
+  // A light membrane over the inflated profile. One transverse displacement
+  // per pair of skin vertices preserves thickness and the sewn trailing edge.
+  const sheet=new Float32Array(SIDE),speedY=new Float32Array(SIDE);
+  const tie=new Float32Array(SIDE),arch=new Float32Array(SIDE);
+  for(let i=0;i<WIDTH;i++)for(let j=0;j<ROW;j++){
+    const k=i*ROW+j,a=samples[k];
+    const dist=Math.min(...stations.map(s=>Math.abs(s-j)));
+    tie[k]=1-(1-smoothstep(dist,0,4))*(1-a.bulge*a.bulge);
+    arch[k]=sin(PI*(i%N)/N);
+  }
+  const waveA=new Float32Array(ROW),waveB=new Float32Array(ROW);
+  const cosA=new Float32Array(ROW),cosB=new Float32Array(ROW);
+  function flex(dt,g,time){
+    // Accumulate forces before moving any node, so neither wing favours
+    // the sweep direction. Seam anchors transfer load into adjacent bays.
+    const wind=clamp(g.airspeed/14,.48,1.6);
+    const tension=clamp(g.load,.53,1.65);
+    const press=clamp(g.load-1,-.65,.85);
+    for(let j=0;j<ROW;j++){
+      const a=9*time-9*samples[j].t+g.gust,b=16*time-15*samples[j].t;
+      waveA[j]=sin(a);cosA[j]=cos(a);waveB[j]=sin(b);cosB[j]=cos(b);
+    }
+    for(let i=0;i<WIDTH;i++){
+      const left=i?ROW:0,right=i<WIDTH-1?ROW:0;
+      const x=samples[i*ROW].x,tip=x*x;
+      const pull=g.left+(g.right-g.left)*smoothstep(x,-.34,.34);
+      const load=clamp(.16*press+.12*x*g.rollRate-.095*g.pitchRate,-.32,.32);
+      const twist=.068*tip*(x*g.rollRate+g.gust)-.042*g.front;
+      const ca=cos(5*x),sa=sin(5*x),cb=.45*cos(7*x),sb=.45*sin(7*x);
+      for(let j=0;j<ROW;j++){
+        const k=i*ROW+j,a=samples[k],y=sheet[k];
+        const span=sheet[k-left]+sheet[k+right]-2*y;
+        const chord=sheet[j?k-1:k]+sheet[j<M?k+1:k]-2*y;
+        const wave=waveA[j]*ca+cosA[j]*sa+waveB[j]*cb-cosB[j]*sb;
+        const flap=wave*wind*(.009+.013*tip+.028*a.rear+.018*pull*a.rear);
+        const billow=arch[k]*(load*a.camber+.035+.085*pull*a.rear);
+        const target=tie[k]*(billow+flap+twist*(1-2*a.t));
+        const force=430*tension*span+216*chord+94*(target-y)-360*(1-tie[k])*y;
+        speedY[k]+=dt*(force-8*speedY[k]);
+      }
+    }
+    for(let k=0;k<SIDE;k++)sheet[k]+=dt*speedY[k];
+  }
   let lastTime=-1;
   function inflate(g,time){
     if(lastTime<0||time<lastTime){
+      sheet.fill(0);speedY.fill(0);
       puff.fill(0);rate.fill(0);hem.fill(0);velocity.fill(0);
       lobes.fill(0);lobeSpeed.fill(0);
+      brakeLag[0]=g.left;brakeLag[1]=g.right;
       lastTime=time;
     }
     let remaining=Math.min(.1,time-lastTime);
@@ -163,14 +301,17 @@ export function makeCanopy(rig){
     while(remaining>0){
       const dt=Math.min(remaining,1/90);
       remaining-=dt;
+      if(g.fill>.45)flex(dt,g,time-remaining);
+      brakeLag[0]+=(g.left-brakeLag[0])*dt*5;
+      brakeLag[1]+=(g.right-brakeLag[1])*dt*5;
       for(let i=0;i<CELLS;i++){
         const x=(i-4)/4,l=Math.max(0,i-1),r=Math.min(CELLS-1,i+1);
         const pull=g.left+(g.right-g.left)*smoothstep(x,-.37,.37);
         const air=sin(5.1*time+3*x+.7*g.gust)+.47*sin(9.8*time-6*x);
-        const onset=.32*x*x+.025*x*g.gust;
-        const target=smoothstep(g.fill,onset,.21+.68*x*x)*
+        const onset=.52*x*x+.065*x*g.gust;
+        const target=smoothstep(g.fill,onset,.16+.75*x*x+.055*x*g.gust)*
           (.93+.085*g.inflation+.043*air-.06*pull+.043*clamp(g.load-1,-1,1));
-        rate[i]+=(102*(target-puff[i])+31*(puff[l]+puff[r]-2*puff[i])-12*rate[i])*dt;
+        rate[i]+=(166*(target-puff[i])+28*(puff[l]+puff[r]-2*puff[i])-14*rate[i])*dt;
         const load=.046*air+.064*x*g.rollRate-.79*pull*(.69+.31*x*x);
         velocity[i]+=(126*(load-hem[i])+40*(hem[l]+hem[r]-2*hem[i])-9*velocity[i])*dt;
         for(let j=0;j<3;j++){
@@ -208,13 +349,26 @@ export function makeCanopy(rig){
     // Riser angle follows the hanging load; wing roll leads the harness.
     const hang=g.swing*flight,bank=g.bank*flight;
     const pitch=(g.pitch+g.sweep)*flight;
-    axes.set((g.foilPitch+.85*g.sweep)*flight,0,-(.79*bank+.21*hang),'ZXY');
-    rotation.setFromEuler(axes);
-    offset.set(0,5.74,0).applyEuler(axes.set(pitch,0,-hang,'ZXY'));
+    // Rotate the suspension and wing together. Limit relative roll once
+    // loaded so the inside tip cannot pivot down around the centre cell.
+    const lead=.79*(bank-hang)+g.twist*flight;
+    const loaded=smoothstep(f,.58,.96);
+    const roll=lead+(clamp(lead,-.065,.065)-lead)*loaded;
+    rotation.setFromEuler(axes.set(pitch,0,-hang,'ZXY'));
+    offset.set(0,5.74,0).applyQuaternion(rotation);
+    rotation.multiply(trim.setFromEuler(axes.set((g.foilPitch+.85*g.sweep)*flight-pitch,g.twist*flight,-roll,'ZXY')));
     const sampleFloor=landed&&collapse>0&&parked!==version;
     const l=g.left,r=g.right;
-    const span=.036+.12*out+.29*smoothstep(f,.08,.54)+.554*g.slider;
+    // Width is held back by the slider even as the centre chambers round out.
+    const span=.036+.108*out+.18*smoothstep(f,.05,.31)+.676*g.slider;
+    const bundled=out*(1-g.slider);
+    const release=g.bloom*g.ram;
+    const pulse=.116*release-.039*g.stretch;
+    const flap=sin(24*t)*bundled;
+    const whip=sin(11*t)*.115*bundled;
     const wave=sin(t*3.1),gust=cos(t*2.35);
+    const flexWeight=flight*smoothstep(f,.45,.97);
+    const strain=clamp(Math.abs(g.pitchRate)*.24+Math.abs(g.rollRate)*.19,0,.53);
     for(let i=0;i<samples.length;i++){
       const a=samples[i],s=l+(r-l)*smoothstep(a.x,-.27,.27);
       const tip=a.edge*a.edge;
@@ -222,23 +376,36 @@ export function makeCanopy(rig){
       const deflect=a.rear*(s*(.31+.096*tip+.069*(1-a.bulge))-edgeAt[a.rawX])*f;
       const noseDrop=.205*g.front*a.front*(1-.18*tip)*flight;
       const ripple=g.flutter*(.19+1.55*a.rear+.51*tip)*sin(a.phase-12*t+3*a.x);
-      const width=span*(1-.36*(1-f)*tip);
+      const width=span*(1-.48*bundled*tip+.042*release);
       const slack=clamp(1-p,0,1);
       const wrinkle=a.fold*(1-a.bulge)*(.41+.7*a.rear)+a.crease*(.004+.022*slack+.009*s);
       // Unpressurised tips hang below the centre and unfold last.
       // Keep seam displacement common to the top and bottom skins.
-      const droop=slack*tip*(.95+.91*span)*out;
+      const curl=slack*smoothstep(a.edge,.61,1)*out;
+      const droop=slack*tip*(1.22+.56*span)*out*(1+.11*flap*a.x);
+      // Unloaded outer panels fold in underneath. The two sides catch
+      // air at different times and retain their folds until pressurised.
+      const gather=curl*(.075*a.pleat+.051*a.grain+.062*sin(a.phase+16*t+4*a.x));
+      const tuck=curl*(.21+.53*width)*a.x;
+      const k=i%SIDE;
+      // Gathered brake line points leave a scallop between adjacent ribs.
+      const bow=arch[k]*a.rear*(.04+.115*s+.036*strain+.023*a.grain)*flexWeight;
+      const pleats=(1-a.bulge)*a.fold*(.46+1.36*s+strain+.86*g.front*a.front);
+      const gatherFold=a.crease*a.rear*(.013+.033*s+.018*strain);
+      const bend=flexWeight*(sheet[k]+pleats+gatherFold)+bow;
       const bay=3*Math.min(CELLS-1,Math.floor(a.rawX/N)),u=1-a.t;
       const pressure=u*u*lobes[bay]+2*u*a.t*lobes[bay+1]+a.t*a.t*lobes[bay+2];
-      const loft=a.h*(.07+.93*p+.78*a.bulge*(pressure-p));
+      const loft=a.h*(.07+(.93+pulse)*p+.78*a.bulge*(pressure-p)
+        +flexWeight*arch[k]*(.13+.11*a.camber-.075*a.rear*s));
       const billow=.038*a.bulge*a.camber*p*sin(a.phase+2*a.x-6*t);
       const crease=.012*a.pleat*(1-a.bulge)*(1+2*s*a.rear);
       // The folded bundle first streams out lengthwise, then the ribs
       // spread. Keep the nose and tail together until the fabric emerges.
-      xyz.set(a.X*width*(1-.19*slack)+.017*slack*a.pleat+.58*a.x*a.h*p*width,
-        (a.Y-5.74)*width+loft-deflect-noseDrop+wrinkle+ripple+(.078*wave-.11*s)*tip*out-droop
-          +a.grain*(.024*slack+.016*a.rear)+.088*a.bulge*a.rear*out+billow+crease,
-        a.Z*(.046+.36*out+.594*f)-(.12+.34*a.rear*s)*deflect+.041*tip*gust*out+.053*slack*a.pleat);
+      xyz.set(a.X*width*(1-.19*slack)+(.017+.073*bundled)*slack*a.pleat+whip*a.t+.58*a.x*a.h*p*width-tuck+gather,
+        (a.Y-5.74)*width+loft+bend-deflect-noseDrop+wrinkle+ripple+(.078*wave-.11*s)*tip*out-droop
+          +a.grain*(.024*slack+.016*a.rear)+.088*a.bulge*a.rear*out+billow+crease
+          +.28*release*a.camber*(1-tip)+bundled*(.058*flap*a.pleat+.075*a.grain),
+        a.Z*(.046+.44*out+.514*f+.13*release)*(1-.32*curl)-(.12+.34*a.rear*s)*deflect+.57*bow+.041*tip*gust*out+(.053+.081*bundled)*slack*a.pleat+gather);
       xyz.applyQuaternion(rotation).add(offset);
       if(open<1)xyz.lerp(pilot.packPoint,1-open);
       if(collapse>0){
@@ -257,11 +424,12 @@ export function makeCanopy(rig){
       }
       position.setXYZ(i,xyz.x,xyz.y,xyz.z);
     }
+    constrain(g,pilot,smoothstep(g.slider,.63,1)*smoothstep(f,.75,.99)*flight);
     position.needsUpdate=true;
     geo.computeVertexNormals();
     tipAir(g,position,cellIndex(0,M-2,0),cellIndex(WIDTH-1,M-2,0),rotation,landed,day);
     recess.material.color.setScalar(.05+.95*day);
-    cloth.emissiveIntensity=(.087+.076*g.inflation)*day;
+    cloth.emissiveIntensity=(.056+.052*g.inflation)*day;
     if(sampleFloor)parked=version;
     if(collapse===1)settled=true;
     lines.material.opacity=.78*g.extraction*(1-smoothstep(settle,.05,.7));
@@ -269,12 +437,12 @@ export function makeCanopy(rig){
     apex.fromBufferAttribute(position,cellIndex((WIDTH-1)/2,10,1));
     if(chute.visible){
       bridle.copy(apex);
-      const trailing=g.sweep+g.slider*.92;
+      const trailing=g.sweep+g.slider*.92+.08*sin(9*t)*out;
       if(bag.visible){
         bag.position.copy(bridle);bag.rotation.x=trailing;
         bag.scale.setScalar(smoothstep(open,0,.14)*(1-out));
       }
-      chute.position.set(.32*sin(6*t)+.74*(1-open),2.12*cos(trailing),2.12*sin(trailing))
+      chute.position.set(.22*sin(6*t)+1.16*(1-open),2.12*cos(trailing),2.12*sin(trailing))
         .multiplyScalar(g.extraction).add(bridle);
       chute.rotation.x=trailing;
       chute.scale.setScalar(g.extraction*(1-smoothstep(f,.52,.99)));
@@ -290,17 +458,19 @@ export function makeCanopy(rig){
     apex.fromBufferAttribute(position,cellIndex((WIDTH-1)/2,10,0));
     centre.set(0,0,0);
     for(const side of pilot.sides){
-      const front=g.front*flight*(1-(side.sign<0?l:r));
+      const pull=side.sign<0?l:r;
+      const front=g.front*flight*(1-pull);
+      const loose=Math.max(0,brakeLag[side.sign<0?0:1]-pull);
+      const unload=clamp(1-g.load+.21*g.rollRate*side.sign,0,1);
+      const spill=.24*smoothstep(settle,0,.57)+.076*bundled*(1-g.stretch);
       for(let row=0;row<3;row++){
         anchor.copy(side.riser);
-        if(row===2)anchor.lerp(side.grip,smoothstep(f,.35,.76));
+        // The toggle strap already connects the hand to the guide ring.
         if(row===0)anchor.lerp(side.grip,front);
-        anchor.z+=.072*(row-1)*(1-front);
-        const slide=.965-.915*g.slider;
+        if(row===0)anchor.z-=.072*(1-front);
+        // Pass below the sagging tips as the centre bundle releases.
         const corner=(side.sign>0?2:0)+(row===0?0:1);
-        fork.copy(side.riser).lerp(apex,slide);
-        fork.x+=side.sign*.21*slide*out;
-        fork.z+=(row===0?-1:1)*(.075+.18*slide)*out;
+        sliderGuide(fork,side,row,g);
         if(row!==2){
           corners.setXYZ(corner,fork.x,fork.y,fork.z);centre.add(fork);
         }
@@ -309,9 +479,13 @@ export function makeCanopy(rig){
         if(!fabric.visible){segment(fork,apex);continue;}
         for(let i=0;i<5;i++){
           const cell=side.sign<0?i:9-i;
-          const k=cellIndex(cell*N,[5,11,M][row],0);
+          const k=cellIndex(cell*N,stations[row],0);
           cable.fromBufferAttribute(position,k);
-          segment(fork,cable);
+          const phase=6.4*t+cell*.71+row;
+          const free=row===2
+            ? (.019+.14*loose)*(1-smoothstep(pull,.02,.43))
+            : .00032+.009*unload*unload+.012*Math.max(0,1-pressureAt[cell*N]);
+          line(fork,cable,spill+free*loaded*(1+.19*sin(phase)),phase,settle);
         }
       }
     }

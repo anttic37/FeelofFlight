@@ -43,6 +43,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import {attachLens} from './lens.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -245,7 +246,7 @@ sound.isFlyer=isFlyer;
 if(isJet)sound.turbines=plane.sides;
 const pulses=isJet ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
 const drops=isHeavy?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera):null;
-const jump=createBailout(scene,camera,plane,phys,input,sound,surfaceAt,collisionWorld,fx);
+const jump=createBailout(scene,camera,plane,phys,input,sound,surfaceAt,collisionWorld,fx,chase);
 chase.jumpView=jump;
 const abandoned=new Unpiloted();
 // Keep the full flight model up to first contact. After bailout, distant
@@ -277,6 +278,8 @@ function flightControls(){
 // Final optical offset only. Never feed vibration back into the camera tether,
 // simulation, or free camera. Keep the visual burst when motion is reduced.
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+input.reduceMotion=reduceMotion.matches;
+reduceMotion.addEventListener('change',()=>{input.reduceMotion=reduceMotion.matches;});
 function updateFlightFX(dt){
   drops?.update(dt,phys,!jump.active&&input.keys.has('KeyU'),jump.active);
   if(jump.active){
@@ -363,10 +366,13 @@ input.onGear = () => { if (!paused && !chase.free && !phys.crashed) isFlyer?hud.
 input.onFlaps = () => { if (!paused && !chase.free && !phys.crashed) isFlyer?hud.msg('WING WARPING · NO FLAPS'):phys.setFlaps((phys.flapSetting + 1) % 3); };
 const ui=document.getElementById('ui');
 let display=0,hidden=false;
+let returnDisplay=0;
 function setDisplay(next,ground=false){
+  if(display!==2)returnDisplay=display;
   display=next;
   hud.minimal=next===1;
   hud.clean=hidden||next===2;
+  chase.hideJump=hud.clean;
   chase.direct(ground?'ground':next===2?'auto':'off');
   ui.classList.toggle('clean',hud.clean);
   ui.classList.toggle('minimal',hud.minimal);
@@ -374,14 +380,14 @@ function setDisplay(next,ground=false){
   for(const button of ui.querySelectorAll('[data-display]'))button.setAttribute('aria-pressed',String(+button.dataset.display===next));
   if(!phys.crashed&&!hidden)hud.msg(ground?'GROUND CAMERA · K TO RETURN':['SIMULATOR','MINIMAL','CINEMA · J TO RETURN'][next],1200);
 }
-input.onDisplay=()=>{hidden=false;setDisplay((display+1)%3);};
+input.onDisplay=()=>{hidden=false;setDisplay(jump.active?(display===2?returnDisplay:2):(display+1)%3);};
 input.onCleanView=()=>{
   hidden=display!==2&&!hidden;
-  setDisplay(display===2?0:display);
+  setDisplay(display===2?returnDisplay:display);
 };
 input.onGroundCamera=()=>{
   hidden=false;
-  setDisplay(chase.director==='ground'?0:2,chase.director!=='ground');
+  setDisplay(chase.director==='ground'?returnDisplay:2,chase.director!=='ground');
 };
 input.onHelp=()=>{
   if(hud.clean){hidden=false;setDisplay(0);}
@@ -399,16 +405,18 @@ const syncCameraButtons = () => {
     const button = document.getElementById(id); if (button) button.disabled = chase.free;
   }
   const hint = document.querySelector('#camera-tools .camera-hint');
-  if (hint) hint.textContent = chase.free ? 'Free: WASD move · Scroll changes speed' : 'Drag to orbit · Scroll to change distance';
+  if (hint) hint.textContent = chase.free ? 'Free: WASD move · Scroll changes speed' :
+    chase.view===3?'Drag to look around · Scroll to zoom':'Drag to orbit · Scroll to zoom';
 };
 const selectCamera = (index) => {
-  if(display===2)setDisplay(0);
+  if(display===2)setDisplay(returnDisplay);
+  if(jump.active){ jump.setView(index);return; }
   if (chase.free) { chase.toggleFree(phys); input.freeCam = false; }
   const name = chase.setView(index, phys);
   syncCameraButtons();
   hud.msg(`${name} VIEW — ${index === 1 ? 'DRAG TO ORBIT' : 'SCROLL TO ZOOM'}`, 1700);
 };
-input.onView = () => selectCamera((chase.view + 1) % 3);
+input.onView = () => selectCamera(((jump.active?jump.view:chase.view)+1)%chase.viewCount);
 for (const button of document.querySelectorAll('[data-camera-view]')) {
   button.addEventListener('click', () => { selectCamera(Number(button.dataset.cameraView)); button.blur(); });
 }
@@ -557,7 +565,10 @@ if (new URLSearchParams(location.search).get('bloom') !== '0') {
   composer.addPass(bloom);
   // tone mapping and colour space move here: rendering into the composer's
   // float target skips them in the material shaders by design
-  composer.addPass(new OutputPass());
+  // Neither RenderPass nor UnrealBloomPass swaps the read target.
+  const buffer=composer.readBuffer;
+  buffer.depthTexture=new THREE.DepthTexture(buffer.width,buffer.height,THREE.UnsignedIntType);
+  composer.addPass(attachLens(new OutputPass(),camera,SUN_DIR));
 }
 // CLOUDS. Raymarched volumetrics (volclouds.js) took over from the old sprite
 // cumulus. They come from packages on a CDN, so they arrive a couple of seconds
@@ -631,6 +642,14 @@ const draw = () => {
   // matrix of the frame ABOUT TO BE DRAWN — hence here, past every camera update,
   // rather than back with the rest of the per-frame bookkeeping.
   camera.updateMatrixWorld();
+  const capture=camera.userData;
+  const view=jump.active?jump.view:chase.view;
+  capture.focus=jump.active?jump.focus:phys.pos;
+  capture.radius=jump.active?jump.radius:phys.isHeavy?17:phys.isJet?9.8:6.5;
+  capture.helmet=view===3&&chase.director==='off'&&!chase.free;
+  capture.moving=!paused&&!reduceMotion.matches&&!!input.flightMotion&&!chase.free;
+  capture.shot=100*(jump.active?1:0)+view+10*(chase.director==='off'?0:chase.director==='auto'?1:2)
+    +(chase.free?30:0)+(phys.crashed?60:0);
   setCloudShadowView(camera);
   if (volClouds) {
     syncNear(overlay,volClouds.sceneDepth);

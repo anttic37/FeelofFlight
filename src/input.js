@@ -41,7 +41,7 @@ export class Input {
       if(e.code==='KeyY')this.onJump?.();
       if(this.jumping){
         if(e.code==='Space')this.onDeploy?.();
-        if(!['KeyR','KeyT','KeyL','KeyM','Escape','Pause'].includes(e.code))return;
+        if(!['KeyR','KeyT','KeyL','KeyM','KeyV','KeyC','KeyK','KeyJ','KeyH','Escape','Pause'].includes(e.code))return;
       }
       if(e.code==='KeyU')this.onDrop?.();
       if(e.code==='KeyO')this.onFollowDrop?.();

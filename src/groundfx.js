@@ -1,6 +1,7 @@
 import {FIELD_GLSL} from './fields.js';
+import {stoneUniform,stoneGLSL} from './stone-beds.js';
 import {fieldsUniform,assetGroundUniform,assetPagesUniform,assetPageSize} from './asset-ground.js';
-import {woodlandUniform} from './woodland-coverage.js';
+import {woodlandUniform,forestUniforms,forestFadeGLSL} from './woodland-coverage.js';
 import {getTerrainSeed,BASIN} from './heightcore.js';
 import * as THREE from 'three';
 import { terrainDetail, loadGroundDetail } from './grounddetail.js';
@@ -29,6 +30,10 @@ export const uBumpScale = { value: 0.65 };
 
 const NOISE_GLSL = `
 uniform sampler2D uWoodlandCoverage;
+uniform sampler2D uStoneBed;
+uniform sampler2D uForestMap;
+uniform float uForestMix;
+${forestFadeGLSL}
 uniform sampler2D uScars;
 uniform vec3 uScarFrame;
 uniform vec4 uBurn[3];
@@ -123,16 +128,28 @@ float gForest=0.;
   vec2 uv=(vGWPos.xz+8192.)/16384.;
   vec2 woodland=texture2D(uWoodlandCoverage,uv).rg;
   float inside=step(0.,uv.x)*step(uv.x,1.)*step(0.,uv.y)*step(uv.y,1.);
-  float floorCover=smoothstep(.015,.68,woodland.r)*inside*smoothstep(5.,11.,vGWPos.y);
-  gForest=floorCover;
-  // Sparse crowns leave grass between them; overlapping crowns connect the
-  // litter patches into a forest floor. No second biome-based forest tint.
-  float litter=gnoise(vGWPos.xz*.17+8.);
+  float heightMask=inside*smoothstep(6.,17.,vGWPos.y)*(1.-smoothstep(325.,405.,vGWPos.y));
+  float local=smoothstep(.015,.68,woodland.r)*inside*smoothstep(5.,11.,vGWPos.y);
+  float range=forestRange(vGWPos);
+  float detailWeight=forestReady(vGWPos.xz)*(1.-smoothstep(900.,1430.,range));
+  float stand=texture2D(uForestMap,uv).r*heightMask*smoothstep(.81,.945,vGWNrm.y);
+  stand*=1.-smoothstep(.015,.17,wear);
+  float patchTone=gnoise(vGWPos.xz*.052+43.)-.5;
+  float distant=smoothstep(.02,.94,stand+min(stand*3.,1.)*.46*patchTone)*uForestMix;
+  gForest=mix(distant,local,detailWeight);
+  float grainFade=1.-smoothstep(3.,11.,length(fwidth(vGWPos.xz)));
+  float litter=mix(.5,gnoise(vGWPos.xz*.17+8.),grainFade);
   vec3 forestFloor=mix(vec3(.036,.064,.026),vec3(.107,.093,.045),litter);
-  float remote=smoothstep(780.,1600.,length(vViewPosition));
+  float remote=smoothstep(670.,1250.,range);
   forestFloor=mix(forestFloor,vec3(.041,.074,.035)*(.87+.26*litter),remote);
-  diffuseColor.rgb=mix(diffuseColor.rgb,forestFloor,floorCover*.92);
-  diffuseColor.rgb*=1.-woodland.g*.47*inside;
+  // Match the projected size of the fading crowns with stable world-space
+  // speckle. The remote layer has no dependence on previously visited tiles.
+  float sunlit=smoothstep(.18,.83,litter+.48*patchTone);
+  vec3 canopy=mix(vec3(.018,.038,.026),vec3(.113,.164,.065),sunlit);
+  float crowns=.88+.16*patchTone-.17*(sunlit-.5);
+  vec3 farColour=mix(diffuseColor.rgb,canopy,distant*crowns);
+  vec3 nearColour=mix(diffuseColor.rgb,forestFloor,local*.92)*(1.-woodland.g*.47*inside);
+  diffuseColor.rgb=mix(farColour,nearColour,detailWeight);
 }
 `;
 
@@ -142,6 +159,7 @@ const DISTRICTS_GLSL = `
 float gWet=0., gField=0., gSoil=0., gMarsh=0., gCrag=0., gSnowCover=0., gBeach=0.;
 vec2 gRows=vec2(0.),gRowDx=vec2(0.),gRowDy=vec2(0.);
 vec2 assetUV=(vGWPos.xz+8192.)/16384.;
+vec4 districtMap=texture2D(uFields,assetUV);
 const float pageSize=${assetPageSize}.;
 vec2 page=floor(texture2D(uAssetPages,assetUV).rg*255.+.5);
 vec2 blockUV=page*(pageSize+2.)+1.+mod(vGWPos.xz,pageSize);
@@ -158,7 +176,7 @@ float roadCover=0.,paving=0.;
   mat2 farmAxes=mat2(.847,.532,-.532,.847);
   vec2 farmDx=farmAxes*dFdx(p),farmDy=farmAxes*dFdy(p);
   if(vLandMasks.r>.015){
-    vec2 farms=texture2D(uFields,assetUV).rg;
+    vec2 farms=districtMap.rg;
     float border,crop,along,turn;
     fieldParcel(p,h,uLandscapeSeed,border,crop,along,turn);
     vec3 stubble=vec3(.39,.273,.097);
@@ -323,7 +341,6 @@ vec3 bedColor(vec3 sand, vec2 p, float depth, vec2 dx, vec2 dy) {
 `;
 
 const DETAIL_GLSL = `
-{
   vec2 ggp = vGWPos.xz;
   float gdist = length(vViewPosition);
   float g2 = gnoise(ggp * 0.11 + 7.3);  // ~9 m mottle
@@ -353,7 +370,7 @@ const DETAIL_GLSL = `
   rock*=1.+((beds-.5)*.38-fissure*.17)*f2*(1.-smoothstep(2.,7.,footprint));
   diffuseColor.rgb=mix(diffuseColor.rgb,rock,stone*.74*f3);
   diffuseColor.rgb *= 1.0 + vec3(gm * 1.07, gm, gm * 0.93) * smoothstep(-1.,.15,vGWPos.y);
-}`;
+`;
 
 // One array layer in homogeneous areas. Blend layers only at transitions.
 // Reuse the district masks used for colour, including the actual tree coverage.
@@ -488,6 +505,8 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
     // the time of day while everything around it moves.
     Object.assign(shader.uniforms, ATMO, crashUniforms);
     shader.uniforms.uWoodlandCoverage = woodlandUniform;
+    shader.uniforms.uStoneBed=stoneUniform;
+    Object.assign(shader.uniforms,forestUniforms);
     shader.uniforms.uBasinFrame={value:BASIN?new THREE.Vector4(BASIN.x,BASIN.z,BASIN.c,BASIN.s):new THREE.Vector4()};
     shader.uniforms.uLakeHeight={value:BASIN?BASIN.h:-999.};
     shader.uniforms.uFields=fieldsUniform;
@@ -515,7 +534,7 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>' + NOISE_GLSL + (coast ? SEABED_GLSL : ''))
       .replace('#include <color_fragment>',
-        '#include <color_fragment>' + (coast ? COAST_GLSL + STAMPS_GLSL : '') + (detail ? DETAIL_GLSL : '') + (coast ? DISTRICTS_GLSL + WOODLAND_GLSL + ASSET_GLSL : '')
+        '#include <color_fragment>' + (coast ? COAST_GLSL + STAMPS_GLSL : '') + (detail ? DETAIL_GLSL : '') + (coast ? DISTRICTS_GLSL + WOODLAND_GLSL + (detail ? WILD_GLSL : '') + stoneGLSL + ASSET_GLSL : '')
         + (splat && coast ? SPLAT_GLSL : '') + (runway ? RUNWAY_GLSL : '')
         + (coast || runway ? SCAR_GLSL : ''));
     if (coast) shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
@@ -569,6 +588,44 @@ export function initGroundFX(renderer) {
 }
 
 
+// The worker packs runoff and heath into BA. Break the 16 m cell edges
+// with the same small-scale variation used for the ground's base colour.
+const WILD_GLSL = `
+{
+ float h=vGWPos.y;
+ float wild=(1.-max(gField,gMarsh))*(1.-gForest)*(1.-smoothstep(.01,.13,wear))
+           *smoothstep(.65,2.4,h)*(1.-smoothstep(355.,530.,h))*(1.-gSnowCover)*f3;
+ if(wild>.01){
+   float jitter=(cover-.5)*.24+(g2-.5)*.19*f2;
+   float scrub=smoothstep(.525,.693,districtMap.a+jitter);
+   float coast=1.-smoothstep(5.,17.,h+3.*jitter);
+   vec2 drift=vec2(cover-.5,g3-.5)*12.+vec2(g2-.5,beds-.5)*3.;
+   float flow=textureLod(uFields,assetUV+drift/16384.,0.).b;
+   float bed=smoothstep(.38,.72,flow+jitter*.82);
+   float bank=smoothstep(.13,.5,flow+jitter*.5);
+   float heath=max(scrub,bank*.77)*(1.-smoothstep(.066,.21,incline));
+   vec3 moss=mix(vec3(.047,.078,.031),vec3(.183,.191,.063),g3*.55+cover*.45);
+   vec3 base=mix(diffuseColor.rgb,moss,heath*.79);
+   float fault=smoothstep(.025,.16,incline+.055*(g3-.5));
+   float shelf=smoothstep(.43,.64,beds*.39+districtMap.a*.45+cover*.16+jitter*.47);
+   float ledge=shelf*max(fault,.6*smoothstep(.01,.058,incline)*smoothstep(.6,.9,g3));
+   float gravel=max(bed,ledge);
+   vec3 stone=mix(vec3(.105,.099,.085),vec3(.365,.322,.252),.48*g3+.52*g2);
+   stone*=.77+.46*beds-.22*fissure;
+   base=mix(base,stone,max(.81*ledge,.65*bed));
+   base*=1.-.17*bank*(1.-bed)-.09*bed;
+   if(coast>.01){
+     float marram=smoothstep(.38,.6,districtMap.a+jitter)*smoothstep(2.4,6.1,h);
+     float lip=smoothstep(.27,.78,g3+.24*(cover-.5));
+     vec3 straw=mix(vec3(.50,.382,.207),vec3(.215,.204,.069),marram);
+     base=mix(base,straw*(.74+.37*lip+.23*(g2-.5)),coast*.86*(1.-fault));
+     gBeach=max(gBeach,coast*wild*(1.-marram));
+   }
+   diffuseColor.rgb=mix(diffuseColor.rgb,base,wild);
+   gCrag=max(gCrag,gravel*wild);
+ }
+}
+`;
 // Same ground pass and lighting as the landscape, with no decal geometry.
 const ASSET_GLSL = `
 {

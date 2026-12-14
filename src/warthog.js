@@ -22,10 +22,12 @@ function heatMap(){
 }
 export async function loadPlane(){
   const root=new T.Group();root.name='Warthog';
+  // Wheel contact and rendered tyres share the same ground plane (metres).
+  const wheelY=-1.85, pivotY=-.69, tailOffset=-.62;
   const plane={group:root,flexMeshes:[],manifest:{revision:'A-10 Warthog'},breakawayParts:[],
     collisionParts:[],exhaustPorts:[],sides:[],gear:[],groundContact:{
-      tricycle:true,main:[2.64,-2.08,1.02],tail:[0,-2.08,-5.05],
-      mainPort:[-2.64,-2.08,1.02],mainStarboard:[2.64,-2.08,1.02],
+      tricycle:true,main:[2.64,wheelY,1.02],tail:[0,wheelY,-5.05],
+      mainPort:[-2.64,wheelY,1.02],mainStarboard:[2.64,wheelY,1.02],
       mainHalfTrack:2.64,bellyHeight:1.04}};
   const map=skin(),heat=heatMap();
   plane.sheetLoad=map.userData.load;
@@ -47,7 +49,7 @@ export async function loadPlane(){
   loft(hull,grey,[[-8.23,.001,.001,-.24],[-8.09,.34,.33,-.21],[-7.75,.57,.53,-.16],
     [-7.12,.72,.69,-.12],[-6.3,.77,.78,-.06],[-5.25,.78,.85],[-4,.81,.94,.06],
     [-2.7,.84,1,.1],[-1.2,.87,1.02,.08],[1.3,.87,.96,.08],[2.5,.79,.9,.13],
-    [4.6,.59,.65,.25],[6.4,.46,.51,.34],[7.56,.31,.38,.42],[7.92,.001,.001,.42]]);
+    [4.6,.59,.65,.25],[6.4+tailOffset,.46,.51,.34],[7.56+tailOffset,.31,.38,.42],[7.92+tailOffset,.001,.001,.42]]);
   loft(hull,slate,[[-7.68,.24,.08,.32],[-6.8,.52,.15,.46],[-5.84,.61,.24,.58],
     [-3.1,.66,.54,.67],[-1.35,.49,.33,.84],[1.45,.31,.12,.92],[2.3,.001,.001,.99]]);
   loft(hull,light,[[-5.85,.01,.01,-.63],[-5.17,.54,.23,-.68],[-2,.66,.23,-.75],
@@ -86,21 +88,21 @@ export async function loadPlane(){
     for(let i=0;i<3;i++)box(hull,trim,s*.868,.31-i*.145,-2.25,.014,.028,.56);
     box(hull,red,s*.84,-.12,-2.69,.035,.16,.11);
     for(let i=0;i<4;i++)box(hull,trim,s*.57,.32,4.44+i*.085,.054,.26,.039);
-    rod(hull,alloy,[s*.55,.72,3.8],[s*.315,.778,6.45],.027);
+    rod(hull,alloy,[s*.55,.72,3.8],[s*.315,.778,6.45+tailOffset],.027);
   }
   loft(hull,faded,[[1.83,.3,.22,.955],[2.28,.39,.27,.937],[3.5,.32,.187,.865],[5.75,.11,.08,.75]]);
   box(hull,trim,0,1.35,2.38,.067,.56,.27).rotation.x=.36;
   sphere(hull,red,0,1.232,2.08,.09,.08,.09);
-  sphere(hull,light,0,.79,6.49,.195,.16,.35);
-  sphere(hull,trim,0,.5,7.77,.221,.209,.262);
-  sphere(hull,white,0,.51,7.98,.09,.08,.052);
+  sphere(hull,light,0,.79,6.49+tailOffset,.195,.16,.35);
+  sphere(hull,trim,0,.5,7.77+tailOffset,.221,.209,.262);
+  sphere(hull,white,0,.51,7.98+tailOffset,.09,.08,.052);
   function leg(x,z,name){
-    const leg=bind(part(root,name,x,-.69,z),24,1.65,null,null,{density:46,deployedOnly:true});
+    const leg=bind(part(root,name,x,pivotY,z),24,1.65,null,null,{density:46,deployedOnly:true});
     const r=x ? .417 : .325;
-    mesh(leg,new T.CylinderGeometry(.076,.097,1,12),alloy,0,-.46,0);
-    box(leg,light,x<0?-.15:.15,-.32,0,.063,.76,.53);
-    box(leg,trim,0,-.54,.22,.07,.87,.08).rotation.x=-.57;
-    const axle=-1.39+r;
+    mesh(leg,new T.CylinderGeometry(.076,.097,.79,12),alloy,0,-.36,0);
+    box(leg,light,x<0?-.15:.15,-.25,0,.063,.62,.53);
+    box(leg,trim,0,-.41,.18,.07,.69,.08).rotation.x=-.57;
+    const axle=wheelY-pivotY+r;
     mesh(leg,new T.CylinderGeometry(r,r,.31,22),rubber,0,axle,0).rotateZ(Math.PI/2);
     mesh(leg,new T.CylinderGeometry(r*.55,r*.55,.327,18),alloy,0,axle,0).rotateZ(Math.PI/2);
     mesh(leg,new T.CylinderGeometry(r*.23,r*.23,.339,12),trim,0,axle,0).rotateZ(Math.PI/2);
@@ -111,7 +113,7 @@ export async function loadPlane(){
     const side=s<0?'Port':'Starboard',title=s<0?'Left ':'Right ';
     const wing=bind(part(root,title+'wing',0,-.29,0),17,2.68,'wing'+side,1);
     foil(wing,grey,s,[[.42,0,-1.69,1.78,.35],[2.67,0,-1.56,1.75,.264],
-      [5,.16,-1.21,1.71,.211],[8.65,.53,-.72,1.63,.118],[8.78,.56,-.63,1.56,.061],[8.79,.56,-.6,1.52,0]]);
+      [5,.16,-1.21,1.71,.211],[8.65,.53,-.72,1.63,.118],[8.74,.56,-.63,1.56,.061],[8.76,.56,-.6,1.52,0]]);
     foil(wing,slate,s,[[8.22,.487,-.814,1.67,.147],[8.48,.514,-.78,1.66,.14]]);
     foil(wing,yellow,s,[[8.43,.507,-.793,1.675,.152],[8.51,.516,-.781,1.66,.146]]);
     // Access panels, leading-edge breaks and flap actuators.
@@ -125,7 +127,7 @@ export async function loadPlane(){
     }
     if(s<0)mesh(wing,new T.PlaneGeometry(2.04,2.04),badge,s*6.58,.497,.13)
       .rotation.set(-Math.PI/2,0,-.091,'ZXY');
-    const tip=part(wing,title+'tip',8.76*s,.56,.52);
+    const tip=part(wing,title+'tip',8.687*s,.56,.52);
     plane[s<0?'tipL':'tipR']=tip;
     mesh(tip,new T.SphereGeometry(.076,8,6),new T.MeshBasicMaterial({color:s<0?0xff4433:0x42ff9b}),0,0,-.77);
     const pod=part(wing,title+'wheel fairing',s*2.64,-.21,0);
@@ -182,25 +184,25 @@ export async function loadPlane(){
     for(let i=0;i<4;i++)box(engine,ink,s*1.067,-.232+i*.105,2.695,.012,.046,.64);
     loft(engine,red,[[1.221,1.022,1.022],[1.257,1.026,1.026]],36);
     for(const z of [4.57,4.84])mesh(engine,new T.TorusGeometry(z<4.7 ? .875:.83,.023,6,36),alloy,0,0,z);
-    const stab=bind(part(root,title+'stabilizer',0,.47,0),20,2,'stabilizer'+side,1);
+    const stab=bind(part(root,title+'stabilizer',0,.47,tailOffset),20,2,'stabilizer'+side,1);
     foil(stab,grey,s,[[.14,0,5.23,7.15,.161],[3.37,0,5.65,7.15,.118],[3.42,0,5.71,7.1,0]]);
     const elevator=hinge(stab,'elevator','elevator',.43,0,7.12,2.73,.64,0);
-    const fin=bind(part(root,title+'fin',s*3.23,.47,0),19,2,'fin',1);
+    const fin=bind(part(root,title+'fin',s*3.23,.47,tailOffset),19,2,'fin',1);
     const shape=new T.Shape();
-    shape.moveTo(5.37,-.67);shape.lineTo(5.27,-.28);shape.lineTo(5.52,1.41);
-    shape.lineTo(6.39,2.57);shape.lineTo(7.52,2.57);shape.lineTo(7.43,-.65);shape.closePath();
+    shape.moveTo(5.37,-.67);shape.lineTo(5.27,-.28);shape.lineTo(5.52,1.13);
+    shape.lineTo(6.39,2.06);shape.lineTo(7.52,2.06);shape.lineTo(7.43,-.65);shape.closePath();
     mesh(fin,new T.ExtrudeGeometry(shape,{depth:.115,bevelSegments:2,bevelSize:.038,bevelThickness:.045}),grey,.057,0,0).rotateY(-Math.PI/2);
-    box(fin,trim,0,2.396,6.91,.222,.29,1.27);
-    box(fin,yellow,0,2.28,6.85,.23,.093,1.38);
+    box(fin,trim,0,1.886,6.91,.222,.29,1.27);
+    box(fin,yellow,0,1.77,6.85,.23,.093,1.38);
     for(const face of [-1,1]){
-      mesh(fin,new T.PlaneGeometry(1.13,1.13),stencil,face*.107,1.49,6.65).rotateY(face*Math.PI/2);
+      mesh(fin,new T.PlaneGeometry(1.13,1.13),stencil,face*.107,1.01,6.65).rotateY(face*Math.PI/2);
     }
     const rudder=bind(part(fin,title+'rudder',0,0,7.426),19,2.9,'rudder',0);
-    box(rudder,faded,0,.915,.156,.132,2.99,.43);
-    for(const y of [-.32,.66,1.7,2.19])box(fin,graphite,0,y,7.425,.23,.106,.133);
+    box(rudder,faded,0,.66,.156,.132,2.48,.43);
+    for(const y of [-.32,.51,1.29,1.78])box(fin,graphite,0,y,7.425,.23,.106,.133);
     box(rudder,trim,0,.168,.376,.141,.49,.032);
-    for(const y of [.44,1.92])rod(rudder,graphite,[0,y,.34],[0,y,.631],.012);
-    sphere(fin,white,0,2.606,7.26,.092,.057,.12);
+    for(const y of [.44,1.54])rod(rudder,graphite,[0,y,.34],[0,y,.631],.012);
+    sphere(fin,white,0,2.096,7.26,.092,.057,.12);
     box(stab,slate,s*3.1,.015,6.45,.117,.123,1.57);
     plane.sides.push({s,wing,flap,aileron,elevator,rudder,fan,engine,core,spool:0});
   }

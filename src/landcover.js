@@ -1,6 +1,11 @@
 import {localAxes} from './island-sites.js';
 import { BASIN,seededNoise2 as noise, smooth, biomeWeights, _wF, _wD, RUNWAYS, runwayInfluence, nearCorridor } from './heightcore.js';
 
+// This same broken belt drives the terrain colour and the 3D vegetation.
+export function heathAt(x,z){
+  const bend=noise(x*.0046+31,z*.0051-37)-.5;
+  return .69*noise(x*.011+19+bend,z*.015+6+.64*bend)+.31*noise(x*.026-16,z*.021+37);
+}
 // World-anchored habitat and meadow regions. Habitat controls tree generation;
 // woodland floor coverage is derived from accepted tree positions, not habitat.
 export function landcoverAt(x,z,h,normalY,out) {

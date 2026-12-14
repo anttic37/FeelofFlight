@@ -1,13 +1,41 @@
 import {foliage} from './foliage.js';
+import {createStoneBeds,isStone,stoneGeometry,stoneMaterial} from './stone-beds.js';
 import {grainSite,groundWearAt,assetGroundVersion,groundChanged} from './asset-ground.js';
 import {indexExact} from './index-exact.js';
-import {recordWoodland,flushWoodland,woodlandStats} from './woodland-coverage.js';
+import {recordWoodland,flushWoodland,woodlandStats,streamWoodland,forestUniforms,forestFadeGLSL} from './woodland-coverage.js';
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {getTerrainSeed,heightAt} from './heightcore.js';
 import {ATMO} from './atmosphere.js';
 
 const SIZE=320,RADIUS=1780,MAX_CHUNKS=112;
+// Adjacent LODs use opposite sides of the same coverage test. Both meshes
+// write normal depth, so there is no sorting pass or double-dark blend.
+const NEAR=405,FAR=610;
+function treeMaterial(fine){
+ const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+ mat.onBeforeCompile=shader=>{
+  Object.assign(shader.uniforms,ATMO,forestUniforms);
+  shader.vertexShader=forestFadeGLSL+'\nvarying vec2 vTreeFade;\n'+shader.vertexShader.replace(
+   '#include <begin_vertex>',`#include <begin_vertex>
+    vec3 root=instanceMatrix[3].xyz;
+    float range=forestRange(root);
+    float age=forestReady(root.xz);
+    float phase=fract(dot(root.xz,vec2(.1213,.3177)));
+    age=smoothstep(.27*phase,.73+.27*phase,age);
+    float blend=smoothstep(${NEAR}.0,${FAR}.0,range+(phase-.5)*68.);
+    float reach=1.-smoothstep(1020.,1490.,range+phase*66.);
+    vTreeFade=vec2(blend,reach*age);
+    if(${fine?'blend>=1.':'blend<=0.'} || vTreeFade.y<=0.)transformed=vec3(0.);
+    else transformed*=.83+.17*reach;`);
+  shader.fragmentShader='varying vec2 vTreeFade;\n'+shader.fragmentShader.replace(
+   '#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
+    float threshold=fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
+    if(${fine?'threshold<vTreeFade.x':'threshold>=vTreeFade.x'} || threshold>=vTreeFade.y)discard;`);
+ };
+ mat.customProgramCacheKey=()=>fine?'forest-fine-3':'forest-coarse-3';
+ return mat;
+}
 function geometry(species,far=false){
  const pine=species===1,birch=species===2,scots=species===3;
  const pieces=[];
@@ -95,6 +123,7 @@ function geometry(species,far=false){
 // One reusable patch per type. Local +Y follows the slope, each patch is
 // rooted below the surface and fades by distance in the vertex shader.
 function groundPatch(kind){
+ if(isStone(kind))return stoneGeometry(kind);
  const pieces=[];
  function part(g,x,y,z,sx,sy,sz){
   g=g.index?g.toNonIndexed():g;
@@ -102,10 +131,6 @@ function groundPatch(kind){
   const pos=g.attributes.position,colors=new Float32Array(pos.count*3);
   for(let i=0;i<pos.count;i++){
    const t=Math.max(0,Math.min(1,pos.getY(i)/sy));
-   if(kind===2){
-    const u=pos.getX(i)-x,v=pos.getZ(i)-z;
-    pos.setY(i,Math.min(pos.getY(i),sy*.63)+.14*u-.12*v);
-   }
    const light=.38+.84*t+.13*Math.cos(x*7+z)+.12*Math.sin(pos.getX(i)*7+pos.getZ(i)*3);
    if(kind===8){
     const mineral=.68+.24*Math.cos(9*pos.getX(i)+7*pos.getZ(i));
@@ -114,7 +139,6 @@ function groundPatch(kind){
    }else if(kind===7&&y>.5)colors.set([3.8,1.9,.56],3*i);
    else colors.set([light*(.9+.2*t),light,light*.93],3*i);
   }
-  if(kind===2)g.computeVertexNormals();
   g.setAttribute('color',new THREE.BufferAttribute(colors,3));pieces.push(g);
  }
  // Only emit the outward blade faces; no bases hidden underground.
@@ -140,6 +164,13 @@ function groundPatch(kind){
     p.setXYZ(j,u*wear,Math.min(v,.83)*wear+.12*u,w*wear);
    }
    part(g,x,.13*r,z,r*1.16,r*.78,r*.89);
+  }
+ }
+ if(kind===9){
+  for(let i=0;i<4;i++){
+   const u=[0,-.8,.74,.29][i],v=[0,.18,-.21,.56][i],r=[1,.78,.62,.41][i];
+   const shape=i<2?new THREE.IcosahedronGeometry(1):new THREE.OctahedronGeometry(1);
+   part(shape.rotateY(i*1.72),u,r*.21,v,r*.98,r*.6,r*.78);
   }
  }
  if(kind===6||kind===7){
@@ -190,11 +221,8 @@ function groundPatch(kind){
     blade.rotateY(a+side*1.52);
     part(blade,x*.78,0,z*.78,1,stalk*(side<0?.69:1),1);
    }
-  }else if(kind===1){
-   part(new THREE.IcosahedronGeometry(1,0),x,s*.39,z,s*1.14,s*.95,s);
   }else{
-   const b=i===0?1.16:s*(.58+.34*Math.cos(4*i));
-   part(new THREE.IcosahedronGeometry(1,0).rotateY(a),x*1.24,.11*b,z,b*1.39,b*.99,b*.96);
+   part(new THREE.IcosahedronGeometry(1,0),x,s*.39,z,s*1.14,s*.95,s);
   }
  }
  const merged=mergeGeometries(pieces);
@@ -209,59 +237,70 @@ function groundPatch(kind){
 export function createForest(scene,renderer){
  const off=new URLSearchParams(location.search).get('trees')==='0';
  const chunks=new Map(),pending=new Set(),queue=[],geometries=[0,1,2,3].map(s=>geometry(s));
- const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+ const material=treeMaterial(true),light=treeMaterial(false);
+ // Fade shadow casters per root, including the first frames after loading.
+ const shadow=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+ shadow.onBeforeCompile=shader=>{
+  Object.assign(shader.uniforms,forestUniforms);
+  shader.vertexShader=forestFadeGLSL+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+   vec3 root=instanceMatrix[3].xyz;
+   transformed*=forestReady(root.xz)*(1.-smoothstep(185.,290.,forestRange(root)));`);
+ };
+ const streaming=off?null:streamWoodland(getTerrainSeed());
  const distant=geometries.map((_,s)=>geometry(s,true));
  const crowns=foliage();
- const patches=[0,1,2,3,4,5,6,7,8].map(groundPatch);
- const palette=[[0x51672d,0xb69e52],[0x3e562e,0x768343],[0x635f55,0x989077],
+ const patches=[0,1,2,3,4,5,6,7,8,9,10].map(groundPatch);
+ const beds=createStoneBeds(renderer),granite=stoneMaterial();
+ const palette=[[0x51672d,0xb69e52],[0x3e562e,0x768343],[0x655f54,0x968e78],
    [0x6a6d2d,0xc0a354],[0x554330,0x8c785a],[0x555861,0xabadb1],[0xad9443,0xe9c579],[0x97a353,0x849144],
-   [0x766c54,0xad9d80]]
+   [0x766c54,0xad9d80],[0x3f502c,0x84864a],[0x656259,0x948e80]]
    .map(pair=>pair.map(c=>new THREE.Color(c)));
  const crop=k=>k===6||k===7;
- patches.forEach((g,k)=>g.setAttribute('bend',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(crop(k)?2:[0,3].includes(k)?1:0),1)));
+ patches.forEach((g,k)=>g.setAttribute('bend',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(k>=9?-1:crop(k)?2:[0,3].includes(k)?1:0),1)));
  const groundMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
  groundMat.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,ATMO,{breeze:crowns.wind});
   shader.vertexShader='uniform vec3 breeze; attribute float bend;\n'+shader.vertexShader;
   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
     float patchRange=length((modelViewMatrix*instanceMatrix[3]).xyz);
-    transformed.xz+=bend*breeze.xy*.15*max(0.,position.y)*sin(breeze.z*2.7+dot(instanceMatrix[3].xz,vec2(.14,.125))+position.x*.61);
-    transformed*=1.-smoothstep(185.,420.,patchRange*(bend>1.5?1.72:1.));`);
+    transformed.xz+=max(0.,bend)*breeze.xy*.15*max(0.,position.y)*sin(breeze.z*2.7+dot(instanceMatrix[3].xz,vec2(.14,.125))+position.x*.61);
+    transformed*=1.-(bend<0.?smoothstep(475.,810.,patchRange):smoothstep(185.,420.,patchRange*(bend>1.5?1.72:1.)));`);
  };
- // Collapse only the distant silhouettes within haze, avoiding alpha sorting or
- // a transparent full-screen forest pass. Roots stay attached to the ground.
- material.onBeforeCompile=shader=>{
-  Object.assign(shader.uniforms,ATMO);
-  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-    vec3 root=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz;
-    float range=distance(root.xz,cameraPosition.xz);
-    transformed*=1.-smoothstep(1320.,1660.,range);`);
- };
- material.customProgramCacheKey=()=> 'clustered-forest-v2';
  const worker=off?null:new Worker(new URL('./forest-worker.js',import.meta.url),{type:'module'});
  let focus=new THREE.Vector3(),loaded=0,failed=0,disposed=false;
  let lastX=NaN,lastY=NaN,lastZ=NaN,scheduleDirty=true,groundVersion=assetGroundVersion;
  const tilt=new THREE.Quaternion(),up=new THREE.Vector3(0,1,0),normal=new THREE.Vector3();
- function makeGround(points){
+ function makeGround(points,mid=false){
   // This is a separate visual group so small plants never get tree colliders.
   const group=new THREE.Group();group.name='Meadow, undergrowth and scree';
-  for(let kind=0;kind<patches.length;kind++){
+  for(let kind=mid?9:0;kind<(mid?patches.length:9);kind++){
    let count=0;
    for(let i=0;i<points.length;i+=9)if(points[i+6]===kind)count++;
    if(!count)continue;
-   const mesh=new THREE.InstancedMesh(patches[kind],groundMat,count);
+   const stone=isStone(kind);
+   const mesh=new THREE.InstancedMesh(patches[kind],stone?granite:groundMat,count);
    let n=0;
    for(let i=0;i<points.length;i+=9){
     if(points[i+6]!==kind)continue;
     if(kind===6&&!grainSite(points[i],points[i+2]))continue;
+    if((mid||stone)&&grainSite(points[i],points[i+2]))continue;
     const wear=groundWearAt(points[i],points[i+2]);
     if(wear>(kind===0||kind===7?.19:.08))continue;
+    if(mid||stone){
+     const x=points[i],z=points[i+2],r=points[i+3]*1.4;
+     if(groundWearAt(x+r,z)>.06||groundWearAt(x-r,z)>.06||
+        groundWearAt(x,z+r)>.06||groundWearAt(x,z-r)>.06)continue;
+    }
     position.fromArray(points,i);
     const size=points[i+3];
     normal.set(-points[i+7],1,-points[i+8]).normalize();
     tilt.setFromUnitVectors(up,normal);
     rotation.setFromAxisAngle(up,points[i+4]).premultiply(tilt);
     scale.setScalar(size);
+    if(stone){
+     const v=.5+.5*Math.sin(points[i]*1.87+points[i+2]*.74);
+     scale.set(size*(.88+.21*v),size*(.74+.46*v),size*(.69+.21*Math.cos(points[i+4]*3.7)));
+    }else if(mid)scale.set(size,size*(.71+.56*points[i+5]),size*(.83+.23*Math.cos(points[i+4])));
     if(kind===8){
      const t=points[i+5];
      scale.set(size*(.82+.37*t),size*(.6+.35*Math.abs(Math.sin(points[i+4]))),size*(1.12-.45*t));
@@ -275,21 +314,65 @@ export function createForest(scene,renderer){
   }
   scene.add(group);return group;
  }
+ // Extra silhouettes share the same matrices, including falling trees.
+ // Keep them outside the collision hierarchy and only draw in the overlap.
+ function silhouettes(group){
+  const layer=new THREE.Group();layer.name='Forest silhouettes';
+  for(const src of group.children){
+   const mesh=new THREE.InstancedMesh(distant[src.userData.species],light,src.count);
+   mesh.visible=false;mesh.instanceMatrix=src.instanceMatrix;mesh.instanceColor=src.instanceColor;
+   mesh.receiveShadow=true;mesh.matrixAutoUpdate=false;mesh.computeBoundingSphere();layer.add(mesh);
+  }
+  scene.add(layer);return layer;
+ }
  function detail(group,range){
   const data=group.userData;
-  const far=range>(data.far?780:900);
-  for(const m of group.children){
-   m.castShadow=range<430;
-   if(data.far!==far)m.geometry=(far?distant:geometries)[m.userData.species];
-  }
-  data.far=far;
   const dx=Math.max(0,Math.abs(focus.x-data.cx)-SIZE/2);
   const dz=Math.max(0,Math.abs(focus.z-data.cz)-SIZE/2);
-  const gap=Math.hypot(dx,dz,Math.max(0,focus.y-data.maxGround));
+  const dy=Math.max(0,focus.y-data.maxGround,data.minGround-focus.y);
+  const gap=Math.hypot(dx,dz,dy);
+  // Test actual root bounds per species. Only submit both models where
+  // the band intersects a stand, even if a large tile spans both LODs.
+  let overlap=false;
+  for(let i=0;i<group.children.length;i++){
+   const m=group.children[i],{min,max}=m.userData.roots;
+   const x=Math.max(0,min.x-focus.x,focus.x-max.x);
+   const y=Math.max(0,min.y-focus.y,focus.y-max.y);
+   const z=Math.max(0,min.z-focus.z,focus.z-max.z);
+   const closest=Math.max(Math.hypot(x,z),.84*Math.hypot(x,y,z));
+   // Margin covers the 34 m phase offset and the scheduling interval.
+   const far=closest>FAR+46;
+   m.visible=closest<1505;
+   m.castShadow=closest<302;
+   if(m.userData.far!==far){
+    m.geometry=(far?distant:geometries)[m.userData.species];
+    m.material=far?light:material;
+    m.userData.far=far;
+   }
+   let both=false;
+   if(!far){
+    const u=Math.max(max.x-focus.x,focus.x-min.x);
+    const v=Math.max(max.y-focus.y,focus.y-min.y);
+    const w=Math.max(max.z-focus.z,focus.z-min.z);
+    both=Math.max(Math.hypot(u,w),.84*Math.hypot(u,v,w))>NEAR-46;
+   }
+   if(both&&!data.blend)data.blend=silhouettes(group);
+   if(data.blend)data.blend.children[i].visible=both;
+   overlap ||= both;
+  }
+  if(data.blend)data.blend.visible=overlap;
   const near=gap<430;
+  const addMid=!data.mid&&data.ground.length&&gap<850;
+  if(addMid)data.mid=makeGround(data.ground,true);
+  if(data.mid){
+   data.mid.visible=gap<820;
+   for(const m of data.mid.children)m.castShadow=range<340;
+  }
   if(near&&group.children.length&&!data.leaves){data.leaves=crowns.attach(group);scene.add(data.leaves);}
   if(data.leaves)data.leaves.visible=near;
-  if(!data.cover&&data.ground.length&&near)data.cover=makeGround(data.ground);
+  const addNear=!data.cover&&data.ground.length&&near;
+  if(addNear)data.cover=makeGround(data.ground);
+  if(addMid||addNear)beds.change(group,true);
   if(data.cover){
    data.cover.visible=near;
    // Only solid clumps within the shadow map. Grass fades too early to cast.
@@ -363,8 +446,9 @@ export function createForest(scene,renderer){
   worker.onerror=()=>{failed++;pending.clear();};
  }
  function wanted(x,z){return Math.hypot((x+.5)*SIZE-focus.x,(z+.5)*SIZE-focus.z)<RADIUS;}
- function install({key,trees,ground=new Float32Array(0)}){
+ function install({key,trees,ground=new Float32Array(0)},replacing=false){
   const [x,z]=key.split(':').map(Number);if(!wanted(x,z)||chunks.has(key))return;
+  if(!replacing)streaming.enter(x,z);
   const originalTrees=trees,kept=[];
   for(let i=0;i<trees.length;i+=7)if(groundWearAt(trees[i],trees[i+2])<.12)for(let j=0;j<7;j++)kept.push(trees[i+j]);
   trees=new Float32Array(kept);
@@ -375,8 +459,10 @@ export function createForest(scene,renderer){
    if(!count)continue;
    const mesh=new THREE.InstancedMesh(geometries[species],material,count);let n=0;
    mesh.userData.species=species;
+   mesh.customDepthMaterial=shadow;
+   mesh.userData.roots=new THREE.Box3();
    for(let i=0;i<trees.length;i+=7){if(trees[i+6]!==species)continue;
-    position.fromArray(trees,i);rotation.setFromAxisAngle(THREE.Object3D.DEFAULT_UP,trees[i+4]);
+    position.fromArray(trees,i);mesh.userData.roots.expandByPoint(position);rotation.setFromAxisAngle(THREE.Object3D.DEFAULT_UP,trees[i+4]);
     const s=trees[i+3],t=trees[i+5];scale.set(s*(.92+t*.16),s*(.9+t*.25),s);
     mesh.setMatrixAt(n,matrix.compose(position,rotation,scale));
     const broken=fallen.size&&fallen.get(treeKey(position.x,position.z));
@@ -392,22 +478,27 @@ export function createForest(scene,renderer){
   }
   group.userData.ground=ground;
   group.userData.cx=(x+.5)*SIZE;group.userData.cz=(z+.5)*SIZE;
+  group.userData.minGround=Infinity;
+  for(let i=1;i<trees.length;i+=7)group.userData.minGround=Math.min(group.userData.minGround,trees[i]);
+  for(let i=1;i<ground.length;i+=9)group.userData.minGround=Math.min(group.userData.minGround,ground[i]);
   group.userData.maxGround=0;
   for(let i=1;i<trees.length;i+=7)group.userData.maxGround=Math.max(group.userData.maxGround,trees[i]+23);
   for(let i=1;i<ground.length;i+=9)group.userData.maxGround=Math.max(group.userData.maxGround,ground[i]);
   detail(group,Math.hypot((x+.5)*SIZE-focus.x,(z+.5)*SIZE-focus.z));
   group.userData.treeCount=trees.length/7;scene.add(group);chunks.set(key,group);loaded++;
  }
- function remove(group){
+ function remove(group,replacing=false){
+  beds.change(group,false);
+  if(!replacing)streaming.leave(Math.floor(group.userData.cx/SIZE),Math.floor(group.userData.cz/SIZE));
   for(const mesh of group.children)if(mesh.userData.felled){
    for(const t of mesh.userData.felled.values())if(t.mesh===mesh)t.mesh=null;
    mesh.userData.felled.clear();
   }
-  for(const g of [group,group.userData.cover,group.userData.leaves])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
+  for(const g of [group,group.userData.cover,group.userData.mid,group.userData.leaves,group.userData.blend])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
  }
  function update(pos,time=0,wind){
   crowns.update(time,wind);
-  if(off||disposed)return;focus.copy(pos);flushWoodland(renderer);
+  if(off||disposed)return;focus.copy(pos);streaming.update(pos);flushWoodland(renderer);
   if(groundVersion!==assetGroundVersion){
    // A late road should never remove the whole resident forest. Swap only
    // affected chunks as their replacement reaches the upload queue.
@@ -416,8 +507,7 @@ export function createForest(scene,renderer){
    }
    groundVersion=assetGroundVersion;scheduleDirty=true;
   }
-  // The LOD bands have 120 m hysteresis. Avoid rebuilding the streaming
-  // queue and evaluating all resident chunks for sub-metre camera travel.
+  // Shader weights and stream fades still advance on stationary frames.
   if(Math.abs(pos.x-lastX)<5&&Math.abs(pos.z-lastZ)<5&&Math.abs(pos.y-lastY)<3&&!scheduleDirty&&!queue.length)return;
   lastX=pos.x;lastY=pos.y;lastZ=pos.z;scheduleDirty=false;
   for(const [key,group] of chunks){
@@ -428,11 +518,11 @@ export function createForest(scene,renderer){
   // Upload at most one chunk per frame; worker scans never block flight input.
   if(queue.length){
    const next=queue.shift();
-   if(next.replace && chunks.get(next.key)===next.replace){
-    remove(next.replace);chunks.delete(next.key);
-   }
-   install(next);
+   const replacing=next.replace&&chunks.get(next.key)===next.replace;
+   if(replacing){remove(next.replace,true);chunks.delete(next.key);}
+   if(!next.replace||replacing)install(next,replacing);
   }
+  beds.flush(pos);
   if(pending.size+queue.length>=3||chunks.size+pending.size+queue.length>=MAX_CHUNKS)return;
   const cx=Math.floor(pos.x/SIZE),cz=Math.floor(pos.z/SIZE),candidates=[];
   for(let x=cx-6;x<=cx+6;x++)for(let z=cz-6;z<=cz+6;z++){
@@ -441,7 +531,7 @@ export function createForest(scene,renderer){
   candidates.sort((a,b)=>a.d-b.d);
   for(const c of candidates){if(pending.size+queue.length>=3||chunks.size+pending.size+queue.length>=MAX_CHUNKS)break;pending.add(c.key);worker.postMessage(c);}
  }
- function stats(){return {coverage:woodlandStats(),off,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
- function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();groundMat.dispose();crowns.dispose();}
+ function stats(){return {coverage:woodlandStats(),off,ready:streaming?.ready??false,fading:streaming?.fading??0,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
+ function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();streaming?.dispose();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();light.dispose();shadow.dispose();groundMat.dispose();granite.dispose();beds.dispose();crowns.dispose();}
  return {update,stats,dispose,fell,resetDamage,advanceDamage,get felled(){return fallen.size;}};
 }
