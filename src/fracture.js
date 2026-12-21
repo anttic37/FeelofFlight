@@ -1,5 +1,19 @@
 import * as THREE from 'three';
 
+// A torn sheet has no neighbouring triangles to hide its back. Share one
+// two-sided copy across all generations, keeping the live model unchanged.
+const tornSkins=new WeakMap();
+function tornSkin(source){
+  if(source.side!==THREE.FrontSide || source.transparent || source.alphaTest>0)return source;
+  let skin=tornSkins.get(source);
+  if(!skin){
+    skin=source.clone();
+    skin.side=THREE.DoubleSide;
+    tornSkins.set(source,skin);
+  }
+  return skin;
+}
+
 // Bake the current posed mesh into small spatial chunks. Originals remain untouched
 // so resetting can restore the exact rig, materials and morph targets.
 export function fracture(object, frame, { cell = 1.05, varied = false } = {}) {
@@ -47,7 +61,8 @@ export function fracture(object, frame, { cell = 1.05, varied = false } = {}) {
     // group indices (BoxGeometry has six). Preserve all of those faces here too.
     const groups=Array.isArray(mesh.material)&&g.groups.length?g.groups:[{start:0,count:index?index.count:attrs.position.count,materialIndex:0}];
     for(const group of groups){
-      const material=source[group.materialIndex||0];if(!material)continue;
+      const original=source[group.materialIndex||0];if(!original)continue;
+      const material=tornSkin(original);
       if(!materials.includes(material))materials.push(material);
       const mi=materials.indexOf(material),end=Math.min(group.start+group.count,index?index.count:attrs.position.count);
       for(let i=group.start;i+2<end;i+=3){

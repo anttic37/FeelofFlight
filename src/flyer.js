@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { closeFoilEnds } from './aircraft-art.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Seeded once at load. Four linen bays share one mipmapped swatch.
@@ -79,7 +80,6 @@ export async function loadPlane(){
       mainStarboard:[.69,-1.34,-1.27],mainHalfTrack:.69,bellyHeight:1.27}};
   const paint=(color,metalness=0,roughness=.76)=>new T.MeshStandardMaterial({color,metalness,roughness});
   const wood=paint(0xad622b),oak=paint(0x794221),metal=paint(0x39404a,.56,.47),brass=paint(0xb68947,.56,.46);
-  const leather=paint(0x482b1e),face=paint(0xcd9267);
   const cloth=paint(0xf8e4ba,0,.91),hem=paint(0xb68a58);
   wood.map=oak.map=swatch(true);wood.roughness=.44;oak.roughness=.53;
   cloth.map=swatch();
@@ -119,6 +119,7 @@ export async function loadPlane(){
       if(i&&j){const k=i*(N+1)+j,l=k-N-1;idx.push(l-1,l,k,l-1,k,k-1);}
     }
     if(side<0)idx.reverse();
+    closeFoilEnds(v,uv,idx,N,side<0);
     const geo=new T.BufferGeometry();
     geo.setAttribute('position',new T.Float32BufferAttribute(v,3));
     geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
@@ -270,74 +271,21 @@ export async function loadPlane(){
       cup.rotation.y=(i?-Math.PI/2:0)+(s<0?Math.PI:0);
     }
   }
-  // A prone aviator. The hips slide across the cradle, the head can look
-  // into turns, and each scarf link trails its parent by a little more.
-  const coat=paint(0x374858),cap=paint(0x53463b),linen=paint(0xe4cfab),scarf=paint(0x952e19);
-  const pants=paint(0x5c5144),hair=paint(0x33231e);
-  const joint=(parent,name,x,y,z)=>{
-    const node=new T.Group();node.name=name;parent.add(node);node.position.set(x,y,z);
-    return node;
-  };
+  // Cradle and lever belong to the airframe. The occupant is independent.
   box(frame,-.36,-.725,-.08,.51,.096,1.67,oak);
-  const pilot=plane.pilot=joint(frame,'Aviator',-.36,-.53,-.14);
-  // Match the jumper's stature from cap to heels, excluding the outstretched hands.
-  pilot.scale.setScalar(.9);
-  pilot.position.y-=.022;
-  const head=plane.head=joint(pilot,'Flat cap',0,.28,-.79);
-  const jacket=oval(pilot,0,.048,-.266,.214,.166,.415,coat);
-  jacket.rotation.x=.24;
-  oval(pilot,0,.132,-.539,.256,.153,.176,coat);
-  oval(pilot,0,-.018,.027,.207,.145,.186,pants);
-  oval(pilot,0,.005,-.033,.212,.155,.066,leather);
-  box(pilot,0,.157,-.04,.061,.014,.045,brass);
-  oval(pilot,0,.195,-.669,.123,.114,.135,linen);
-  oval(pilot,0,.224,-.65,.149,.106,.102,scarf);
-  oval(head,0,0,0,.106,.143,.128,face);
-  oval(head,0,-.048,-.062,.084,.096,.073,face);
-  oval(head,0,-.084,-.127,.029,.004,.006,leather);
-  oval(head,0,-.108,-.095,.047,.03,.029,face);
-  oval(head,0,.037,.048,.12,.12,.111,hair);
-  oval(head,0,-.014,-.131,.019,.04,.027,face).rotation.x=.32;
-  oval(head,0,.112,.004,.145,.085,.168,cap);
-  oval(head,0,.089,-.052,.14,.037,.156,cap).rotation.x=-.14;
-  oval(head,0,.066,-.116,.123,.012,.102,leather).rotation.x=-.14;
-  oval(head,0,.195,.019,.016,.009,.016,leather);
-  const forearm=plane.forearm=joint(pilot,'Elevator arm',-.221,-.093,-.54);
+  const hide=paint(0x513124,.04,.86);
   for(const s of [-1,1]){
-    oval(head,s*.112,-.013,.002,.023,.04,.027,face);
-    oval(head,s*.039,.004,-.117,.02,.008,.007,linen).rotation.y=-s*.32;
-    oval(head,s*.038,.004,-.124,.007,.008,.005,hair);
-    oval(head,s*.043,.022,-.116,.028,.006,.007,hair).rotation.set(0,-s*.32,-s*.12);
-    oval(head,s*.023,-.053,-.134,.028,.009,.009,hair).rotation.set(0,-s*.21,-s*.23);
-    beam(head,[s*.004,.195,.022],[s*.105,.159,.002],.003,leather);
-    const x=s*.112;
-    oval(pilot,x,-.045,.24,.098,.109,.264,pants).rotation.x=.15;
-    oval(pilot,x,-.065,.6,.078,.084,.257,pants).rotation.x=-.09;
-    oval(pilot,x,-.039,.836,.074,.091,.143,leather);
-    oval(pilot,x,-.091,.926,.073,.131,.078,leather).rotation.x=-.41;
-    oval(pilot,s*.224,.027,-.549,.095,.189,.096,coat).rotation.x=-.34;
-    if(s<0){
-      oval(forearm,0,0,-.226,.071,.072,.227,coat).rotation.x=.14;
-      oval(forearm,0,.031,-.4,.063,.071,.039,linen);
-      oval(forearm,0,.053,-.473,.057,.061,.088,leather);
-      beam(forearm,[0,-.157,-.387],[0,.126,-.498],.017,oak);
-      oval(forearm,0,.124,-.498,.029,.035,.029,brass);
-    }else{
-      oval(pilot,.203,-.093,-.749,.069,.076,.212,coat).rotation.y=.13;
-      oval(pilot,.175,-.124,-.936,.064,.06,.038,linen);
-      oval(pilot,.161,-.131,-1.005,.06,.044,.094,leather);
-    }
-    box(pilot,s*.21,-.087,.045,.032,.157,.285,wood);
+    box(frame,-.36+s*.223,-.632,-.1,.032,.157,.285,wood);
+    box(frame,-.36+s*.207,-.582,-.1,.029,.08,.28,hide);
+    box(frame,-.36+s*.123,-.665,-.553,.236,.055,.56,hide);
+    box(frame,-.36+s*.125,-.659,.443,.201,.043,.423,hide);
   }
-  plane.streamer=[];
-  let parent=pilot;
-  for(let i=0;i<5;i++){
-    parent=joint(parent,'Silk scarf',i?0:-.084,i?0:.295,i ? .119:-.642);
-    box(parent,0,0,.06,.085,.012,.128,scarf);
-    plane.streamer.push(parent);
-  }
+  beam(frame,[-.28,-.601,-.958],[-.107,-.601,-.958],.023,oak);
+  for(const x of [-.26,-.127])beam(frame,[x,-.741,-.958],[x,-.601,-.958],.014,brass);
+  beam(frame,[-.59,-.76,-.96],[-.59,-.49,-1.06],.017,oak);
+  oval(frame,-.59,-.49,-1.06,.029,.035,.029,brass);
   // One draw per material per moving or detachable assembly.
-  for(const p of [...plane.collisionParts,pilot,head,forearm,cups]){
+  for(const p of [...plane.collisionParts,cups]){
     const batches=new Map();
     for(const o of [...p.children]){
       if(!o.isMesh)continue;
@@ -361,14 +309,13 @@ export function updatePlaneVisual(plane,input={},phys={},dt=0){
   const roll=T.MathUtils.clamp((input.rollSm||0)+.55*yaw,-1,1);
   const rpm=phys.flyerRPM||0;
   plane.cups.rotation.y+=dt*(phys.airspeed||0)*1.5;
-  plane.forearm.rotation.x=.22*(input.pitchSm||0);
   const flow=T.MathUtils.smoothstep(phys.airspeed||0,3,14);
   const motion=dt&&input.flightMotion!==0 ? 1:0;
   const load=phys.grounded?0:flow*T.MathUtils.clamp(phys.gLoad??1,-1.7,2);
   const gust=motion*(phys.flyerGust||0),shear=motion*(phys.flyerShear||0);
   const rattle=motion*(phys.throttle||0)*(.72*Math.sin(61*t)+.28*Math.sin(43*t));
   plane.linen.roughness=.86-.073*flow-.034*Math.min(1,Math.abs(load));
-  const flutter=motion*flow*(.2+.65*(phys.stallMargin||0)+.38*Math.abs(gust));
+  const flutter=motion*flow*(.2+.65*(phys.stallMargin||0)+.38*Math.abs(gust)+1.4*phys.overspeed+.55*phys.speedStress);
   for(let i=0;i<2;i++){
     const s=i?1:-1,wing=plane.wings[i],tip=i?plane.tipR:plane.tipL;
     plane.props[i].rotation.z+=dt*s*(rpm*Math.PI/(30*2.875)+rattle*.38);
@@ -391,16 +338,4 @@ export function updatePlaneVisual(plane,input={},phys={},dt=0){
     tip.position.y=.585+.36*bend+.168*twist;
   }
   plane.rudder.rotation.y=roll*.37+.044*shear+.047*flutter*Math.sin(33*t);
-  // Pivot about the shoulders so the left hand stays on its lever.
-  plane.pilot.rotation.y=.105*roll+.016*shear;
-  plane.pilot.position.x=-.36+Math.sin(plane.pilot.rotation.y)*.855;
-  plane.pilot.rotation.z=-.106*roll-.066*shear;
-  plane.pilot.rotation.x=.021*gust+.008*rattle+.006*motion*Math.sin(t*3);
-  plane.head.rotation.set(-.06*(input.pitchSm||0)+.058*gust+.016*rattle,
-    -.33*roll-.25*yaw+.063*motion*Math.sin(t*1.35),.12*roll+.062*shear);
-  for(let i=0;i<plane.streamer.length;i++){
-    const link=plane.streamer[i];
-    link.rotation.x=(i===0 ? .34*(1-flow):0)+.17*motion*flow*Math.sin(t*23-i*1.26);
-    link.rotation.y=.118*motion*flow*Math.sin(t*14-i*.92)+.056*shear;
-  }
 }

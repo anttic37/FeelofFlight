@@ -7,7 +7,7 @@ import {ROOT_SIZE,MAX_DEPTH,GRID_RES} from './terrain-quadtree.js';
 // Sample the same diagonal and spacing as the final terrain leaves. One
 // triangle gives both the contact height and the normal, even on a crest.
 const cell=ROOT_SIZE/(1<<MAX_DEPTH)/GRID_RES;
-function stoneSite(x,z){
+function groundSite(x,z){
  const x0=Math.floor(x/cell)*cell,z0=Math.floor(z/cell)*cell;
  const u=(x-x0)/cell,v=(z-z0)/cell;
  const b=heightAt(x0+cell,z0),c=heightAt(x0,z0+cell);
@@ -34,7 +34,7 @@ function rockBed(ground,gx,gz,x,z,dx,dz,span,kind){
   const across=span*d*(.78*Math.sin(a)-.23);
   const X=x+c*along+s*across,Z=z-s*along+c*across;
   if(reserved(BASIN,X,Z)||runwayInfluence(X,Z)>.018||nearCorridor(X,Z))continue;
-  const [Y,sx,sz]=stoneSite(X,Z);
+  const [Y,sx,sz]=groundSite(X,Z);
   if(Y<1.6||sx*sx+sz*sz>1.18)continue;
   const size=span*(k===0?1:k===1?.53+.2*r(20):(.32+.26*r(20+k))*Math.exp(-.29*(k-2)));
   const yaw=angle+(r(28+k)-.5)*(k<2?.83:3.7);
@@ -45,7 +45,7 @@ function rockBed(ground,gx,gz,x,z,dx,dz,span,kind){
    const dir=Math.atan2(across,along)-angle,offset=size*.91;
    const px=X+Math.cos(dir)*offset,pz=Z+Math.sin(dir)*offset;
    if(nearCorridor(px,pz)||runwayInfluence(px,pz)>.02||reserved(BASIN,px,pz))continue;
-   const [py,tx,tz]=stoneSite(px,pz);
+   const [py,tx,tz]=groundSite(px,pz);
    ground.push(px,py,pz,Math.min(1.3,.51+.23*size),dir,tone*.62,k===1&&r(49)>.52?1:0,tx,tz);
   }
  }
@@ -120,9 +120,8 @@ export function forestChunk(cx,cz,ground=null){
       const off=k?span*(rand(gx,gz,145+k)-.5)*4.7:0;
       const X=x+Math.cos(angle)*along+Math.sin(angle)*off;
       const Z=z-Math.sin(angle)*along+Math.cos(angle)*off;
-      const Y=k?heightAt(X,Z):h;
+      const [Y,sx,sz]=groundSite(X,Z);
       if(Y<1.2||reserved(BASIN,X,Z)||runwayInfluence(X,Z)>.025||nearCorridor(X,Z))continue;
-      const sx=k?(heightAt(X+2,Z)-Y)*.5:dx,sz=k?(heightAt(X,Z+2)-Y)*.5:dz;
       const size=k?span*(.24+.52*rand(gx,gz,153+k)):span;
       const tone=rand(gx,gz,170+k);
       ground.push(X,Y-.07*size,Z,size,angle+3.74*(tone-.5),tone,9,sx,sz);
@@ -133,7 +132,8 @@ export function forestChunk(cx,cz,ground=null){
    const chance=stone ? (alpine ? .048 : .105)*(.16+2*band) : (.48+cover.forest*.31+cover.meadow*.32+cover.dry*.18+cover.marsh*.5)*(1-cover.farm*.93);
    const row=cover.farm>.5&&up>.977?grainYaw(x,z,h,getTerrainSeed()):null;
    if(row!==null&&rand(gx,gz,16)<.74){
-    ground.push(x,h,z,.91+rand(gx,gz,17)*.29,row,rand(gx,gz,13),6,dx,dz);
+    const [y,sx,sz]=groundSite(x,z);
+    ground.push(x,y,z,.91+rand(gx,gz,17)*.29,row,rand(gx,gz,13),6,sx,sz);
    }else if(rand(gx,gz,9)<chance){
     if(!bed&&suitable&&(stone || (cover.forest<=0&&cover.farm<.12&&band>.51&&rand(gx,gz,24)<.058*rough))){
      const scale=(.8+1.05*rand(gx,gz,23))*(alpine?1.4:1);
@@ -150,7 +150,8 @@ export function forestChunk(cx,cz,ground=null){
     // Let shrubs break up the gaps between trunks.
     const offset=type===1&&cover.forest>.12 ? 3.8 : 0;
     const px=x+Math.sin(a)*offset,pz=z+Math.cos(a)*offset;
-    ground.push(px,offset?heightAt(px,pz):h,pz,size,a,rand(gx,gz,13),type,dx,dz);
+    const [y,sx,sz]=groundSite(px,pz);
+    ground.push(px,y,pz,size,a,rand(gx,gz,13),type,sx,sz);
    }
   }
   if(h<9||h>405)continue;

@@ -79,6 +79,20 @@ export class HUD {
     this.getSites=getSites;
     this.readout=['speed','height','power'].map(k=>document.getElementById('mini-'+k));
     this._msgTimer = null;
+    if(document.documentElement.dataset.plane==='u2'){
+      this.airData=document.createElement('span');
+      this.airData.className='chip';
+      document.getElementById('chips').prepend(this.airData);
+    }
+    if(document.documentElement.dataset.plane==='harrier'){
+      this.vector=document.createElement('span');
+      this.vector.className='chip';
+      document.getElementById('chips').prepend(this.vector);
+      this.miniVector=document.createElement('span');
+      this.miniVector.style.cssText='font-size:12px;color:#ffd583';
+      this.readout[0].parentElement.parentElement.append(this.miniVector);
+    }
+    if(document.documentElement.dataset.plane==='xe285')this.brakeChip.textContent='HOVER ASSIST';
     this._gearState = '';
     this._brakeOn = false;
     this._gearWarnOn = false;
@@ -95,6 +109,19 @@ export class HUD {
   // sky is daynight's state: the panel is lit by it, so the instruments belong to the same
   // time of day as everything out the window
   update(phys, input, sky) {
+    if(this.airData&&this._pt>=(this.nextAirData??0)){
+      this.airData.textContent=Math.round(phys.pos.y/.3048).toLocaleString('en-US')+' FT  ·  M '+(phys.mach||0).toFixed(3)+'  ·  '+Math.round(phys.airspeed*3.6)+' TAS KM/H';
+      this.nextAirData=this._pt+100;
+    }
+    if(this.vector&&this._pt>=(this.nextVector??0)){
+      const mode=phys.hoverAssist?'HOLD':phys.vectorMode.toUpperCase();
+      const degrees=Math.round(phys.nozzle);
+      const text=mode+'  '+degrees+'°  ·  '+phys.vel.y.toFixed(1)+' M/S';
+      this.vector.textContent='NOZ  '+text+'  ·  '+Math.round(phys.clearance)+' M AGL';
+      this.miniVector.textContent=text;
+      this.brakeChip.textContent=phys.grounded?'BRAKE':'HOVER ASSIST';
+      this.nextVector=this._pt+65;
+    }
     const stall = !phys.crashed && phys.stalled;
     if (stall !== this._stallOn) {
       this._stallOn = stall;
@@ -116,7 +143,7 @@ export class HUD {
     att.hdg = hdgRad;
     if(this.minimal&&!this.clean&&this._pt>=(this.nextReading??0)){
       const power=phys.crashed?0:phys.throttle*(1+OD_GAIN*(phys.overdrive||0));
-      const values=[phys.airspeed*3.6,Math.max(0,phys.altitude),power*100];
+      const values=[phys.airspeed*3.6,phys.clearance??Math.max(0,phys.altitude),power*100];
       this.readout.forEach((element,i)=>{
         const value=String(Math.round(values[i]));
         if(element.textContent!==value)element.textContent=value;
@@ -130,10 +157,10 @@ export class HUD {
     if (gs !== this._gearState) {
       this._gearState = gs;
       this.gearChip.className = 'chip ' + gs;
-      this.gearChip.textContent = phys.isFlyer?'FIXED SKIDS':gs === 'down' ? 'GEAR ▼' : (gs === 'transit' ? 'GEAR ··' : 'GEAR UP');
+      this.gearChip.textContent = (phys.isFlyer||phys.isHeli)?'FIXED SKIDS':gs === 'down' ? 'GEAR ▼' : (gs === 'transit' ? 'GEAR ··' : 'GEAR UP');
     }
 
-    const bk = !!(input && input.brake);
+    const bk = phys.isHeli ? phys.hoverAssist&&!phys.crashed : !!(input && input.brake);
     if (bk !== this._brakeOn) { this._brakeOn = bk; this.brakeChip.className = bk ? 'chip on' : 'chip'; }
 
     const warn = !phys.crashed && !phys.grounded && !phys.gearDown && phys.speed < 45 && vy < 0 && phys.altitude < 90;
@@ -143,17 +170,22 @@ export class HUD {
     const fs = phys.flapSetting ?? 0;
     const ft = phys.flapTransit ?? 0;
     const detent = Math.min(Math.abs(ft), Math.abs(ft - 0.5), Math.abs(ft - 1));
-    const fState = (fs === 0 ? 'up' : 'f' + fs) + (detent > 0.02 ? ' transit' : '');
+    const fState = phys.isHeli?Math.round(phys.throttle*100):(fs === 0 ? 'up' : 'f' + fs) + (detent > 0.02 ? ' transit' : '');
     if (fState !== this._flapState) {
       this._flapState = fState;
-      this.flapChip.className = 'chip ' + fState;
-      this.flapChip.textContent = phys.isFlyer?'WING WARP':fs === 0 ? 'FLAPS UP' : 'FLAPS ' + fs;
+      this.flapChip.className = phys.isHeli?'chip':'chip ' + fState;
+      this.flapChip.textContent = phys.isHeli?'COLL '+fState+'%':phys.isFlyer?'WING WARP':fs === 0 ? 'FLAPS UP' : 'FLAPS ' + fs;
     }
 
     // overspeed banner (small hysteresis vs flicker); the ASI needle and its
     // digital window turn red on their own inside the gauge panel
     const ov = phys.overspeed ?? 0;
-    const oOn = !phys.crashed && (this._overspdOn ? ov > 0.12 : ov > 0.15);
+    const oOn = !phys.crashed && (phys.engineFire>0 || (this._overspdOn ? ov > .05 : ov >= .13));
+    if(oOn){
+      const text=phys.engineFire>0?(phys.failedEngine<0?'LEFT':'RIGHT')+' ENGINE FIRE':
+        phys.speedStress>.6?'OVERSPEED · STRUCTURE':'OVERSPEED';
+      if(this.overspd.textContent!==text)this.overspd.textContent=text;
+    }
     if (oOn !== this._overspdOn) {
       this._overspdOn = oOn;
       this.overspd.style.display = oOn ? 'block' : 'none';

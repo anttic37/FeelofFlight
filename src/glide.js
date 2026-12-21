@@ -9,7 +9,7 @@ export class Glide {
     this.heading=heading;
     this.opening=-1;
     this.deployTime=this.stretch=this.bloom=this.shock=this.twist=0;
-    this.ram=0;
+    this.ram=this.sliderRate=this.snivel=0;
     this.fill=this.lines=this.bank=this.rollRate=this.turn=this.brake=this.dive=0;
     this.stroke=this.strokeRate=this.airspeed=this.rebound=0;
     this.front=this.foilPitch=this.unfurl=this.catch=this.track=0;
@@ -39,13 +39,23 @@ export class Glide {
       this.unfurl=smooth((a-.62)/.46);
       // First load the harness. Hold the gathered tips close while air
       // enters the middle cells, then let the slider run down the lines.
-      const snivel=smooth((a-.72)/.85);
-      this.slider=smooth((a-1.42)/.92);
-      this.fill=.24*snivel+.63*smooth((a-1.44)/.64)+.13*smooth((a-1.92)/.7);
-      this.stretch=smooth((a-.54)/.13)*(1-smooth((a-.67)/.38));
-      this.bloom=smooth((a-1.45)/.34)*(1-smooth((a-1.8)/.57));
       if(a<.68)this.ram=clamp(speed/52,.34,1.28);
-      this.shock=this.ram*(.48*this.stretch+.83*this.bloom);
+      // A loaded centre cell spreads the lines against the slider.
+      // Let the slider accelerate out of the reefed phase, then slow it
+      // at the stops. The outer chambers cannot fill ahead of the lines.
+      const inlet=this.unfurl*clamp(.24+speed/48,.32,1.28);
+      this.snivel=clamp(this.snivel+dt*inlet*(1.9-this.snivel),0,1);
+      const release=smooth((this.snivel-.57)/.38)*smooth((a-1.08)/.42);
+      const drive=Math.max(release,smooth((a-1.55)/.49));
+      const rate=(1.34+.42*this.ram)*drive*(1-.74*smooth((this.slider-.65)/.35));
+      this.sliderRate+=(rate-this.sliderRate)*ease(8);
+      this.slider=Math.min(1,this.slider+this.sliderRate*dt);
+      if(this.slider===1)this.sliderRate=0;
+      const centre=.23*this.snivel;
+      this.fill=this.slider===1?1:centre+(1-centre)*smooth(this.slider);
+      this.stretch=smooth((a-.55)/.11)*(1-smooth((a-.66)/.29));
+      this.bloom=clamp(this.sliderRate*.75,0,1)*smooth(this.slider/.32)*(1-smooth((this.slider-.48)/.51));
+      this.shock=this.ram*(.55*this.stretch+.9*this.bloom);
       this.catch=this.shock+.34*this.unfurl*(1-this.slider);
       const aft=clamp(Math.atan2(horizontal,Math.max(1,-v.y)),0,1.29);
       this.sweep=aft*(1-smooth((a-.68)/1.8));

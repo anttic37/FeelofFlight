@@ -1,25 +1,7 @@
 import * as T from 'three';
-import { assembly, paint, skin, insignia, decal, updateSkin } from './aircraft-art.js';
+import { assembly, paint, heatMap, skin, insignia, decal, updateSkin } from './aircraft-art.js';
+import {openDeck} from './cockpit.js';
 
-// A hot annulus behind a cooler centerbody. Bake the vane shadows once
-// so the two engines only need to animate intensity, not upload textures.
-function heatMap(){
-  const c=document.createElement('canvas');c.width=c.height=256;
-  const ctx=c.getContext('2d'),im=ctx.createImageData(256,256);
-  for(let y=0;y<256;y++)for(let x=0;x<256;x++){
-    const dx=x-127.5,dy=y-127.5,r=Math.hypot(dx,dy)/128,a=Math.atan2(dy,dx);
-    const vane=.24+.76*(.5+.5*Math.cos(a*31+r*8))**.35;
-    const heat=Math.exp(-((r-.656)**2)/.024)*(.9+.07*Math.sin(a*7)+.03*Math.sin(a*13))*vane;
-    const i=4*(y*256+x);
-    im.data[i]=255*Math.min(1,1.52*heat+.21*Math.exp(-((r-.8)**2)/.03));
-    im.data[i+1]=163*heat**1.55;
-    im.data[i+2]=58*heat**2;
-    im.data[i+3]=255;
-  }
-  ctx.putImageData(im,0,0);
-  const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;
-  return map;
-}
 export async function loadPlane(){
   const root=new T.Group();root.name='Warthog';
   // Wheel contact and rendered tyres share the same ground plane (metres).
@@ -46,12 +28,16 @@ export async function loadPlane(){
   const red=paint(0xbd3825),white=paint(0xebeada);
   const {part,bind,mesh,box,loft,tube,foil,rod,sphere,finish}=assembly(plane);
   const hull=bind(part(root,'Fuselage shell'),89,2.7,null,null,{retainCore:true,density:24,hitPoints:154});
-  loft(hull,grey,[[-8.23,.001,.001,-.24],[-8.09,.34,.33,-.21],[-7.75,.57,.53,-.16],
+  const shell=loft(hull,grey,[[-8.23,.001,.001,-.24],[-8.09,.34,.33,-.21],[-7.75,.57,.53,-.16],
     [-7.12,.72,.69,-.12],[-6.3,.77,.78,-.06],[-5.25,.78,.85],[-4,.81,.94,.06],
     [-2.7,.84,1,.1],[-1.2,.87,1.02,.08],[1.3,.87,.96,.08],[2.5,.79,.9,.13],
     [4.6,.59,.65,.25],[6.4+tailOffset,.46,.51,.34],[7.56+tailOffset,.31,.38,.42],[7.92+tailOffset,.001,.001,.42]]);
-  loft(hull,slate,[[-7.68,.24,.08,.32],[-6.8,.52,.15,.46],[-5.84,.61,.24,.58],
+  const spine=loft(hull,slate,[[-7.68,.24,.08,.32],[-6.8,.52,.15,.46],[-5.84,.61,.24,.58],
+    [-4,.644,.44,.64],
     [-3.1,.66,.54,.67],[-1.35,.49,.33,.84],[1.45,.31,.12,.92],[2.3,.001,.001,.99]]);
+  openDeck(shell,28,-6.3,-4,3);
+  openDeck(spine,28,-5.84,-4,5);
+  openDeck(spine,28,-5.84,-4,7,true);
   loft(hull,light,[[-5.85,.01,.01,-.63],[-5.17,.54,.23,-.68],[-2,.66,.23,-.75],
     [1.32,.68,.26,-.77],[3.5,.001,.001,-.55]]);
   // Stylised rotary nose detail. Kept in the hull batch hierarchy for breakup.
@@ -69,10 +55,17 @@ export async function loadPlane(){
   tube(rotor,trim,.234,-.498,.061);
   plane.rotor=rotor;
   const cockpit=bind(part(root,'Canopy'),46,1.8,null,null,{density:17,hitPoints:76});
-  loft(cockpit,glass,[[-6.52,.001,.001,.55],[-6.05,.48,.41,.69],[-5.54,.59,.66,.77],
+  glass.transparent=true;glass.opacity=.36;
+  const hood=loft(cockpit,glass,[[-6.52,.001,.001,.55],[-6.05,.48,.41,.69],[-5.54,.59,.66,.77],
     [-4.94,.61,.74,.79],[-4.34,.59,.71,.83],[-3.73,.54,.57,.84],[-3.31,.45,.32,.9],[-3,.01,.01,.95]]);
+  openDeck(hood,28,-7,-2,7,true);
   for(const [z,y,w,h] of [[-5.56,.767,.615,.68],[-3.78,.837,.565,.606]]){
-    loft(cockpit,trim,[[z-.047,w,h,y],[z+.047,w,h,y]]);
+    const bow=loft(cockpit,trim,[[z-.035,w,h,y],[z+.035,w,h,y]]);
+    openDeck(bow,28,-7,-3,7,true);
+    for(let i=1;i<13;i++){
+      const p=a=>[w*Math.cos(a),y+h*Math.sin(a),z];
+      rod(cockpit,trim,p(i*Math.PI/14),p((i+1)*Math.PI/14),.025);
+    }
   }
   box(hull,trim,0,1.16,-2.26,.072,.46,.24).rotation.x=.32;
   box(hull,alloy,0,.89,5.32,.05,.32,.26).rotation.x=.32;
@@ -81,7 +74,8 @@ export async function loadPlane(){
     rod(cockpit,slate,[s*.46,.89,-6.02],[s*.574,1.04,-5.56],.038);
     rod(cockpit,trim,[s*.55,1.034,-5.55],[s*.533,1.035,-3.76],.036);
     rod(cockpit,trim,[s*.533,1.035,-3.76],[s*.32,.98,-3.31],.028);
-    rod(cockpit,trim,[s*.31,1.064,-6.025],[s*.39,1.29,-5.56],.035);
+    rod(cockpit,trim,[s*.31,1.015,-6.025],[s*.39,1.29,-5.56],.027);
+    rod(cockpit,trim,[s*.31,1.015,-6.025],[s*.34,.947,-6.053],.029);
     rod(hull,yellow,[s*.687,.51,-5.76],[s*.776,.57,-4.05],.022);
     for(let i=0;i<8;i++)box(hull,graphite,s*.815,.14,-3.79+i*.087,.036,.236,.042).rotation.x=.29;
     box(hull,faded,s*.845,.13,-2.14,.037,.64,1.18);
@@ -213,7 +207,7 @@ export async function loadPlane(){
 }
 export function updatePlaneVisual(plane,input={},p={},dt=0){
   updateSkin(plane.sheetLoad,input,p,dt);
-  const held=!!input.keys?.has('KeyU')&&!p.crashed&&dt>0;
+  const held=!!input.primary&&!p.crashed&&dt>0;
   const t=p.time||0;
   plane.kick=held&&!plane.firing ? 1 : dt&&!p.crashed ? (plane.kick||0)*Math.exp(-dt*12) : 0;
   plane.firing=held;
@@ -229,7 +223,8 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     side.aileron.rotation.x=-side.s*(input.rollSm||0)*.39;
     side.elevator.rotation.x=-(input.pitchSm||0)*.42;
     side.rudder.rotation.y=(input.yawSm||0)*.41;
-    const active=!p.crashed && side.engine.parent===plane.group;
+    const failed=side.s===p.failedEngine;
+    const active=!p.crashed && !failed && side.engine.parent===plane.group;
     const demand=active ? .13+.72*(p.throttle||0)+.15*(p.overdrive||0) : 0;
     const tau=(demand>side.spool ? .48 : .87)+side.s*.045;
     side.spool=dt>0?T.MathUtils.damp(side.spool,demand,1/tau,dt):demand;
@@ -242,7 +237,7 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     side.heat=active?n*n*(.89+.11*beat+.34*side.surge):0;
     const heatTarget=side.heat*(2.5+3.9*n);
     side.thermal=dt?T.MathUtils.damp(side.thermal||0,heatTarget,active?5.5:2.6,dt):heatTarget;
-    side.core.emissiveIntensity=side.thermal*(1+.085*beat+.24*side.surge);
+    side.core.emissiveIntensity=failed&&!p.crashed?Math.min(1,p.engineFire)*(4+1.6*beat):side.thermal*(1+.085*beat+.24*side.surge);
     side.core.emissive.setRGB(1,.63+.37*n,.47+.53*n);
     if(side.engine.parent===plane.group){
       const tremor=active?motion*n*(.45+.55*n+.58*side.surge)*beat:0;

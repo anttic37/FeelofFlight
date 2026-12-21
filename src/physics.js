@@ -1,4 +1,5 @@
 import { crashContact } from './crash-contact.js';
+import {resetSpeedDamage,speedLoad,speedLimits} from './overspeed.js';
 import * as THREE from 'three';
 import { fbm1 } from './noise.js';
 
@@ -10,10 +11,40 @@ import { fbm1 } from './noise.js';
 const G = 9.81;
 const RHO = 1.225;
 
+// Continuous ISA approximation in metres MSL, not height over local terrain.
+// Kept opt-in so the four existing aircraft keep their original handling.
+export function densityRatio(y){
+  const h=Math.max(0,y);
+  return h<11000 ? (1-.0065*h/288.15)**4.256 : .29708*Math.exp((11000-h)/6342);
+}
+function updateU2AirData(p,sigma=densityRatio(p.pos.y)){
+  const temperature=Math.max(216.65,288.15-.0065*Math.max(0,p.pos.y));
+  p.mach=p.airspeed/Math.sqrt(401.87*temperature);
+  p.equivalentSpeed=p.airspeed*Math.sqrt(sigma);
+}
+export function configureU2(p){
+  Object.assign(p,{isJet:true,isU2:true,mass:9400,wingArea:93,clSlope:5.45,clBias:.105,
+    stallAoA:.235,cd0:.0155,inducedK:.035,maxThrust:76000,trim:.078,
+    rollDamp:20800,ailPower:9900,pitchStab:36000,pitchDamp:23500,elevPower:12000,
+    yawDamp:26600,yawStab:31000,rudPower:6600,stallBreak:64500});
+  p.inertia.set(11200,18700,13100);
+}
+export function startU2(p){
+  // Let the player test the thin-air envelope immediately. T still starts on wheels.
+  const y=21360,speed=210;
+  p.resetTo({x:0,z:8100,y,yaw:0,speed,grounded:false,gearDown:false});
+  p.sampleWind(p.altitude);
+  p.vel.add(p.wind);p.speed=p.vel.length();p.airspeed=speed;
+  const sigma=densityRatio(y);
+  updateU2AirData(p,sigma);
+  const q=.5*RHO*sigma*speed*speed,cl=p.mass*G/(q*p.wingArea);
+  p.throttle=q*p.wingArea*(p.cd0+p.inducedK*cl*cl)/(p.maxThrust*sigma**.85);
+}
+
 // air spawn speed. The spawn POSITION is a random bearing off the coast (see reset), so this
 // is a cruise entry rather than a final-approach speed.
 const SPAWN_SPEED = 106;
-export const SPEED_CAUTION = 680, SPEED_LIMIT = 740; // km/h
+export const {caution:SPEED_CAUTION,red:SPEED_LIMIT}=speedLimits('mustang');
 
 // Overdrive: the fraction of extra thrust on top of the normal 100% gate, so 0.50 is a
 // 150% engine. Exported because the tachometer reads out the same number — the gauge saying
@@ -262,6 +293,7 @@ export class FlightModel {
     this.throttle = 0.65;
     this.speed = this.vel.length();
     this.airspeed = this.vel.distanceTo(this.wind);
+    if(this.isU2)updateU2AirData(this);
     this.aoa = 0;
     this.overdrive = 0;
     this.crashed = false;
@@ -304,7 +336,8 @@ export class FlightModel {
   get flyerRPM(){
     return this.crashed || !this.surfaces.propeller ? 0 : 295+725*Math.sqrt(this.throttle);
   }
-  cruisePitch(speed){
+  cruisePitch(speed,y=this.pos.y){
+    if(this.isU2)speed*=Math.sqrt(densityRatio(y));
     return (this.mass*G/(.5*RHO*speed*speed*this.wingArea)-(this.clBias||0))/this.clSlope;
   }
 
@@ -319,7 +352,7 @@ export class FlightModel {
     this._gYaw = yaw || 0;
     this._gPitch = this.grounded ? this.stancePitch : 0; // sit on the tailwheel from frame one
     this._gBank = 0;
-    const cruisePitch = !grounded && speed>(this.isFlyer?12:75) ? this.cruisePitch(speed) : 0;
+    const cruisePitch = !grounded && speed>(this.isFlyer?12:75) ? this.cruisePitch(speed,y) : 0;
     this.quat.setFromEuler(t.e.set(this._gPitch+cruisePitch, this._gYaw, 0,'YXZ'));
     const gearH = this.groundHeight();
     this.pos.set(x, this.grounded ? contact + gearH : (y != null ? y : contact + 170), z);
@@ -331,6 +364,7 @@ export class FlightModel {
     this.throttle = this.grounded ? 0 : 0.65;
     this.speed = this.vel.length();
     this.airspeed = this.vel.distanceTo(this.wind);
+    if(this.isU2)updateU2AirData(this);
     this.aoa = 0;
     this.overdrive = 0;
     this.crashed = false;
@@ -358,6 +392,7 @@ export class FlightModel {
   // It bounces, skids and settles where it fell instead of freezing/teleporting.
   // R / T reset as usual. Incoming momentum and actual contact drive the motion.
   resetAeroSurfaces() {
+    resetSpeedDamage(this);
     this.surfaces = {wingPort:1,wingStarboard:1,stabilizerPort:1,stabilizerStarboard:1,
       fin:1,aileronPort:1,aileronStarboard:1,elevatorPort:1,elevatorStarboard:1,
       flapPort:1,flapStarboard:1,rudder:1,propeller:1};
@@ -517,7 +552,7 @@ export class FlightModel {
     // prop torque, P-factor, the drag rise, Vne buffet — responds to the extra power on its
     // own terms rather than through a special case, and running it fast enough to shake the
     // wings is something the flight model already knows how to punish.
-    if(!this.isFlyer)this.overdrive += ((controls.overdrive || 0) - this.overdrive) * Math.min(1, dt * 0.9);
+    if(!this.isFlyer&&!this.isU2)this.overdrive += ((controls.overdrive || 0) - this.overdrive) * Math.min(1, dt * 0.9);
 
     const agl = this.altitude;
 
@@ -535,11 +570,13 @@ export class FlightModel {
     const aero = airSpeed > 4 && (!this.grounded || -vBody.z > 2);
     this.aoa = aero ? Math.atan2(-vBody.y, -vBody.z) : 0;
     const beta = aero ? Math.atan2(vBody.x, Math.max(1, -vBody.z)) : 0;
-    const q = 0.5 * RHO * airSpeed * airSpeed;
+    const sigma=this.isU2?densityRatio(this.pos.y):1;
+    const q = 0.5 * RHO * airSpeed * airSpeed * sigma;
+    if(this.isU2)updateU2AirData(this,sigma);
 
     // ground effect: within a wingspan of the surface, induced drag fades to 45%
     // and lift firms up +8% — floaty flare
-    const gh = clamp(1 - agl / (this.isHeavy ? 31.65 : WINGSPAN), 0, 1);
+    const gh = clamp(1 - agl / (this.isU2 ? 32 : this.isHeavy ? 31.65 : WINGSPAN), 0, 1);
     const ge = gh * gh * (3 - 2 * gh); // 1 at the surface -> 0 by one wingspan up
 
     // lift coefficient with flaps and stall break (flaps lower the stall AoA)
@@ -548,8 +585,8 @@ export class FlightModel {
     const clMax = this.clSlope * stallEff;
     this.stalled = wings > 0 && aero && Math.abs(this.aoa) > stallEff && airSpeed > 8;
     // Distinct drag rise at high speeds without a hard velocity cap.
-    const fast = clamp((airSpeed - (this.isJet ? 161 : 166))/30,0,1.8);
-    let cd = this.cd0 + (this.isJet ? .003 : 0) + fast*fast*(this.isJet ? .0068 : .0037)
+    const fast = this.isU2 ? clamp((this.mach-.718)/.054,0,3) : clamp((airSpeed - (this.isJet ? 161 : 166))/30,0,1.8);
+    let cd = this.cd0 + (this.isJet&&!this.isU2 ? .003 : 0) + fast*fast*(this.isJet ? .0068 : .0037)
            + this.inducedK * cl * cl * (1 - 0.55 * ge)
            + (0.035 + 0.06 * ft) * ft; // flap drag
     if (Math.abs(this.aoa) > stallEff) {
@@ -561,8 +598,8 @@ export class FlightModel {
     cd += 0.022 * this.gearTransit; // gear hanging in the wind
 
     // flap blowback buffet past 62 m/s (shake flag only — no auto-retract)
-    this.flapBuffet = ft > 0.05 ? clamp((airSpeed - 62) / 8, 0, 1) * ft : 0;
-    this.overspeed = this.isFlyer ? clamp((airSpeed*3.6-66)/17,0,1) : clamp((airSpeed*3.6 - SPEED_LIMIT + 10) / 80, 0, 1);
+    this.flapBuffet = ft > 0.05 ? clamp(((this.isU2?this.equivalentSpeed:airSpeed) - 62) / 8, 0, 1) * ft : 0;
+    speedLoad(this,dt);
 
     // PRE-STALL MARGIN: how far into the last ~4 deg before the break we are,
     // 0 well clear -> 1 at the break itself. A real wing warns for seconds
@@ -585,10 +622,11 @@ export class FlightModel {
     const force = t.force.set(0, -G * this.mass, 0);
 
     const fwd = t.v2.set(0, 0, -1).applyQuaternion(this.quat);
-    const propEff = this.isFlyer ? Math.min(1,8950*.77/(this.maxThrust*Math.max(1,airSpeed))) : this.isJet ? .92 : Math.max(.38, 1 - airSpeed / 586);
+    const propEff = this.isU2 ? sigma**.85*(1-.45*clamp((sigma-.12)/.65,0,1)*clamp((airSpeed-45)/65,0,1)) : this.isFlyer ? Math.min(1,8950*.77/(this.maxThrust*Math.max(1,airSpeed))) : this.isJet ? .92 : Math.max(.38, 1 - airSpeed / 586);
     // Higher static thrust on the four-prop model for the island's short strips.
     const staticBoost=this.isHeavy ? 1+.57*clamp((72-airSpeed)/36,0,1) : 1;
-    force.addScaledVector(fwd, this.maxThrust * staticBoost * this.throttle * propEff * (1 + OD_GAIN * this.overdrive) * s.propeller);
+    const powerFraction=this.isJet?Math.min(s.propeller,this.jetThrust):s.propeller;
+    force.addScaledVector(fwd, this.maxThrust * staticBoost * this.throttle * propEff * (1 + OD_GAIN * this.overdrive) * powerFraction);
 
     let liftN = 0, liftRollMoment = 0;
     if (aero) {
@@ -633,7 +671,7 @@ export class FlightModel {
     this.damageCooldown = Math.max(0, this.damageCooldown - dt);
     // Damage reduces the load margin above ordinary 1g flight, so the
     // cascade can be arrested by easing off even on a badly damaged aircraft.
-    const loadLimit = 1 + (this.isFlyer?1.55:3.5) * this.structuralStrength;
+    const loadLimit = 1 + (this.isU2||this.isFlyer?1.55:3.5) * this.structuralStrength;
     this.overG = this.grounded ? 0 : clamp((Math.abs(this.gLoad) - loadLimit) / (2.5 * this.structuralStrength), 0, 1);
     if (this.overG > 0) {
       let rate = this.overG / 0.6;
@@ -711,7 +749,7 @@ export class FlightModel {
       const slow = Math.max(0, 1 - (this.isFlyer ? airSpeed/12 : speed/18));
       this._gPitch += (this.stancePitch - this._gPitch) * Math.min(1, dt * 4 * slow);
       if (this._gPitch < -0.06) { this._gPitch = -0.06; if (w.x < 0) w.x = 0; } // prop guard
-      const pitchLimit=this.isHeavy ? this.stancePitch : .32;
+      const pitchLimit=this.isU2?.162:this.isHeavy ? this.stancePitch : .32;
       if (this._gPitch > pitchLimit) { this._gPitch = pitchLimit; if (w.x > 0) w.x = 0; }   // tail strike guard
       // yaw-then-pitch: default XYZ order would corrupt pitch into roll on
       // runways whose heading isn't 0
@@ -732,7 +770,14 @@ export class FlightModel {
     // Reduce nose-up trim at speed while keeping full landing authority.
     const trimFactor = this.isFlyer ? Math.min(1,(112/Math.max(1,q))**.86)
       : Math.min(1,2100/Math.max(1,q));
-    const pitchIn = controls.pitch * (this.isFlyer ? .32:1) * Math.pow(trimFactor,.40) + this.trim * trimFactor;
+    // Schedule neutral incidence by altitude. The pilot can still stall,
+    // overspeed or dive. No altitude or velocity is forced in flight.
+    const trimCL=this.isU2?this.mass*G/(.5*RHO*this.wingArea*(106*sigma**.26)**2):0;
+    const incidence=this.isU2?clamp((trimCL-this.clBias)/this.clSlope
+      +.09*clamp((78-this.equivalentSpeed)/38,0,1)*clamp((sigma-.1)/.42,0,1)
+      -.00024*this.vel.y,-.03,.168):0;
+    const pitchIn = this.isU2 ? controls.pitch*.48*Math.sqrt(trimFactor)+incidence*this.pitchStab/this.elevPower :
+      controls.pitch * (this.isFlyer ? .32:1) * Math.pow(trimFactor,.40) + this.trim * trimFactor;
     tq.x = pitchIn * this.elevPower * qn * elevator
          - this.aoa * this.pitchStab * qnS * tail
          - w.x * this.pitchDamp * qnD * (.15+.85*tail)
@@ -746,6 +791,7 @@ export class FlightModel {
          - w.z * this.rollDamp * qnD * (.12+.88*wings);
     tq.z += liftRollMoment;
     if(this.isHeavy)tq.y+=this.throttle*2050*this.engineBias;
+    if(this.isJet)tq.y+=this.jetBias*(this.throttle*2650+450)*qn;
     tq.y += q * this.wingArea * cd * .5 * (s.wingPort-s.wingStarboard) * WINGSPAN * .22;
     // rudder banks the plane toward ~29° into the turn (gated by rudder input):
     // the tilted lift vector turns the flight path far harder than the skid
@@ -791,7 +837,7 @@ export class FlightModel {
     // turbulence: slow noise nudging pitch/roll, a little yaw — orographic factor
     // makes the air bumpier near the terrain (kept below elevator authority on final)
     const oh = clamp((120 - agl) / 105, 0, 1);
-    const turb = (0.4 + Math.min(1.2, q / 3000)) * (1 + this.oroBoost * (oh * oh * (3 - 2 * oh))) * Math.sqrt(trimFactor)*(this.isFlyer ? .38 : this.isHeavy ? .43 : 1);
+    const turb = (0.4 + Math.min(1.2, q / 3000)) * (1 + this.oroBoost * (oh * oh * (3 - 2 * oh))) * Math.sqrt(trimFactor)*(this.isU2 ? .18 : this.isFlyer ? .38 : this.isHeavy ? .43 : 1);
     tq.x += fbm1(this.time * 0.55, 1) * 1500 * turb * Math.sqrt(trimFactor);
     tq.z += fbm1(this.time * 0.62, 2) * 2300 * turb;
     tq.y += fbm1(this.time * 0.4, 3) * 500 * turb;
@@ -828,8 +874,8 @@ export class FlightModel {
       else if (this.pos.y < contact - 1.5) this.crashed = 'hit the ground'; // slammed a slope
       else if (this.gearTransit <= 0.9) this.crashed = 'belly landing';
       else if (!s.wingPort || !s.wingStarboard) this.crashed = 'missing main gear';
-      else if (sink >= 6) this.crashed = 'came in too hard';
-      else if (1-2*(this.quat.x*this.quat.x+this.quat.z*this.quat.z) <= 0 || Math.abs(bankG) >= 0.25) this.crashed = 'wingtip caught the ground';
+      else if (sink >= (this.isFlyer?2.45:6)) this.crashed = 'came in too hard';
+      else if (1-2*(this.quat.x*this.quat.x+this.quat.z*this.quat.z) <= 0 || Math.abs(bankG) >= (this.isU2?.097:0.25)) this.crashed = 'wingtip caught the ground';
       else if (speed >= 75) this.crashed = 'too fast';
       else if (pitchG < -0.08 || pitchG > 0.35) this.crashed = 'nosed over';
       else {

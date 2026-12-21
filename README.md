@@ -26,20 +26,27 @@ opening a browser. `fly.bat -PreferredPort 18080` changes the preferred port.
 | `W`/`S` or `↑`/`↓` | pitch — `S`/`↓` pulls up, flight-sim style (press `I` to invert) |
 | `A`/`D` or `←`/`→` | roll |
 | `Q`/`E` | rudder (steers the tailwheel on the ground) |
-| `X` or `Shift` / `Z` | throttle up / down |
+| `X` / `Z` | throttle or collective up / down |
 | `G` | landing gear up/down |
 | `F` | flaps (up / 1 / 2) — slower approaches, lower stall speed |
-| `Space` | wheel brakes |
+| `Space` | Primary action. Hold to fire the A-10, tap or hold to drop bombs on the B-17, or tap to switch Harrier hover / flight. Other aircraft use brake or hover assist. |
+| `Shift` | Secondary action. Hold to brake, use hover assist on the XE285 or airborne Harrier, or flare under canopy. Use `X` / `Z` to climb / descend in Harrier hover assist. |
+| `Y` then `Space` | Leave the aircraft, then press Space again to deploy. Under canopy use `A` / `D` to turn, `W` to dive and `S` or `Shift` to brake. |
+| `O` | B-17 drop camera |
+| `,` / `.` | Harrier nozzles forward / down |
+| `?` or `/` | Show controls for the current mode |
 | `T` | spawn parked on a runway — press again to cycle the island's available strips |
+| `L` / `N` | landing practice / return to hangar |
 | `R` | reset to air spawn |
 | `M` | mute |
-| `V` | cycle chase, close and wing-side views |
+| `V` | cycle camera views |
+| `K` / `H` / `J` | ground camera / clean view / change display mode |
 | `C` | cycle chase-camera response |
 | Mouse drag / wheel or `+`/`-` | orbit / zoom |
 | `B` | toggle free camera; WASD moves, Q/E lowers/raises, Shift speeds up |
 | `P` | tuning panel (pauses flight) |
 | `Esc` | pause / resume |
-| Gamepad | left stick = pitch/roll (stick back = pull up), triggers = throttle, bumpers = rudder, A = brake, Y = gear |
+| Gamepad | Left stick pitch / roll, triggers throttle, bumpers rudder, X primary / deploy, A brake / hover, B exit aircraft, Y gear |
 
 Switching away from the game tab pauses flight. Press **Esc** to resume when
 you return. Typing in tuning controls does not activate flight shortcuts.
@@ -49,7 +56,7 @@ Air and runway resets clear boost, brakes and held flight controls.
 
 - **Takeoff** (`T` first): full throttle, hold `S` — it rotates and lifts off around 100 km/h.
 - **Landing**: gear down (`G`) below ~200 km/h, aim for a strip (check the minimap),
-  touch down gently (< 6 m/s sink), wings level, then `Space` to brake. Grass works
+  touch down gently (< 6 m/s sink), wings level, then `Shift` to brake. Grass works
   too if you're gentle — expect drag. Belly landings, hard slams, high-speed or
   banked touchdowns and water all end the flight, with the reason on screen.
 - Each launch generates an island with its own outline, mountains, biomes and

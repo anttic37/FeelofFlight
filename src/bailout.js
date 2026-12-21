@@ -1,6 +1,8 @@
 import * as T from 'three';
 import {makeCanopy} from './canopy.js';
 import {makeJumper,HIP_HEIGHT} from './jumper.js';
+import {createOccupant} from './occupant.js';
+import {createCockpit} from './cockpit.js';
 import {makeExit} from './exit.js';
 import {Glide} from './glide.js';
 import {CameraMotion,clearSight,lens,shots} from './flight-camera.js';
@@ -9,7 +11,7 @@ import {strikeWater} from './water-disturbance.js';
 const {clamp,smoothstep,damp}=T.MathUtils;
 const UP=new T.Vector3(0,1,0);
 
-export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obstacles,fx,chase){
+export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obstacles,fx,chase,onExit){
   const pos=new T.Vector3(),vel=new T.Vector3(),rel=new T.Vector3(),fwd=new T.Vector3(),wind=new T.Vector3();
   const eye=new T.Vector3(),aim=new T.Vector3(),initial=new T.Vector3(),from=new T.Quaternion();
   const previous=new T.Vector3(),foot=new T.Vector3();
@@ -91,17 +93,23 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   document.body.append(bar);
   const entry=document.documentElement.dataset.plane;
   const escape=makeExit(scene,plane,phys,entry,sound,fx,surfaceAt);
+  // Retain the wing's momentum even once the boots have stopped.
+  const touchdown={velocity:new T.Vector3(),wind:new T.Vector3(),wet:false};
+  const upright=new T.Quaternion();
   const carrier=new T.Vector3(),swingVelocity=new T.Vector3();
+  const spin=new T.Vector3(),strike=new T.Vector3(),surfaceNormal=new T.Vector3();
   let queued=false;
   const leftTip=new T.Vector3(),rightTip=new T.Vector3();
   const swingOffset=new T.Vector3(),lastOffset=new T.Vector3();
   let span=0;
   let exitTime=0,state='',end='',settle=0,height=0,display='';
   let azimuth=0,elevation=0,zoomLog=0,yaw=0,tilt=0,range=0,follow=0,blendTime=0;
-  let arcView=0,landingSpeed=0,manualOrbit=false,offsetYaw=0,offsetPitch=0,framing=1;
-  const centre=new T.Vector3(),offset=new T.Vector3();
+  let landingView=0,arcView=0,landingSpeed=0,manualOrbit=false,offsetYaw=0,offsetPitch=0,framing=1;
+  const centre=new T.Vector3(),offset=new T.Vector3(),groundFocus=new T.Vector3();
   const motion=new CameraMotion(),tripod=new T.Vector3();
-  const helmet=rig.getObjectByName('Helmet');
+  const helmet=pilot.head;
+  plane.cabin=createCockpit(plane,phys);
+  const occupant=createOccupant(scene,plane,pilot,phys,input,surfaceAt,obstacles);
   const terrain=(x,z)=>Math.max(0,surfaceAt(x,z).h);
   let view=0,shot=-1,filmTime=0;
   function setView(next){
@@ -131,11 +139,12 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     escape.reset();queued=false;
     contact.visible=rig.visible=false;bar.hidden=true;state=end=display='';input.jumping=false;
     document.getElementById('ui').classList.remove('jumping');
-    if(plane.pilot)plane.pilot.visible=true;
+    occupant.reset();
     sound.jumpSpeed=null;
   }
   function exit(){
     if(state||phys.grounded||phys.crashed)return;
+    onExit?.();
     // All four aircraft use metres. Keep the jumper at the same scale,
     // even during the handoff from the much larger aircraft camera.
     span=plane.tipL.getWorldPosition(leftTip).distanceTo(plane.tipR.getWorldPosition(rightTip));
@@ -145,15 +154,17 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     g.reset(Math.atan2(-fwd.x,-fwd.z));
     escape.begin(pos,vel,g);carrier.copy(vel);swingVelocity.set(0,0,0);
     azimuth=elevation=zoomLog=yaw=tilt=range=blendTime=landingSpeed=0;
-    manualOrbit=false;arcView=offsetYaw=offsetPitch=0;framing=1;
+    manualOrbit=false;landingView=arcView=offsetYaw=offsetPitch=0;framing=1;
     follow=g.heading;
     setView(chase.view);
     initial.copy(camera.position).sub(pos);from.copy(camera.quaternion);
     exitTime=phys.time;onSoil=false;groundCheck=0;
     settle=0;height=pos.y-floor();state=escape.label;
     rig.visible=true;bar.hidden=false;input.jumping=true;
-    if(plane.pilot)plane.pilot.visible=false;
-    document.getElementById('ui').classList.add('jumping');
+    occupant.depart(rig);
+    const ui=document.getElementById('ui');
+    ui.classList.remove('guide');
+    ui.classList.add('jumping');
     sound.pulseTone(false);
     input.resetFlight(0);
   }
@@ -163,21 +174,46 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     queued=false;
     g.open();state='OPENING';
   }
+  function tumble(point,n){
+    // Capture the last flying pose before any landing animation or velocity reset.
+    rig.position.copy(pos);
+    escape.pose(rig,g,false);
+    pilot.update(g,0,false,Math.max(0,height),null);
+    spin.set(g.leanRate,g.spin+g.turn,-g.fallRoll-g.torsoRate);
+    occupant.land(rig,{point,normal:n,normalSpeed:Math.max(0,-vel.dot(n))},vel,spin);
+    escape.dropSeat(vel);
+    for(const side of pilot.sides)side.tape.visible=side.toggle.visible=false;
+    // Leave the fabric at the impact location, tracking the hips independently.
+    rig.quaternion.setFromAxisAngle(UP,g.heading);
+    if(view===3)setView(0);
+    // A very low exit can hit before the aircraft-to-jumper camera blend finishes.
+    blendTime=Math.max(blendTime,1.08);
+    pos.copy(pilot.harness.position);
+    onSoil=false;
+  }
   function advance(h,remaining){
+    if(end){
+      escape.advance(h,g,pos,carrier,wind,true,remaining);
+      settle+=h;
+      if(occupant.loose){
+        occupant.update(h,wind);
+        pos.copy(pilot.harness.position);
+      }
+      return;
+    }
     phys.sampleWind(height,wind,exitTime+g.clock);
-    escape.advance(h,g,pos,carrier,wind,!!end,remaining);
-    if(end){settle+=h;return;}
+    escape.advance(h,g,pos,carrier,wind,false,remaining);
     height=pos.y-floor();
     if(escape.attached){vel.copy(carrier);g.clock+=h;return;}
     if(escape.clear&&state===escape.label)state='FREEFALL';
     if(g.opening<0&&(queued||height<65+Math.max(0,-carrier.y)*2.7))deploy();
     rel.copy(carrier).sub(wind);
-    const before=g.deployTime;
+    const before=g.deployTime,priorSlider=g.slider;
     g.step(h,rel,input.rollSm,input.pitchSm,wind.x*Math.cos(g.heading)-wind.z*Math.sin(g.heading));
     // Trigger once per threshold, even if a frame spans several substeps.
     if(before<.19&&g.deployTime>=.19)sound.cue('pilotChute');
     if(before<.65&&g.deployTime>=.65)sound.cue('silk',0,.45+.5*g.ram);
-    if(before<1.69&&g.deployTime>=1.69)sound.cue('canopy',0,.42+.54*g.ram);
+    if(priorSlider<.3&&g.slider>=.3)sound.cue('canopy',0,.42+.54*g.ram);
     const fill=g.fill;
     if(fill===1)state='UNDER CANOPY';
     previous.copy(pos);
@@ -204,22 +240,34 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
       if(hit){
         pos.copy(hit.point).addScaledVector(hit.normal,.04);
         end=hit.label.startsWith('tree')?'CAUGHT IN TREE':hit.normal.y>.65&&fill>.9&&vel.y> -8?'LANDED':'HARD LANDING';
+        touchdown.velocity.copy(carrier);touchdown.wet=false;
         landingSpeed=-vel.y;
+        if(end==='HARD LANDING')tumble(hit.point,hit.normal);
         height=0;vel.set(0,0,0);sound.cue('land');return;
       }
     }
-    const ground=surfaceAt(pos.x,pos.z),y=Math.max(0,ground.h);
-    height=pos.y-y-HIP_HEIGHT;
+    const ground=surfaceAt(pos.x,pos.z),y=Math.max(0,ground.h),type=ground.type;
+    // A prone jumper meets the ground chest first, well below standing hip height.
+    const clearance=.26+(HIP_HEIGHT-.26)*Math.max(smoothstep(fill,.08,.8),g.seated*.63,g.hatch*.57);
+    height=pos.y-y-clearance;
     if(height<=0){
+      touchdown.velocity.copy(carrier);touchdown.wet=type==='water';
       landingSpeed=-vel.y;
-      end=ground.type==='water'?'SPLASHDOWN':fill<.9||landingSpeed>7||Math.abs(g.bank)>.55?'HARD LANDING':'LANDED';
-      height=0;pos.y=y+(ground.type==='water' ? .23:HIP_HEIGHT);
-      if(ground.type==='water')strikeWater(pos,vel,.18);
-      onSoil=ground.type==='grass';
-      foot.copy(pos);foot.y=y;
-      fx.touchdown(foot,ground.type,-vel.y,.33,true,true);
+      end=type==='water'?'SPLASHDOWN':fill<.9||landingSpeed>7||Math.abs(g.bank)>.55?'HARD LANDING':'LANDED';
+      height=0;pos.y=y+(type==='water' ? .23:clearance);
+      if(type==='water')strikeWater(pos,vel,.18);
+      onSoil=type==='grass';
+      strike.copy(pos);strike.y=y;
+      fx.touchdown(strike,type,-vel.y,.33,true,true);
+      if(end==='HARD LANDING'||type==='water'&&(fill<.9||landingSpeed>7)){
+        surfaceNormal.copy(UP);
+        if(type!=='water')surfaceNormal.set(
+          terrain(pos.x-.5,pos.z)-terrain(pos.x+.5,pos.z),1,
+          terrain(pos.x,pos.z-.5)-terrain(pos.x,pos.z+.5)).normalize();
+        tumble(strike,surfaceNormal);
+      }
       vel.set(0,0,0);
-      sound.cue(ground.type==='water'?'splash':'land');
+      sound.cue(type==='water'?'splash':'land');
     }
   }
   function update(dt){
@@ -228,19 +276,29 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
       const h=Math.min(left,1/120);advance(h,left);left-=h;
     }
 
-    if(!onSoil)rig.position.copy(pos);
-    else if(settle>=groundCheck){
-      rig.position.copy(pos);groundBoots();groundCheck=settle+(settle<3 ? .33 : 1.5);
+    if(!occupant.loose){
+      if(!onSoil)rig.position.copy(pos);
+      else if(settle>=groundCheck){
+        rig.position.copy(pos);groundBoots();groundCheck=settle+(settle<3 ? .33 : 1.5);
+      }
+      escape.pose(rig,g,!!end);
+      pilot.update(g,settle,!!end,height,onSoil?slope:null);
     }
-    escape.pose(rig,g,!!end);
-    pilot.update(g,settle,!!end,height,onSoil?slope:null);
-    wing.update(g,pilot,settle,clothFloor,!!end,smoothstep(SUN_DIR.y,-.12,.34),version);
+    if(end&&g.lines>0){
+      phys.sampleWind(2,touchdown.wind,exitTime+g.clock+settle);
+      upright.copy(rig.quaternion).invert();
+      touchdown.wind.applyQuaternion(upright);
+      if(occupant.loose)pilot.followShoulders();
+    }
+    const wasDown=wing.touched;
+    wing.update(g,pilot,settle,clothFloor,!!end,smoothstep(SUN_DIR.y,-.12,.34),version,touchdown,wind);
+    if(!wasDown&&wing.touched&&!touchdown.wet)sound.cue('silk',0,.23+.17*g.fill);
     frame(dt);
     sound.jumpSpeed=end?0:vel.distanceTo(wind);
     const text=end ? end+'   ·   R  RESTART    N  HANGAR'
       : state+'   ·   '+Math.round(Math.max(0,height))+' M AGL   ·   '+Math.abs(vel.y).toFixed(1)+' M/S '+(vel.y>0?'↑':'↓')+'   ·   '+
-        (g.opening<0?(queued?'OPEN QUEUED':'SPACE  OPEN'): Math.round(g.airspeed*3.6)+' KM/H   ·   A/D TURN    W DIVE    S BRAKE');
-    const label=text+'\nV '+shots[view]+'   ·   K GROUND   ·   J CINEMA   ·   C '+chase.feelName;
+        (g.opening<0?(queued?'OPEN QUEUED':'SPACE OPEN'): Math.round(g.airspeed*3.6)+' KM/H   ·   A/D TURN    W DIVE    S / SHIFT BRAKE');
+    const label=text+'\nV '+shots[view]+'   ·   K GROUND   ·   J CINEMA   ·   C '+chase.feelName+'   ·   / HELP';
     if(label!==display){bar.textContent=label;display=label;}
   }
   function frame(dt){
@@ -254,8 +312,9 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     // Frame the deploying fabric as the lines extend, before it inflates.
     const a=g.deployTime;
     const impulse=g.shock*(1-smoothstep(settle,0,.4));
-    const hanging=(.72*smoothstep(a,.09,.89)+.28*g.fill)*(1-smoothstep(settle,.1,2.4));
-    const stretch=smoothstep(a,.12,.77)*(1-smoothstep(a,1.04,2.71));
+    const focusBody=occupant.loose?smoothstep(settle,0,.42):0;
+    const hanging=(.72*smoothstep(a,.09,.89)+.28*g.fill)*(1-smoothstep(settle,.1,2.4))*(1-focusBody);
+    const stretch=smoothstep(a,.12,.77)*(1-smoothstep(a,1.04,2.71))*(1-focusBody);
     yaw=damp(yaw,azimuth,17,dt);tilt=damp(tilt,elevation,17,dt);range=damp(range,zoomLog,10,dt);
     const mode=chase.mode;
     follow+=Math.atan2(Math.sin(g.heading-follow),Math.cos(g.heading-follow))*(1-Math.exp(-(6-mode*1.35)*dt));
@@ -266,8 +325,19 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     const lineAngle=g.pitch+g.sweep;
     centre.set(3.35*Math.sin(roll)*Math.cos(lineAngle),2.63*Math.cos(roll)*Math.cos(lineAngle),3.35*Math.sin(lineAngle));
     centre.multiplyScalar(wide*(hanging+.58*stretch)).applyQuaternion(rig.quaternion);
+    // Hold a little space around the landed jumper so wind-dragged
+    // fabric stays in the chase shot. Manual orbit retains full control.
+    const landingTarget=end&&!occupant.loose&&!manualOrbit&&view===0&&director==='off'
+      ?wide*g.unfurl*smoothstep(settle,.2,1.8):0;
+    landingView=damp(landingView,landingTarget,8,dt);
+    const watch=landingView>.001?landingView:0;
+    if(watch){
+      groundFocus.copy(wing.centre);groundFocus.y=0;
+      centre.addScaledVector(groundFocus.applyQuaternion(rig.quaternion),.34*watch);
+    }
     centre.y+=.16;
-    aim.copy(rig.position).add(centre);
+    const subject=occupant.loose?pos:rig.position;
+    aim.copy(subject).add(centre);
     if(view===3&&director==='off'){
       helmet.getWorldPosition(camera.position);
       camera.quaternion.setFromAxisAngle(UP,g.heading+yaw);
@@ -312,7 +382,10 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     framing=damp(framing,1,13,dt);
     offsetYaw=manualOrbit?0:quarter*wide*framing;
     offsetPitch=manualOrbit?0:.32*framing*(1-smoothstep(g.opening,0,.86))*(1-smoothstep(settle,0,1));
-    if(!manualOrbit&&flyer){
+    if(occupant.loose){
+      offsetPitch=0;
+      offsetYaw=manualOrbit?0:.78;
+    }else if(!manualOrbit&&flyer){
       // Stay outside the port wing and below the lower fabric as he rolls off.
       const clear=(1-smoothstep(blendTime,1.08,2.1))*framing;
       offsetPitch-=1.03*clear;offsetYaw-=1.94*clear;
@@ -325,7 +398,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     }
     // Reveal the fore/aft separation at steep pitch without moving the
     // player's manual orbit. Ease the chase view towards a rear quarter.
-    const arc=smoothstep(Math.abs(lineAngle),.13,1.14)*wide*g.fill*(1-smoothstep(settle,0,1));
+    const arc=occupant.loose?0:smoothstep(Math.abs(lineAngle),.13,1.14)*wide*g.fill*(1-smoothstep(settle,0,1));
     arcView=damp(arcView,arc,arc>arcView?3.7:1.55,dt);
     if(!manualOrbit){
       offsetYaw+=.77*arcView*framing;
@@ -334,18 +407,18 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     const preset=view===1?.92:view===2?1.54:view===4?-1.07:view===5?1.18:offsetYaw;
     const angle=follow+yaw+preset;
     const fallDistance=3.75+span*.14*(1-smoothstep(blendTime,.62,2.85));
-    const base=fallDistance+(11.4-fallDistance)*hanging+3.46*stretch+1.32*Math.abs(roll)*hanging;
+    const base=fallDistance+2.55*watch+(11.4-fallDistance)*hanging+3.46*stretch+1.32*Math.abs(roll)*hanging;
     const dist=view===5?base*3*fit:clamp((view===1?2.85:base*(view===4?1.25:1))*Math.exp(range)*fit,1.28,48);
     // Ease around the trailing edge when zooming down from overhead.
     // A hard change in orbit radius here would pop through the canopy.
     const avoid=hanging*smoothstep(dist,2.9,5.4)*(1-smoothstep(dist,7.2,10.6));
-    const pitch=clamp((view===0?.39-.17*hanging+offsetPitch:view===4?.31:.075)+tilt-.044*impulse*wide,-1.35,1.48-1.23*avoid);
+    const pitch=clamp((view===0?.39-.17*hanging+.13*watch+offsetPitch:view===4?.31:.075)+tilt-.044*impulse*wide,-1.35,1.48-1.23*avoid);
     offset.set(Math.sin(angle)*Math.cos(pitch),Math.sin(pitch),Math.cos(angle)*Math.cos(pitch)).multiplyScalar(dist);
     eye.copy(offset).add(centre).lerp(initial,1-blend);
     // Dip under the tail on the way from chase view to the open doors.
-    if(belly||flyer)eye.y-=(belly?6:3.3)*4*blend*(1-blend);
+    if(!occupant.loose&&(belly||flyer))eye.y-=(belly?6:3.3)*4*blend*(1-blend);
     if(eye.lengthSq()<1.4)eye.y=Math.sqrt(1.4-eye.x*eye.x-eye.z*eye.z);
-    eye.add(rig.position);
+    eye.add(subject);
     motion.compose(eye,aim,Math.min(.52,dist*.037),manualOrbit?.24:blend,.05);
     clearSight(eye,aim,terrain,.42);
     camera.position.copy(eye);camera.up.copy(UP);camera.lookAt(aim);
@@ -354,7 +427,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     const target=view===5?clamp(19+range*10,8,36):53+4*(1-hanging)+2.4*impulse*wide;
     lens(camera,view===5||camera.fov<38?target:damp(camera.fov,target,5,dt));
   }
-  return {exit,deploy,reset,update,pos,vel,orbit,zoom,recenter,frame,get active(){return !!state;},
+  return {exit,deploy,reset,update,occupant,pos,vel,orbit,zoom,recenter,frame,get active(){return !!state;},
     setView,get view(){return view;},get focus(){return aim;},
     get radius(){return 1.4+5.4*Math.max(g.lines,g.fill);},
     stats:()=>({state,end,height,span,queued,seat:escape.seatAttached,fallBank:g.fallBank,spin:g.spin,

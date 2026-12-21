@@ -1,3 +1,4 @@
+import {isPlant,plantMaterial,plantPatch,updateUnderstory} from './understory.js';
 import {foliage} from './foliage.js';
 import {createStoneBeds,isStone,stoneGeometry,stoneMaterial} from './stone-beds.js';
 import {grainSite,groundWearAt,assetGroundVersion,groundChanged} from './asset-ground.js';
@@ -123,6 +124,7 @@ function geometry(species,far=false){
 // One reusable patch per type. Local +Y follows the slope, each patch is
 // rooted below the surface and fades by distance in the vertex shader.
 function groundPatch(kind){
+ if(isPlant(kind))return plantPatch(kind);
  if(isStone(kind))return stoneGeometry(kind);
  const pieces=[];
  function part(g,x,y,z,sx,sy,sz){
@@ -136,21 +138,10 @@ function groundPatch(kind){
     const mineral=.68+.24*Math.cos(9*pos.getX(i)+7*pos.getZ(i));
     const wet=light*mineral;
     colors.set([wet*.95,wet,wet*.91],3*i);
-   }else if(kind===7&&y>.5)colors.set([3.8,1.9,.56],3*i);
+   }
    else colors.set([light*(.9+.2*t),light,light*.93],3*i);
   }
   g.setAttribute('color',new THREE.BufferAttribute(colors,3));pieces.push(g);
- }
- // Only emit the outward blade faces; no bases hidden underground.
- function blade(n){
-  const vertices=[];
-  for(let j=0;j<n;j++){
-   const a=2*Math.PI*j/n,b=2*Math.PI*(j+1)/n;
-   vertices.push(Math.sin(a),-.5,Math.cos(a),Math.sin(b),-.5,Math.cos(b),0,.5,0);
-  }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-  g.computeVertexNormals();return g;
  }
  if(kind===8){
   // Rounded submerged erratic and smaller fragments. Keep the bottom
@@ -166,64 +157,12 @@ function groundPatch(kind){
    part(g,x,.13*r,z,r*1.16,r*.78,r*.89);
   }
  }
- if(kind===9){
-  for(let i=0;i<4;i++){
-   const u=[0,-.8,.74,.29][i],v=[0,.18,-.21,.56][i],r=[1,.78,.62,.41][i];
-   const shape=i<2?new THREE.IcosahedronGeometry(1):new THREE.OctahedronGeometry(1);
-   part(shape.rotateY(i*1.72),u,r*.21,v,r*.98,r*.6,r*.78);
-  }
- }
- if(kind===6||kind===7){
-  for(let i=0;i<24;i++){
-   const x=(i%8-3.5)*.49,z=(Math.floor(i/8)-1)*.52+.08*Math.sin(i),h=.67+.14*Math.sin(i*17);
-   part(blade(3),x,h*.44,z,.12,h*1.3,.095);
-   if(kind===7&&i%3===0)part(new THREE.OctahedronGeometry(1),x,h,z,.14,.08,.14);
-  }
- }
  if(kind===4){
   part(new THREE.CylinderGeometry(.025,.092,1.34,4).rotateX(-1.11),-1.11,.41,-.57,1,1,1);
   part(new THREE.CylinderGeometry(.02,.07,.79,4).rotateZ(.72),-1.86,.45,0,1,1,1);
   // Deadwood sits in the same tangent plane as the surrounding undergrowth.
   part(new THREE.CylinderGeometry(.13,.25,5.4,7).rotateZ(Math.PI/2),0,.15,0,1,1,1);
   part(new THREE.CylinderGeometry(.035,.105,1.15,5).rotateX(.9),.67,.43,.42,1,1,1);
- }
- for(let i=0;i<(kind===0?36:kind===3?28:kind>=6||kind===4?0:7);i++){
-  const a=i*2.4,r=Math.sqrt(i)*(kind===0 ? .52 : .68);
-  const x=r*Math.cos(a),z=r*Math.sin(a),s=.78+.24*Math.cos(i*13.8)-r*.14;
-  if(kind===0){
-   // A fan of three tapered, splayed leaves per tussock.
-   const vertices=[];
-   for(let j=0;j<3;j++){
-    const b=a+j*2.39,c=Math.cos(b),v=Math.sin(b);
-    const x0=c*.12,z0=v*.12;
-    const h=.54+.29*Math.sin(i*5+j);
-    vertices.push(x0+v*.085,-.15,z0-c*.085,x0-v*.085,-.15,z0+c*.085,x0*3,h,z0*3,
-     x0-v*.085,-.15,z0+c*.085,x0+v*.085,-.15,z0-c*.085,x0*3,h,z0*3);
-   }
-   const tuft=new THREE.BufferGeometry();
-   tuft.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-   tuft.computeVertexNormals();
-   const n=tuft.attributes.normal;
-   for(let j=0;j<n.count;j++)n.setXYZ(j,n.getX(j)*.53,.85,n.getZ(j)*.53);
-   part(tuft,x,0,z,s,s,s);
-  }else if(kind===3){
-   const stalk=.65+s*.72+.25*Math.sin(i*17);
-   // Pairs of arching reed leaves with a broad base and narrow, bent tips.
-   for(const side of [-1,1]){
-    const blade=new THREE.BufferGeometry();
-    blade.setAttribute('position',new THREE.Float32BufferAttribute([
-      -.06,-.12,0,.06,-.12,0,-.045,.56,.05,.045,.56,.05,.06,.95,.31
-    ],3));
-    blade.setIndex([0,1,2,2,1,3,2,3,4,2,1,0,3,1,2,4,3,2]);
-    blade.setAttribute('normal',new THREE.Float32BufferAttribute([
-      0,.72,.69,0,.72,.69,0,.82,.57,0,.82,.57,0,1,0
-    ],3));
-    blade.rotateY(a+side*1.52);
-    part(blade,x*.78,0,z*.78,1,stalk*(side<0?.69:1),1);
-   }
-  }else{
-   part(new THREE.IcosahedronGeometry(1,0),x,s*.39,z,s*1.14,s*.95,s);
-  }
  }
  const merged=mergeGeometries(pieces);
  for(const p of pieces)p.dispose();
@@ -251,20 +190,20 @@ export function createForest(scene,renderer){
  const crowns=foliage();
  const patches=[0,1,2,3,4,5,6,7,8,9,10].map(groundPatch);
  const beds=createStoneBeds(renderer),granite=stoneMaterial();
- const palette=[[0x51672d,0xb69e52],[0x3e562e,0x768343],[0x655f54,0x968e78],
-   [0x6a6d2d,0xc0a354],[0x554330,0x8c785a],[0x555861,0xabadb1],[0xad9443,0xe9c579],[0x97a353,0x849144],
-   [0x766c54,0xad9d80],[0x3f502c,0x84864a],[0x656259,0x948e80]]
+ const palette=[[0x697f38,0xc0ad66],[0x516934,0x94a457],[0x655f54,0x968e78],
+   [0x6a6d2d,0xc0a354],[0x554330,0x8c785a],[0x555861,0xabadb1],[0xad9443,0xe9c579],[0x96a657,0x77873d],
+   [0x766c54,0xad9d80],[0x50602e,0x99a354],[0x656259,0x948e80]]
    .map(pair=>pair.map(c=>new THREE.Color(c)));
  const crop=k=>k===6||k===7;
- patches.forEach((g,k)=>g.setAttribute('bend',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(k>=9?-1:crop(k)?2:[0,3].includes(k)?1:0),1)));
+ const plants=patches.map((_,k)=>isPlant(k)?plantMaterial(k):null);
+ patches.forEach((g,k)=>{
+  if(isStone(k))g.setAttribute('bend',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(k===10?-1:0),1));
+ });
  const groundMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
  groundMat.onBeforeCompile=shader=>{
-  Object.assign(shader.uniforms,ATMO,{breeze:crowns.wind});
-  shader.vertexShader='uniform vec3 breeze; attribute float bend;\n'+shader.vertexShader;
+  Object.assign(shader.uniforms,ATMO);
   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-    float patchRange=length((modelViewMatrix*instanceMatrix[3]).xyz);
-    transformed.xz+=max(0.,bend)*breeze.xy*.15*max(0.,position.y)*sin(breeze.z*2.7+dot(instanceMatrix[3].xz,vec2(.14,.125))+position.x*.61);
-    transformed*=1.-(bend<0.?smoothstep(475.,810.,patchRange):smoothstep(185.,420.,patchRange*(bend>1.5?1.72:1.)));`);
+    transformed*=1.-smoothstep(185.,420.,length((modelViewMatrix*instanceMatrix[3]).xyz));`);
  };
  const worker=off?null:new Worker(new URL('./forest-worker.js',import.meta.url),{type:'module'});
  let focus=new THREE.Vector3(),loaded=0,failed=0,disposed=false;
@@ -278,7 +217,7 @@ export function createForest(scene,renderer){
    for(let i=0;i<points.length;i+=9)if(points[i+6]===kind)count++;
    if(!count)continue;
    const stone=isStone(kind);
-   const mesh=new THREE.InstancedMesh(patches[kind],stone?granite:groundMat,count);
+   const mesh=new THREE.InstancedMesh(patches[kind],stone?granite:plants[kind]??groundMat,count);
    let n=0;
    for(let i=0;i<points.length;i+=9){
     if(points[i+6]!==kind)continue;
@@ -497,7 +436,7 @@ export function createForest(scene,renderer){
   for(const g of [group,group.userData.cover,group.userData.mid,group.userData.leaves,group.userData.blend])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
  }
  function update(pos,time=0,wind){
-  crowns.update(time,wind);
+  crowns.update(time,wind);updateUnderstory(crowns.wind.value);
   if(off||disposed)return;focus.copy(pos);streaming.update(pos);flushWoodland(renderer);
   if(groundVersion!==assetGroundVersion){
    // A late road should never remove the whole resident forest. Swap only
@@ -532,6 +471,6 @@ export function createForest(scene,renderer){
   for(const c of candidates){if(pending.size+queue.length>=3||chunks.size+pending.size+queue.length>=MAX_CHUNKS)break;pending.add(c.key);worker.postMessage(c);}
  }
  function stats(){return {coverage:woodlandStats(),off,ready:streaming?.ready??false,fading:streaming?.fading??0,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
- function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();streaming?.dispose();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();light.dispose();shadow.dispose();groundMat.dispose();granite.dispose();beds.dispose();crowns.dispose();}
+ function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();streaming?.dispose();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();light.dispose();shadow.dispose();groundMat.dispose();for(const m of plants)m?.dispose();granite.dispose();beds.dispose();crowns.dispose();}
  return {update,stats,dispose,fell,resetDamage,advanceDamage,get felled(){return fallen.size;}};
 }

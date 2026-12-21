@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {makeFlightSuit} from './flight-suit.js';
 import {assembly,paint,rings} from './aircraft-art.js';
 const {smoothstep,clamp}=T.MathUtils;
 const down=new T.Vector3(0,-1,0);
@@ -11,37 +12,18 @@ export function makeJumper(rig){
   const harness=part(rig,'Pilot'),body=part(harness,'Flight suit'),head=part(body,'Helmet',0,.57,-.036);
   const gold=paint(0xf87a23,.03,.73),ink=paint(0x304058,.02,.78),slate=paint(0x536378,.06,.74);
   const web=paint(0x13181e,.04,.69),trim=paint(0xf5ebd3,.1,.56),steel=paint(0x888e91,.82,.22);
-  const visor=paint(0x39657c,.71,.084),shell=paint(0xf9edcf,.29,.25),sole=paint(0x141619,.01,.9);
-  // A shared textile swatch keeps the jumpsuit matte at a distance.
-  const swatch=document.createElement('canvas');swatch.width=swatch.height=128;
-  const ctx=swatch.getContext('2d'),image=ctx.createImageData(128,128);
-  for(let i=0;i<128*128;i++){
-    const x=i%128,y=i>>7;
-    const v=235+9*Math.sin((x+y)*Math.PI/2)+6*Math.cos((y-x)*Math.PI/4)+5*Math.sin(i*53);
-    image.data.set([v,v,v,255],i*4);
-  }
-  ctx.putImageData(image,0,0);
-  const weave=new T.CanvasTexture(swatch);
-  weave.wrapS=weave.wrapT=T.RepeatWrapping;weave.repeat.set(3,2);
-  for(const mat of [ink,gold,slate]){mat.map=mat.bumpMap=weave;mat.bumpScale=.0008;}
-  // Cross sections follow the shoulders, tapered waist, seat and fabric cuffs.
-  function suit(node,m,rows,wrinkles=0){
-    // Sample extra sections only around soft panels. Diagonal creases
-    // fade into the seam at each end, so the cuffs stay closed.
-    const profile=[];
-    for(let i=1;i<rows.length;i++){
-      const lo=rows[i-1],hi=rows[i];
-      const steps=wrinkles ? Math.ceil((hi[0]-lo[0])/.013) : 1;
-      for(let j=0;j<steps;j++)profile.push([0,1,2,3].map(k=>T.MathUtils.lerp(lo[k]||0,hi[k]||0,j/steps)));
-    }
-    profile.push(rows[rows.length-1]);
-    return mesh(node,rings(profile,28,([y,w,d,z=0],a)=>{
-      const phase=117*y+2.8*Math.sin(a+.7)+Math.cos(a*3+9*y)+node.position.x*24;
-      const soft=wrinkles*Math.sin(Math.PI*(y-rows[0][0])/(profile[profile.length-1][0]-rows[0][0]));
-      const fold=1+.016*Math.cos(8*a+y*34)+.009*Math.sin(13*a-y*52)
-        +soft*(.041*Math.sin(phase)+.022*Math.cos(1.7*phase+3*a)+.025*Math.cos(5*a+11*y));
-      return [fold*w*Math.cos(a),y,z+fold*d*Math.sin(a)];
+  const visor=paint(0x242b33,.94,.115),shell=paint(0xf9edcf,.29,.25),sole=paint(0x141619,.01,.9);
+  // Fixed cuffs, equipment and straps, batched by material.
+  function suit(node,m,rows){
+    return mesh(node,rings(rows,28,([y,w,d,z=0],a)=>{
+      const r=1+.016*Math.cos(8*a+y*34)+.009*Math.sin(13*a-y*52);
+      return [r*w*Math.cos(a),y,z+r*d*Math.sin(a)];
     },true),m);
+  }
+  // Pads, seams and glove fingers use continuous rounded bends.
+  function cord(node,material,points,r,n=10){
+    const path=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)));
+    return mesh(node,new T.TubeGeometry(path,n,r,7,false),material);
   }
   // Flat woven strips with a small thickness, batched into the parent.
   function ribbon(node,m,start,end,width,depth=.006){
@@ -50,36 +32,157 @@ export function makeJumper(rig){
     band.position.lerpVectors(p,q,.5);
     band.rotation.set(Math.atan2(delta.z,Math.hypot(delta.x,delta.y)),0,Math.atan2(-delta.x,delta.y),'ZXY');
   }
-  suit(body,ink,[[-.158,.02,.02],[-.125,.152,.094],[-.053,.188,.132],[.05,.159,.124],
-    [.109,.166,.115],[.15,.158,.121],[.243,.183,.129],[.347,.21,.139,-.016],
-    [.398,.207,.122,-.012],[.438,.166,.094],[.467,.08,.082],[.47,.012,.014]],.65);
+  const fabric=paint(0xffffff,.005,.87);
   suit(body,web,[[.419,.106,.106],[.493,.09,.092],[.575,.076,.078]]);
   suit(body,gold,[[.406,.137,.107],[.449,.145,.116],[.474,.096,.088]]);
-  // Low-cut rear rim, moulded shell and inset vent surround.
-  sphere(head,web,0,.033,0,.133,.146,.143);
-  suit(head,shell,[[-.033,.115,.118,.008],[-.008,.134,.139,.009],[.055,.141,.15,.008],
-    [.104,.135,.14,.006],[.15,.117,.124],[.188,.081,.09],[.206,.045,.054],[.213,.004,.004]]);
-  suit(head,ink,[[-.048,.107,.112,.009],[-.036,.12,.124,.009],[-.023,.124,.128,.01]]);
-  for(const s of [-1,1]){
-    const line=[[.011,.149],[.056,.16],[.104,.149],[.15,.127],[.188,.091],[.207,.052],[.214,0],[.206,-.055],[.188,-.092],[.149,-.126]];
-    for(let i=1;i<line.length;i++)ribbon(head,s<0?gold:ink,[s*.011,...line[i-1]],[s*.011,...line[i]],.018);
-    for(let i=0;i<3;i++)box(head,web,s*(.033+.013*i),.016,.148-i*.005,.008,.022,.005).rotation.y=s*.34;
+  // Open face shell. The side panels wrap around the ears, leaving a
+  // continuous opening from the brow down to the chin strap.
+  const helmetRows=[
+    [-.061,.107,.099,.022,1.30],[-.029,.132,.135,.009,1.12],
+    [.037,.144,.151,0,1.06],[.088,.142,.156,0,.98],
+    [.115,.136,.152,0,.84],[.127,.128,.145,.001,.63],
+    [.133,.124,.141,.003,.36],[.136,.122,.138,.004,0],
+    [.153,.114,.125,.005,0],[.178,.091,.102,.008,0],
+    [.197,.063,.071,.008,0],[.209,.033,.038,.006,0],[.213,.001,.001,0,0]];
+  function shellPart(rows,material,inset){
+    const geometry=rings(rows,48,([y,w,d,z,gap],angle)=>{
+      const a=angle*(1-gap/Math.PI)+gap;
+      return [(w-inset)*Math.sin(a),y,z-(d-inset)*Math.cos(a)];
+    },true);
+    // The edges of the opening must not share normals across the gap.
+    geometry.computeVertexNormals();
+    material.side=T.DoubleSide;
+    mesh(head,geometry,material);
+    return geometry;
   }
-  box(head,ink,0,.055,.16,.086,.035,.005);
-  box(head,trim,0,.055,.164,.065,.009,.003);
-  sphere(head,web,0,.032,-.062,.147,.112,.14);
-  sphere(head,visor,0,.035,-.069,.145,.099,.141);
-  visor.roughness=.12;visor.metalness=.8;
-  sphere(head,ink,0,-.049,-.08,.12,.064,.109);
-  for(let i=-1;i<=1;i++)box(head,web,i*.018,-.047,-.189,.012,.032,.006);
+  const outer=shellPart(helmetRows,shell,0);
+  // Paint directly on the shell. The crown stripe and rear trim follow the
+  // same continuous normals as the helmet, even at grazing angles.
+  const shellPos=outer.attributes.position;
+  const helmetPaint=new Float32Array(shellPos.count*3);
+  const white=new T.Color(1,1,1),navy=new T.Color(0x24374a);
+  for(let i=0;i<shellPos.count;i++){
+    const y=shellPos.getY(i);
+    (y<-.032?navy:white).toArray(helmetPaint,3*i);
+  }
+  outer.setAttribute('color',new T.BufferAttribute(helmetPaint,3));
+  shell.vertexColors=true;
+  const compileShell=shell.onBeforeCompile;
+  shell.onBeforeCompile=function(shader,renderer){
+    compileShell.call(this,shader,renderer);
+    shader.vertexShader='varying vec3 vShell;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvShell=position;');
+    shader.fragmentShader='varying vec3 vShell;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      float x=abs(vShell.x),w=max(.0002,fwidth(vShell.x)*.6);
+      float band=(1.-smoothstep(.021-w,.021+w,x))*smoothstep(.001-w,.001+w,x);
+      band*=smoothstep(.018,.021,vShell.y);
+      vec3 stripe=mix(vec3(.84,.186,.018),vec3(.017,.041,.092),step(0.,vShell.x));
+      diffuseColor.rgb=mix(diffuseColor.rgb,stripe,band);
+    `);
+  };
+  shell.customProgramCacheKey=()=>'pilot-shell-livery';
+  shellPart(helmetRows.map(([y,w,d,z,gap])=>[y-.009,w,d,z,Math.max(0,gap-.12)]),web,.009);
   for(const s of [-1,1]){
-    rod(head,ink,[s*.125,.089,-.091],[s*.14,.048,-.037],.009);
-    rod(head,gold,[s*.126,.084,.067],[s*.083,.051,.132],.006);
-    rod(head,slate,[s*.058,.186,-.014],[s*.064,.171,.083],.009);
+    // Edge welt, ear seals, hinge bolts and swept reflective chevrons.
+    const edge=helmetRows.slice(0,8).map(([y,w,d,z,gap])=>[
+      s*w*Math.sin(gap),y,z-d*Math.cos(gap)]);
+    arc(web,edge,.004,20);
+    const rim=[];
+    for(let i=0;i<=18;i++){
+      const a=1.30+(Math.PI-1.30)*i/18;
+      rim.push([s*.107*Math.sin(a),-.061,.022-.099*Math.cos(a)]);
+    }
+    arc(web,rim,.006,24);
+    sphere(head,web,s*.139,.033,-.016,.016,.047,.051);
+    sphere(head,steel,s*.157,.032,-.02,.006,.014,.014);
+    sphere(head,web,s*.162,.032,-.02,.003,.006,.006);
+    arc(gold,[[s*.127,.085,.072],[s*.115,.078,.099],[s*.094,.071,.121],[s*.071,.063,.138]],.004);
+    for(let i=0;i<3;i++){
+      const a=.27+i*.107;
+      box(head,web,s*.141*Math.sin(a),.018,.15*Math.cos(a),.008,.021,.005).rotation.y=s*a;
+    }
+  }
+  // Rounded identification plate with inset tape and twin fasteners.
+  box(head,web,0,.056,.155,.091,.033,.011);
+  box(head,slate,0,.056,.161,.078,.023,.003);
+  box(head,trim,0,.056,.163,.052,.008,.002);
+  for(const s of [-1,1])sphere(head,steel,s*.033,.056,.164,.003,.003,.002);
+  // Insulating hood underneath the face seal. All fittings up to the
+  // oxygen connector share the live head pivot, including in freefall.
+  function profile(mat,rows){
+    mesh(head,rings(rows,32,([y,w,d,z],a)=>[w*Math.sin(a),y,z-d*Math.cos(a)],true),mat);
+  }
+  profile(web,[[-.096,0,0,-.064],[-.091,.028,.027,-.064],[-.077,.072,.062,-.045],
+    [-.038,.098,.09,-.028],[.018,.113,.113,-.022],[.077,.12,.124,-.012],
+    [.122,.112,.128,-.006],[.144,.079,.089,0]]);
+  function arc(mat,points,r,n=12){
+    cord(head,mat,points,r,n);
+  }
+
+  // The sky probe extends the bright horizon below the ground. Attenuate
+  // downward reflections so the black mirror reads against the terrain.
+  const compileVisor=visor.onBeforeCompile;
+  visor.onBeforeCompile=function(shader,renderer){
+    compileVisor.call(this,shader,renderer);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_maps>',`
+      #include <lights_fragment_maps>
+      #ifdef USE_ENVMAP
+        vec3 mirrorRay=inverseTransformDirection(reflect(-geometryViewDir,normal),viewMatrix);
+        radiance*=mix(.095,1.55,smoothstep(-.075,.055,mirrorRay.y));
+      #endif`);
+  };
+  visor.customProgramCacheKey=()=>'pilot-black-mirror';
+  const lensPoint=(u,t)=>{
+    const a=1.47*u;
+    const bottom=-.006+.031*u*u+.035*Math.exp(-u*u*45);
+    const top=.136-.022*u*u-.028*u**8;
+    const dome=4*t*(1-t);
+    return [(.148+.005*dome)*Math.sin(a),T.MathUtils.lerp(bottom,top,t),
+      -.012-(.164-.031*t+.021*dome)*Math.cos(a)];
+  };
+  const lens=new T.PlaneGeometry(1,1,56,18),verts=lens.attributes.position;
+  // Reverse U to face the exterior (-Z).
+  for(let i=0;i<verts.count;i++)verts.setXYZ(i,...lensPoint(-2*verts.getX(i),verts.getY(i)+.5));
+  lens.computeVertexNormals();
+  mesh(head,lens,visor).name='Mirror visor';
+  for(const t of [0,1])arc(web,Array.from({length:41},(_,i)=>lensPoint(i/20-1,t)),t?.006:.004,48);
+
+  const rubber=paint(0x343e3b,.06,.65),guard=paint(0x59645f,.23,.47);
+  profile(rubber,[[-.1,0,0,-.114],[-.096,.027,.035,-.114],[-.087,.056,.06,-.105],
+    [-.066,.077,.071,-.107],[-.035,.089,.073,-.115],[-.012,.084,.066,-.124],
+    [.002,.067,.048,-.141],[.018,.037,.031,-.155],[.04,.014,.016,-.161],[.045,0,0,-.161]]);
+  profile(guard,[[-.086,.034,.02,-.158],[-.075,.056,.031,-.151],
+    [-.052,.07,.041,-.15],[-.029,.073,.043,-.153],[-.012,.064,.038,-.16],
+    [.002,.038,.026,-.169],[.025,.016,.014,-.174],[.032,.006,.008,-.175],[.034,0,0,-.173]]);
+  // Regulator, recessed grille and locking ring.
+  function collar(parent,mat,x,y,z,r,length){
+    mesh(parent,new T.CylinderGeometry(r,r,length,24),mat,x,y,z).rotateX(Math.PI/2);
+  }
+  collar(head,web,0,-.033,-.193,.032,.018);
+  collar(head,steel,0,-.033,-.203,.027,.005);
+  collar(head,rubber,0,-.033,-.207,.024,.005);
+  for(let i=-2;i<=2;i++)
+    box(head,web,0,-.033+i*.007,-.21,.036-.003*i*i,.004,.002);
+  for(const s of [-1,1]){
+    arc(web,[lensPoint(s,0),lensPoint(s,.5),lensPoint(s,1)],.006);
+    rod(head,ink,[s*.115,.089,-.072],[s*.137,.048,-.037],.009);
     sphere(head,slate,s*.135,.031,-.018,.017,.041,.045);
-    sphere(head,steel,s*.15,.031,-.021,.008,.023,.022);
-    rod(head,web,[s*.116,.089,-.094],[s*.105,-.039,-.118],.011);
+    sphere(head,slate,s*.151,.031,-.021,.008,.027,.027);
+    // Paired bayonet straps meet the helmet below each visor pivot.
+    for(const y of [-.018,-.058]){
+      arc(web,[[s*.055,y,-.169],[s*.091,y,-.118],[s*.119,-.012,-.066]],.009);
+    }
+    box(head,steel,s*.119,-.011,-.069,.016,.029,.047).rotation.y=-s*.56;
+    box(head,web,s*.127,-.01,-.066,.014,.018,.034).rotation.y=-s*.56;
+    sphere(head,steel,s*.061,-.036,-.176,.007,.007,.006);
   }
+  const socket=new T.Vector3(.012,-.101,-.198);
+  rod(head,rubber,[0,-.062,-.162],socket.toArray(),.025);
+  rod(head,steel,[.008,-.087,-.185],[.01,-.093,-.191],.026);
+  collar(body,web,.118,.217,-.169,.031,.034);
+  collar(body,steel,.118,.217,-.188,.026,.008);
+  collar(body,rubber,.118,.217,-.197,.022,.012);
   // Two contoured pack flaps, webbing, routing loops and hardware.
   const pack=part(body,'Container',0,.224,.117);
   suit(pack,web,[[-.215,.107,.04],[-.182,.159,.082],[.174,.161,.079],[.222,.12,.041]]);
@@ -131,59 +234,71 @@ export function makeJumper(rig){
   for(const sign of [-1,1]){
     const s=sign;
     const arm=part(body,'Sleeve',s*.202,.366,0);
-    suit(arm,gold,[[-.305,.058,.06],[-.26,.072,.077],[-.238,.066,.071],[-.215,.076,.08],
-      [-.184,.071,.074],[-.106,.078,.085],[-.045,.084,.092],[.011,.079,.084],
-      [.046,.057,.063],[.069,.017,.024],[.07,.002,.003]],1.15);
-    suit(arm,ink,[[-.162,.08,.085],[-.14,.083,.086]]);
-    suit(arm,trim,[[-.151,.083,.088],[-.142,.084,.089]]);
-    box(arm,ink,s*.073,-.075,.012,.017,.081,.105).rotation.z=-s*.065;
-    for(let j=0;j<3;j++)box(arm,j===1?gold:trim,s*.084,-.057-j*.014,.015,.006,.009,.07);
-    ribbon(arm,ink,[-s*.051,.023,.069],[s*.018,-.13,.088],.016);
-    ribbon(arm,slate,[s*.018,-.13,.088],[s*.027,-.258,.071],.013);
+    suit(arm,ink,[[-.164,.077,.083],[-.137,.08,.086]]);
+    suit(arm,trim,[[-.155,.079,.086],[-.148,.081,.087]]);
+    // Sewn sleeve patch curved around the deltoid.
+    function badge(m,top,bottom,half,depth){
+      const shape=new T.PlaneGeometry(1,1,10,3),pos=shape.attributes.position;
+      for(let i=0;i<pos.count;i++){
+        const a=pos.getX(i)*half*2;
+        const y=T.MathUtils.lerp(bottom,top,pos.getY(i)+.5);
+        const w=.077+.115*(y+.115)+depth,d=.083+.074*(y+.115)+depth;
+        pos.setXYZ(i,s*w*Math.cos(a),y,-s*d*Math.sin(a));
+      }
+      shape.computeVertexNormals();mesh(arm,shape,m);
+    }
+    badge(ink,-.027,-.121,.64,.003);
+    for(let j=0;j<3;j++)badge(j===1?gold:trim,-.047-j*.016,-.055-j*.016,.43,.005);
     const fore=part(arm,'Forearm',0,-.293,0);
-    sphere(fore,ink,0,0,0,.064,.07,.07);
-    suit(fore,ink,[[-.243,.047,.045],[-.216,.056,.056],[-.196,.051,.056],
-      [-.132,.065,.067],[-.097,.072,.071],[-.058,.073,.072],[.005,.06,.06]],1.15);
-    sphere(fore,slate,0,-.021,.055,.057,.078,.027);
-    suit(fore,gold,[[-.217,.059,.059],[-.183,.058,.06]]);
+    // Elbow shell with a raised binding and ribbed centre.
+    sphere(fore,web,0,-.021,.051,.056,.076,.027);
+    sphere(fore,slate,0,-.021,.059,.051,.071,.024);
+    for(let k=-2;k<=2;k++){
+      const y=-.021+k*.019,z=.083-k*k*.00093;
+      cord(fore,ink,[[-.033,y+.006,z-.007],[0,y,z],[.033,y+.006,z-.007]],.0026,6);
+    }
+    suit(fore,gold,[[-.216,.054,.054],[-.187,.056,.058]]);
+    suit(fore,web,[[-.244,.047,.048],[-.235,.055,.054],[-.219,.053,.054],[-.212,.049,.05]]);
+    box(fore,ink,0,-.226,.052,.061,.021,.008);
+    box(fore,trim,0,-.226,.057,.032,.004,.002);
     if(s<0){
-      box(fore,web,-.012,-.14,-.066,.099,.09,.036);
-      sphere(fore,trim,-.012,-.14,-.089,.04,.04,.009);
-      rod(fore,web,[-.012,-.14,-.1],[.005,-.121,-.1],.004);
+      suit(fore,web,[[-.167,.061,.064],[-.129,.065,.071]]);
+      collar(fore,web,0,-.146,-.066,.046,.026);
+      collar(fore,steel,0,-.146,-.08,.042,.005);
+      collar(fore,trim,0,-.146,-.084,.038,.004);
+      for(let i=0;i<12;i++){
+        const a=i*Math.PI/6;
+        box(fore,i<3?gold:web,.031*Math.sin(a),-.146+.031*Math.cos(a),-.087,.002,.008,.002).rotation.z=-a;
+      }
+      rod(fore,web,[0,-.146,-.089],[.021,-.127,-.089],.0025);
     }
-    suit(fore,web,[[-.265,.051,.05],[-.242,.057,.053],[-.224,.052,.049]]);
-    sphere(fore,web,0,-.283,-.014,.051,.061,.044);
-    for(let j=0;j<4;j++){
-      const x=s*(j-1.5)*.021;
-      rod(fore,web,[x,-.307,-.031],[x,-.351+Math.abs(j-1)*.006,-.011],.012);
-      sphere(fore,slate,x,-.304,.019,.009,.017,.007);
-    }
-    sphere(fore,ink,-s*.039,-.287,-.045,.027,.049,.023);
+    // A cupped palm and curled fingers surround the actual control grip.
+    // Preserve the wrist target for the seated and ragdoll arm solvers.
     const hand=part(fore,'Toggle',0,-.302,-.014);
+    sphere(hand,ink,0,.036,.045,.04,.027,.009);
+    for(let j=0;j<4;j++){
+      const x=s*(j-1.5)*.0215,h=.027-.0028*Math.abs(j-1),r=.0109-.0006*Math.abs(j-1);
+      cord(hand,web,[[x,.019,.027],[x,-.004,.025],[x,-h,.016],[x,-h,-.009],[x,-.009,-.026],[x,.01,-.023]],r,12);
+      sphere(hand,web,x,.01,-.023,r,r,r);
+      sphere(hand,slate,x,-.003,.033,r*.82,.013,.004);
+      rod(hand,ink,[x-.006,-h+.006,.021],[x+.006,-h+.006,.021],.003);
+    }
+    cord(hand,web,[[-s*.033,.047,.004],[-s*.046,.021,-.017],[-s*.034,.001,-.034],[-s*.011,-.008,-.034]],.015);
+    sphere(hand,ink,-s*.012,-.008,-.034,.015,.013,.014);
     const thigh=part(body,'Thigh',s*.096,-.085,.004);
-    sphere(thigh,ink,0,0,0,.105,.116,.111);
-    suit(thigh,ink,[[-.412,.071,.085],[-.357,.081,.088],[-.33,.086,.093],[-.30,.078,.094],
-      [-.235,.097,.097],[-.138,.102,.107],[-.077,.105,.111],[.013,.09,.103]],1.06);
     suit(thigh,web,[[-.134,.109,.114],[-.08,.111,.117]]);
     box(thigh,steel,s*.106,-.106,0,.014,.046,.057);
-    box(thigh,slate,s*.089,-.219,0,.025,.113,.139);
-    box(thigh,web,s*.103,-.187,0,.013,.041,.14);
-    box(thigh,slate,s*.065,-.223,.075,.069,.105,.028).rotation.y=s*.51;
-    box(thigh,web,s*.065,-.186,.087,.078,.032,.017).rotation.y=s*.51;
-    box(thigh,steel,s*.068,-.193,.096,.012,.016,.009);
+    box(thigh,steel,s*.12,-.191,0,.005,.013,.022);
+    box(thigh,web,s*.12,-.178,0,.005,.023,.016);
     ribbon(thigh,slate,[s*.089,-.085,.075],[s*.015,-.149,.11],.036);
     ribbon(thigh,web,[s*.085,-.085,.081],[s*.009,-.149,.117],.023);
-    rod(thigh,gold,[s*.087,-.161,.057],[s*.076,-.355,.042],.009);
+    cord(thigh,gold,[[s*.064,-.174,.087],[s*.067,-.23,.081],[s*.059,-.293,.073],[s*.05,-.332,.073]],.004);
     const shin=part(thigh,'Shin',0,-.401,0);
     sphere(shin,slate,0,0,-.023,.081,.104,.073);
     sphere(shin,web,0,-.02,-.056,.073,.08,.049);
-    rod(shin,slate,[s*.073,-.066,.028],[s*.058,-.219,.04],.011);
-    suit(shin,ink,[[-.367,.051,.061],[-.291,.057,.068],[-.273,.062,.07],
-      [-.246,.056,.066],[-.158,.078,.088,.016],[-.083,.076,.083],[0,.074,.078]],1.2);
     suit(shin,slate,[[-.278,.062,.071],[-.241,.065,.075],[-.216,.072,.082]]);
     suit(shin,gold,[[-.245,.067,.076],[-.222,.073,.083]]);
     suit(shin,web,[[-.085,.081,.09],[-.056,.081,.087]]);
-    ribbon(shin,slate,[s*.044,-.1,.08],[s*.032,-.215,.077],.022);
     const shoe=part(shin,'Boot',0,-.359,0);
     sphere(shoe,web,0,-.019,-.041,.071,.083,.127);
     sphere(shoe,slate,0,-.058,-.118,.073,.046,.095);
@@ -196,18 +311,116 @@ export function makeJumper(rig){
     for(let i=0;i<5;i++)box(shoe,web,0,-.114,-.172+.05*i,.115,.016,.018);
     const link=part(body,'Shoulder strap',s*.148,.43,-.033);
     const riser=new T.Vector3(),grip=new T.Vector3();
-    const tape=mesh(rig,new T.BoxGeometry(.035,1,.014),web);
-    const toggle=mesh(rig,new T.BoxGeometry(.018,1,.014),gold);
-    sides.push({sign,arm,fore,thigh,shin,shoe,hand,link,riser,grip,tape,toggle});
+    // Front and rear webbing terminate in separate soft links. Keep the
+    // whole assembly under one visibility switch for a hard landing.
+    const tape=part(rig,'Split risers'),toggle=part(rig,'Steering toggle');
+    const straps=[],ends=[new T.Vector3(),new T.Vector3()];
+    for(const d of [-1,1]){
+      const strap=part(tape,d<0?'Front riser':'Rear riser');
+      box(strap,web,0,0,0,.039,1,.009);
+      for(const x of [-.015,.015])box(strap,slate,x,0,0,.002,1,.01);
+      const eyelet=part(tape,'Riser link');
+      box(eyelet,ink,0,-.041,0,.044,.067,.017);
+      for(const z of [-.01,.01]){
+        for(const y of [-.065,-.057,-.027])box(eyelet,slate,0,y,z,.035,.002,.002);
+        box(eyelet,web,0,-.017,z,.04,.009,.002);
+      }
+      mesh(eyelet,new T.TorusGeometry(.016,.0042,6,16),steel);
+      straps.push({strap,eyelet});
+    }
+    const handle=part(toggle,'Brake loop');
+    const guideRing=part(tape,'Brake keeper');
+    mesh(guideRing,new T.TorusGeometry(.015,.0038,8,18),steel);
+    box(guideRing,web,-s*.019,0,0,.015,.012,.017);
+    for(const d of [-1,1]){
+      ribbon(handle,gold,[d*.057,0,0],[d*.015,.069,0],.017,.012);
+      rod(handle,ink,[d*.046,0,0],[d*.064,0,0],.014);
+    }
+    box(handle,gold,0,.069,0,.043,.019,.014);
+    rod(handle,gold,[-.059,0,0],[.059,0,0],.014);
+    mesh(handle,new T.TorusGeometry(.009,.0028,6,12),steel,0,.077,0);
+    sides.push({sign,arm,fore,thigh,shin,shoe,hand,link,riser,grip,tape,toggle,straps,ends,handle,
+      guideRing,brakeGuide:new T.Vector3(),brakeEye:new T.Vector3()});
+  }
+  // One generated grayscale atlas, unpacked once so mipmaps and mirrored
+  // repeats never sample the adjacent material. Keep the livery as tint.
+  if(typeof Image!=='undefined'){
+    new T.ImageLoader().load(new URL('../assets/pilot-materials.png',import.meta.url).href,image=>{
+      const w=image.width/2,h=image.height/2;
+      const bind=(tile,materials,x,y,depth,contrast)=>{
+        const cv=document.createElement('canvas');cv.width=cv.height=512;
+        const ctx=cv.getContext('2d');
+        ctx.drawImage(image,(tile%2)*w+5,(tile>>1)*h+5,w-10,h-10,0,0,512,512);
+        const pixels=ctx.getImageData(0,0,512,512),d=pixels.data;
+        let mean=0;
+        for(let i=0;i<d.length;i+=4)mean+=d[i];
+        mean/=d.length/4;
+        for(let i=0;i<d.length;i+=4)d[i]=d[i+1]=d[i+2]=220+(d[i]-mean)*contrast;
+        ctx.putImageData(pixels,0,0);
+        const tex=new T.CanvasTexture(cv);
+        tex.wrapS=tex.wrapT=T.MirroredRepeatWrapping;
+        tex.repeat.set(x,y);tex.anisotropy=4;
+        for(const m of materials){
+          m.map=m.bumpMap=tex;m.bumpScale=depth;
+          m.color.multiplyScalar(255/220);m.needsUpdate=true;
+        }
+      };
+      bind(0,[ink,gold,slate,fabric],2,1,.011,2.1);
+      bind(1,[web,trim],1,3,.006,1.05);
+      bind(2,[shell],2,1,.003,1.9);
+      bind(3,[sole,rubber,guard],2,2,.005,1.1);
+    });
   }
   finish();
+  const {fitSuit,showLegs}=makeFlightSuit(body,sides,fabric);
+  // One flexible, ribbed tube. The curve is solved in torso coordinates
+  // and drawn in helmet space so the cockpit hides the whole assembly.
+  const steps=80,slices=10;
+  const hoseGeo=new T.PlaneGeometry(1,1,slices,steps);
+  const hp=hoseGeo.attributes.position,hn=hoseGeo.attributes.normal;
+  hp.setUsage(T.DynamicDrawUsage);hn.setUsage(T.DynamicDrawUsage);
+  const hose=mesh(head,hoseGeo,rubber);
+  hose.name='Oxygen hose';
+  hoseGeo.boundingSphere=new T.Sphere(new T.Vector3(),.68);
+  const hosePath=new T.CubicBezierCurve3();
+  const {v0:port,v1:exit,v2:bend,v3:plug}=hosePath;
+  plug.set(.118,.217,-.201);
+  bend.set(.136,.194,-.344);
+  const centre=new T.Vector3(),along=new T.Vector3(),across=new T.Vector3();
+  const radial=new T.Vector3(),axis=new T.Vector3(),qInv=new T.Quaternion();
+  const circle=Array.from({length:slices+1},(_,j)=>[Math.cos(j*2*Math.PI/slices),-Math.sin(j*2*Math.PI/slices)]);
+  function fitHose(){
+    if(!head.visible||!harness.visible)return;
+    qInv.copy(head.quaternion).invert();
+    port.copy(socket).applyQuaternion(head.quaternion).add(head.position);
+    exit.set(.035,-.085,-.081).applyQuaternion(head.quaternion).add(port);
+    exit.z=Math.min(exit.z,-.29);
+    across.set(1,0,0);
+    for(let i=0;i<=steps;i++){
+      const t=i/steps,u=1-t;
+      hosePath.getPoint(t,centre).sub(head.position).applyQuaternion(qInv);
+      along.copy(port).multiplyScalar(-u*u).addScaledVector(exit,u*u-2*t*u)
+        .addScaledVector(bend,2*t*u-t*t).addScaledVector(plug,t*t).applyQuaternion(qInv).normalize();
+      axis.crossVectors(along,across).normalize();
+      across.crossVectors(axis,along);
+      const r=.0175+.002*Math.cos(i*Math.PI/2);
+      for(let j=0;j<=slices;j++){
+        const k=i*(slices+1)+j;
+        radial.copy(across).multiplyScalar(circle[j][0]).addScaledVector(axis,circle[j][1]);
+        hp.setXYZ(k,centre.x+r*radial.x,centre.y+r*radial.y,centre.z+r*radial.z);
+        radial.addScaledVector(along,.56*Math.sin(i*Math.PI/2)).normalize();
+        hn.setXYZ(k,radial.x,radial.y,radial.z);
+      }
+    }
+    hp.needsUpdate=hn.needsUpdate=true;
+  }
+  fitHose();
   harness.scale.setScalar(suitScale);
   const a=new T.Vector3(),dir=new T.Vector3();
+  const gripAxis=new T.Vector3(),gripNormal=new T.Vector3(),gripFrame=new T.Matrix4();
   const inv=new T.Matrix4(),suspension=new T.Euler();
   const packPoint=new T.Vector3(),pose=new T.Quaternion(),lower=new T.Quaternion();
-  function strap(obj,p,q,visible){
-    obj.visible=visible;
-    if(!visible)return;
+  function strap(obj,p,q){
     obj.position.copy(p).lerp(q,.5);
     dir.subVectors(p,q);obj.scale.y=dir.length();
     obj.quaternion.setFromUnitVectors(down,dir.normalize());
@@ -252,6 +465,7 @@ export function makeJumper(rig){
     body.rotation.z+=rest*(.036+.018*breath);
     head.rotation.set(.76*air-.61*lean+.04*Math.cos(t*2.7)-.16*brace-.23*snap+.18*surge+rest*(.09+.18*crouch+.054*breath),
       -.54*g.steer*flying-.24*deploy+rest*(.31*Math.sin(settle*.97)-.13),.43*sway-.047*rest);
+    fitHose();
     for(const side of sides){
       const {sign:s,arm,fore,thigh,shin,shoe}=side;
       const pull=s<0?g.left:g.right;
@@ -259,11 +473,16 @@ export function makeJumper(rig){
       const front=g.front*reach*(1-pull);
       arm.rotation.set(.06+.36*air+.23*reach+.47*front,0,
         s*(.135+1.24*air+reach*(2.03-1.94*pull)-.27*front),'ZXY');
-      fore.rotation.set(.43+.54*air+.23*front,.15*s,s*(.42*air+.79*reach+1.06*front-.44*pull));
-      arm.rotation.x+=rest*(-.16+.105*s+.052*Math.sin(2.1*settle+s));
-      arm.rotation.z+=s*rest*(.085+.28*crouch+.04*s);
-      fore.rotation.x+=rest*(.13-.1*s+.2*crouch);
-      fore.rotation.z-=s*rest*.16;
+      fore.rotation.set(.43+.54*air+.23*front,.15*s,s*(.42*air+.79*reach+1.06*front-.44*pull*flying));
+      // Release the toggles as the wing unloads. Keep elbows wide while
+      // absorbing the landing, then let both hands settle outside the thigh straps.
+      if(rest>0){
+        const swing=Math.sin(2.1*settle+s);
+        arm.rotation.x+=rest*(-.16+.065*s+.036*swing);
+        arm.rotation.z+=s*rest*(.158+.27*crouch+.018*s);
+        fore.rotation.x+=rest*(-.10-.045*s+.27*crouch);
+        fore.rotation.z-=s*rest*(.19+.04*crouch);
+      }
       if(seat+hatch>0){
         const compact=seat+hatch;
         arm.rotation.x+=.29*compact;
@@ -315,17 +534,66 @@ export function makeJumper(rig){
         shoe.quaternion.slerp(pose,rest);
       }
     }
+    fitSuit(t,g.airspeed*flying,g.gust);
+    fitRisers(g,settle,open,flying,land,f);
+  }
+  // The ragdoll owns the body after a hard landing. Follow its actual
+  // shoulder anchors without touching the simulated joints.
+  function followShoulders(){
+    rig.updateWorldMatrix(true,false);
+    inv.copy(rig.matrixWorld).invert();
+    for(const side of sides){
+      side.link.getWorldPosition(side.riser).applyMatrix4(inv);
+      side.ends[0].copy(side.riser);
+      side.ends[1].copy(side.riser);
+      side.brakeGuide.copy(side.riser);
+    }
+  }
+  function fitRisers(g,settle,open,flying,land,f){
     rig.updateWorldMatrix(true,false);harness.updateWorldMatrix(false,true);
     inv.copy(rig.matrixWorld).invert();
     packPoint.set(.114,-.142,.112).applyMatrix4(pack.matrixWorld).applyMatrix4(inv);
-    for(const {hand,link,sign:s,riser,grip,tape,toggle} of sides){
+    for(const {hand,link,sign:s,riser,grip,tape,toggle,straps,ends,brakeEye,guideRing,brakeGuide,handle} of sides){
       a.setFromMatrixPosition(link.matrixWorld).applyMatrix4(inv);
       grip.setFromMatrixPosition(hand.matrixWorld).applyMatrix4(inv);
       riser.set(s*.315,.971,-.035).multiplyScalar(suitScale).applyEuler(suspension.set(g.pitch+g.sweep,0,-g.swing,'ZXY'));
-      riser.lerp(a,1-open*flying);
-      strap(tape,a,riser,open>0&&land<.98);
-      strap(toggle,grip,riser,f>.35&&land<.98);
+      riser.lerp(a,1-open);
+      const downPull=smoothstep(settle,.19,1.42)*open;
+      // Let the webbing swing outside the arms and hang from the links.
+      if(downPull>0){
+        dir.copy(a);
+        dir.x+=s*.27;dir.y-=.37;dir.z+=.17;
+        riser.lerp(dir,downPull);
+      }
+      tape.visible=open>.01&&(!land||g.unfurl>0);
+      toggle.visible=f>.35&&land<.98;
+      const front=flying*g.front*(1-(s<0?g.left:g.right));
+      for(let j=0;j<2;j++){
+        const end=ends[j].set(s*.012,0,j?.064:-.078).applyEuler(suspension).multiplyScalar(open).add(riser);
+        if(!j)end.lerp(grip,.48*front);
+        const {strap:band,eyelet}=straps[j];
+        strap(band,a,end);
+        eyelet.position.copy(end);
+        eyelet.quaternion.copy(band.quaternion);
+      }
+      // The brake line travels through a separate keeper on the rear tape.
+      const rear=straps[1].strap;
+      brakeGuide.set(s*.034,-.094,0).applyQuaternion(rear.quaternion).add(ends[1]);
+      guideRing.position.copy(brakeGuide);
+      guideRing.quaternion.copy(rear.quaternion);
+      guideRing.rotateX(Math.PI*.5);
+      // The bar follows the knuckles. Only the loop pivots about the bar.
+      handle.position.copy(grip);
+      gripFrame.multiplyMatrices(inv,hand.matrixWorld);
+      gripAxis.setFromMatrixColumn(gripFrame,0).normalize();
+      dir.subVectors(brakeGuide,grip);
+      gripNormal.crossVectors(gripAxis,dir);
+      if(gripNormal.lengthSq()<1e-8)gripNormal.setFromMatrixColumn(gripFrame,2);
+      gripNormal.normalize();
+      dir.crossVectors(gripNormal,gripAxis);
+      handle.quaternion.setFromRotationMatrix(gripFrame.makeBasis(gripAxis,dir,gripNormal));
+      brakeEye.set(0,.077,0).applyQuaternion(handle.quaternion).add(grip);
     }
   }
-  return {sides,update,packPoint};
+  return {harness,body,head,sides,update,followShoulders,packPoint,fitHose,fitSuit,showLegs};
 }

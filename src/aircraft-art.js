@@ -1,7 +1,31 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-export function rings(rows,n,point,flip=false) {
+// Stitch the two skins along the chord. An independent rim gives the end
+// rib a flat normal without pulling the wing's smooth normals sideways.
+// Matched samples also work on the Flyer's curved fabric sections.
+export function closeFoilEnds(pos,uv,indices,n,flip){
+  const last=pos.length/3-n-1;
+  for(const row of [0,last]){
+    const base=pos.length/3;
+    for(let i=0;i<n;i++){
+      const k=(row+i)*3,a=i*2*Math.PI/n;
+      pos.push(pos[k],pos[k+1],pos[k+2]);
+      uv.push(.5-.5*Math.cos(a),.5+.5*Math.sin(a));
+    }
+    const triangle=(a,b,c)=>{
+      if((row===0)!==flip)indices.push(base+c,base+b,base+a);
+      else indices.push(base+a,base+b,base+c);
+    };
+    for(let i=0;i<n/2;i++){
+      const bottom=(n-i)%n;
+      if(i)triangle(i,i+1,bottom);
+      if(i+1<n/2)triangle(i+1,n-i-1,bottom);
+    }
+  }
+}
+
+export function rings(rows,n,point,flip=false,closedFoil=false) {
   const pos=[],uv=[],indices=[];
   for(let i=0;i<rows.length;i++)for(let j=0;j<=n;j++){
     const u=j/n;
@@ -13,6 +37,7 @@ export function rings(rows,n,point,flip=false) {
     }
   }
   if(flip)indices.reverse();
+  if(closedFoil)closeFoilEnds(pos,uv,indices,n,flip);
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
   g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
@@ -51,7 +76,7 @@ export function assembly(plane){
   const foil=(o,m,sign,sections)=>mesh(o,rings(sections,18,([x,y,f,b,t],a)=>{
     const u=(1-Math.cos(a))*.5;
     return [sign*x,y+t*Math.sin(a)*(1.26-u),f+(b-f)*u];
-  },sign<0),m);
+  },sign<0,true),m);
 
   function rod(o,m,a,b,r=.028){
     const from=new T.Vector3(...a),dir=new T.Vector3(...b).sub(from);
@@ -195,4 +220,24 @@ export function insignia(){
     }
     g.closePath();g.fill();
   });
+}
+
+// A hot annulus behind a cooler centerbody. Bake the vane shadows once
+// so the two engines only need to animate intensity, not upload textures.
+export function heatMap(){
+  const c=document.createElement('canvas');c.width=c.height=256;
+  const ctx=c.getContext('2d'),im=ctx.createImageData(256,256);
+  for(let y=0;y<256;y++)for(let x=0;x<256;x++){
+    const dx=x-127.5,dy=y-127.5,r=Math.hypot(dx,dy)/128,a=Math.atan2(dy,dx);
+    const vane=.24+.76*(.5+.5*Math.cos(a*31+r*8))**.35;
+    const heat=Math.exp(-((r-.656)**2)/.024)*(.9+.07*Math.sin(a*7)+.03*Math.sin(a*13))*vane;
+    const i=4*(y*256+x);
+    im.data[i]=255*Math.min(1,1.52*heat+.21*Math.exp(-((r-.8)**2)/.03));
+    im.data[i+1]=163*heat**1.55;
+    im.data[i+2]=58*heat**2;
+    im.data[i+3]=255;
+  }
+  ctx.putImageData(im,0,0);
+  const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;
+  return map;
 }

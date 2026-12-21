@@ -18,7 +18,7 @@ const TIGHTNESS = [
   { name: 'FLOATY', response: 2.1, look: 0.9, speedLag: 2.6 },
 ];
 
-// The helmet eye sits above the exterior shell.
+// The game supplies the live eye position from the seated pilot.
 // The close view holds its orbit so small details can be inspected while flying.
 // Wing-side is aft of the wing, looking AT the aircraft rather than past its nose.
 const VIEWS = [
@@ -33,11 +33,12 @@ const VIEWS = [
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 // Compensate only part of the wingspan difference in chase view. A larger
 // aircraft should still occupy more of the frame at the same airspeed.
-const chaseScale = phys => phys.isHeavy ? 2.03 : phys.isJet ? 1.34 : phys.isFlyer ? 1.06 : 1;
+const chaseScale = phys => phys.isHarrier?1.03:phys.isHeli ? .46 : phys.isU2 ? 1.83 : phys.isHeavy ? 2.03 : phys.isJet ? 1.34 : phys.isFlyer ? 1.06 : 1;
 
 export class ChaseCam {
   constructor(camera, heightAt, domElement = window) {
     this.camera = camera;
+    this.pilotEye = new THREE.Vector3(0,.94,-.24);
     this.heightAt = heightAt;
     this.pos = new THREE.Vector3();
     this.velC = new THREE.Vector3();
@@ -277,7 +278,9 @@ export class ChaseCam {
     this.shot=-1;
     const t = this._t;
     const fwd = t.fwd.set(0, 0, -1).applyQuaternion(phys.quat);
-    this.pos.copy(phys.pos).addScaledVector(fwd, -17 * chaseScale(phys)).addScaledVector(WORLD_UP, phys.isHeavy ? 9 : phys.isJet ? 6 : 4);
+    if(phys.isHarrier&&phys.nozzle>60)fwd.applyAxisAngle(WORLD_UP,-.75);
+    if(phys.isHeli)fwd.applyAxisAngle(WORLD_UP,-.48);
+    this.pos.copy(phys.pos).addScaledVector(fwd, -17 * chaseScale(phys)).addScaledVector(WORLD_UP, phys.isHeli?1.86:phys.isHeavy||phys.isU2 ? 9 : phys.isJet ? 6 : 4);
     this.velC.set(0, 0, 0);
     this.look.copy(phys.pos);
     // Teleports start a new horizon for _aim's roll damping.
@@ -462,16 +465,18 @@ export class ChaseCam {
     this.accLagSm=0;
     if(this.view===3){
       const eye=t.des;
-      if(phys.isFlyer)eye.set(-.31,-.08,-1.23);
-      else if(phys.isJet)eye.set(0,1.88,-4.03);
-      else if(phys.isHeavy)eye.set(-.44,1.97,-4.97);
-      else eye.set(0,1.37,-.29);
-      if(this.motion.ready)eye.addScaledVector(this.head,.25);
+      eye.copy(this.pilotEye);
+      if(this.motion.ready)eye.addScaledVector(this.head,.075);
       cam.position.copy(eye).applyQuaternion(phys.quat).add(p);
       cam.position.y=Math.max(cam.position.y,this.heightAt(cam.position.x,cam.position.z)+.48);
       cam.quaternion.copy(phys.quat);
       cam.rotateY(this.orbitYaw);
-      cam.rotateX(-.115-this.orbitPitch);
+      cam.rotateX((phys.isHeli?-.225:phys.isFlyer?-.2:-.145)-this.orbitPitch);
+      if(phys.isHeli&&this.motion.ready){
+        const beat=phys.rotorPhase*2;
+        const buzz=.00034+.00053*phys.throttle+.0007*Math.abs(phys.loadChange);
+        cam.rotateX(buzz*Math.sin(beat));cam.rotateZ(.61*buzz*Math.cos(beat));
+      }
       this.fov=74+this.zoomSm*3;
       this.motion.air(cam,1.35);
     }else{
@@ -540,10 +545,10 @@ export class ChaseCam {
     if (this.view !== 0 && !phys.crashed) {
       const v = VIEWS[this.view];
       if (this.view === 1) {
-        const distance = phys.isFlyer ? Math.max(2.4,7.5+this.zoomSm)
-          : Math.max(6.2, v.distance + this.zoomSm) * (phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1);
+        const distance = phys.isHeli?Math.max(2.28,4.7+this.zoomSm):phys.isFlyer ? Math.max(2.4,7.5+this.zoomSm)
+          : Math.max(6.2, v.distance + this.zoomSm) * (phys.isHeli?.44:phys.isU2 ? 2.34 : phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1);
         const elevation = clamp((phys.isFlyer ? .13 : .22) - this.orbitPitch, -1.2, 1.48);
-        const yaw = (phys.isFlyer ? -2.35 : (phys.isHeavy||phys.isJet) ? -2.48 : .65) + this.orbitYaw;
+        const yaw = (phys.isHeli ? -2.26 : phys.isFlyer ? -2.35 : (phys.isHeavy||phys.isJet) ? -2.48 : .65) + this.orbitYaw;
         t.des.set(Math.sin(yaw) * Math.cos(elevation), Math.sin(elevation), Math.cos(yaw) * Math.cos(elevation))
           .multiplyScalar(distance);
         if(phys.isFlyer)t.lt.set(-.31,-.23,-.52);
@@ -555,7 +560,7 @@ export class ChaseCam {
         }
         t.lt.set(v.look.x, v.look.y, v.look.z);
         t.des.set(v.off.x, v.off.y, v.off.z).sub(t.lt);
-        t.des.setLength(Math.max(8, t.des.length() + this.zoomSm) * (phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1));
+        t.des.setLength(Math.max(8, t.des.length() + this.zoomSm) * (phys.isHeli?.44:phys.isU2 ? 2.34 : phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1));
         t.des.applyAxisAngle(WORLD_UP, this.orbitYaw);
         t.right.copy(WORLD_UP).cross(t.des).normalize();
         t.des.applyAxisAngle(t.right, this.orbitPitch);
@@ -637,6 +642,8 @@ export class ChaseCam {
     // Measured 44 m down to 19 m across a crash — slower than before but the same move. The
     // whole term is frozen instead, so the shot holds exactly the framing it had.
     let accTarget = Math.max(-8, Math.min(14, acc * 2.2)) * tn.speedLag;
+    if(phys.isHarrier)accTarget*=.33;
+    if(phys.isHeli)accTarget*=.27;
     if (crashed) accTarget = this.accLagSm;
     const accRate = Math.abs(accTarget) > Math.abs(this.accLagSm) ? 3.0 : 0.55;
     this.accLagSm += (accTarget - this.accLagSm) * (1-Math.exp(-dt*accRate));
@@ -669,12 +676,24 @@ export class ChaseCam {
       dir.multiplyScalar(Math.cos(pitch)).setY(Math.sin(pitch)).applyAxisAngle(WORLD_UP,this.orbitYaw);
     }
     const orbitMag = Math.abs(this.orbitYaw) + Math.abs(this.orbitPitch);
+    if(phys.isHarrier&&!crashed){
+      const offset=THREE.MathUtils.smoothstep(phys.nozzle,16,85)*(1-THREE.MathUtils.smoothstep(phys.speed,12,69));
+      dir.applyAxisAngle(WORLD_UP,-.75*offset);
+      upMix.lerp(WORLD_UP,.6*offset).normalize();
+    }
+    if(phys.isHeli&&!crashed){
+      // Show the cabin and boom in a hover, then line up with the nose in cruise.
+      const speed=Math.hypot(phys.vel.x,phys.vel.z);
+      dir.setY(dir.y*.43).normalize().applyAxisAngle(WORLD_UP,-.48*(1-THREE.MathUtils.smoothstep(speed,2,20)));
+      // Decouple the orbit from steep banking, keeping the skids in frame.
+      upMix.lerp(WORLD_UP,.65).normalize();
+    }
     if (!crashed && orbitMag > 1e-4) {
       dir.applyAxisAngle(upMix, this.orbitYaw);
       const rightAxis = t.right.copy(upMix).cross(dir).normalize();
       dir.applyAxisAngle(rightAxis, this.orbitPitch);
     }
-    const height=phys.isHeavy ? 4.7+6.2*wide : phys.isJet ? 2.4+4.6*wide : 1.6+2*wide;
+    const height=phys.isHeli?1.86:phys.isU2 ? 4.7+wide*(6.2+clamp((phys.pos.y-8000)/1500,0,8)) : phys.isHeavy ? 4.7+6.2*wide : phys.isJet ? 2.4+4.6*wide : 1.6+2*wide;
     const des = t.des.copy(focus).addScaledVector(dir, dist).addScaledVector(upMix, crashed?0:height);
 
     // Damped angular tether: safe arcs, with a faster close-range response.
@@ -690,7 +709,7 @@ export class ChaseCam {
     const ahead = crashed ? 0 : 4 * wide * cinematic / (1 + 3 * orbitMag);
     const gOff = crashed ? 0 : cinematic * Math.max(-0.8, Math.min(1.6, (phys.gLoad - 1) * 0.55));
     const lt = t.lt.copy(focus).addScaledVector(fwd, ahead)
-      .addScaledVector(crashed ? WORLD_UP : planeUp, 0.8 + gOff);
+      .addScaledVector(crashed ? WORLD_UP : planeUp, (phys.isHeli?.08:.8) + gOff);
     this.motion.compose(des,lt,chaseScale(phys),wide*cinematic/(1+orbitMag*3));
     this._followOffset(des, focus, Math.max(response, closeFollow * 10),
       Math.max(response, 7), dt);

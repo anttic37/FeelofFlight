@@ -2,7 +2,8 @@ import {FIELD_GLSL} from './fields.js';
 import {stoneUniform,stoneGLSL} from './stone-beds.js';
 import {fieldsUniform,assetGroundUniform,assetPagesUniform,assetPageSize} from './asset-ground.js';
 import {woodlandUniform,forestUniforms,forestFadeGLSL} from './woodland-coverage.js';
-import {getTerrainSeed,BASIN} from './heightcore.js';
+import {runwayPaint,runwayGLSL} from './runway-paint.js';
+import {getTerrainSeed,BASIN,RUNWAYS} from './heightcore.js';
 import * as THREE from 'three';
 import { terrainDetail, loadGroundDetail } from './grounddetail.js';
 import { ATMO } from './atmosphere.js';
@@ -161,7 +162,9 @@ vec2 gRows=vec2(0.),gRowDx=vec2(0.),gRowDy=vec2(0.);
 vec2 assetUV=(vGWPos.xz+8192.)/16384.;
 vec4 districtMap=texture2D(uFields,assetUV);
 const float pageSize=${assetPageSize}.;
-vec2 page=floor(texture2D(uAssetPages,assetUV).rg*255.+.5);
+vec3 pageData=floor(texture2D(uAssetPages,assetUV).rgb*255.+.5);
+vec2 page=pageData.rg;
+int airfield=int(pageData.b);
 vec2 blockUV=page*(pageSize+2.)+1.+mod(vGWPos.xz,pageSize);
 float wear=0.;
 if(page.x+page.y>0.&&max(abs(vGWPos.x),abs(vGWPos.z))<8192.)
@@ -450,6 +453,7 @@ float gDet = .5, gBumpFade = 0., gBumpMaterial = 0.;
 // material is flatShading: overwriting would silently smooth-shade the whole
 // island and throw away the faceted look.
 const BUMP_GLSL = `
+gBumpFade *= 1.-stripCover;
 if (gBumpFade > 0.002) {
   vec3 gPx = dFdx(vGWPos), gPz = dFdy(vGWPos);
   vec3 gNw = normalize(vGWNrm);
@@ -482,21 +486,12 @@ if (gBumpFade > 0.002) {
 // is the detail or the paint underneath it
 const SPLAT_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('splat') !== '0';
 
-const RUNWAY_GLSL = `
-{
-  vec2 stripUV=vec2(vMapUv.x,vMapUv.y/24.);
-  float zone=1.-smoothstep(.045,.26,abs(abs(stripUV.y-.5)-.32));
-  float track=abs(stripUV.x-.5)+.009*(gnoise(vGWPos.xz*.08)-.5);
-  float rubber=1.-smoothstep(.008,.066,abs(track-.068));
-  float streak=gnoise(stripUV*vec2(165.,24.));
-  float patches=gnoise(vGWPos.xz*.28)*.11+gnoise(vGWPos.xz*.036)*.17;
-  diffuseColor.rgb*=.86+patches-rubber*(.09+.52*zone)*(.32+.68*streak);
-}
-`;
-
-export function injectGroundFX(material, { detail = true, splat = detail, coast = false, runway=false } = {}) {
+export function injectGroundFX(material, { detail = true, splat = detail, coast = false } = {}) {
   splat = splat && SPLAT_ON;
-  material.customProgramCacheKey = () => `ground-assets6-${detail}-${splat}-${coast}-${runway}`;
+  const count=RUNWAYS.length;
+  const paint=coast?runwayPaint(RUNWAYS):null;
+  if(paint)material.addEventListener('dispose',()=>paint.uStripPaint.value.dispose());
+  material.customProgramCacheKey = () => `ground-assets7-${detail}-${splat}-${coast}-${count}`;
   material.onBeforeCompile = (shader) => {
     // Assigning onBeforeCompile on the INSTANCE shadows the Material.prototype hook that
     // patchAerialPerspective installs, so the shared atmosphere uniforms have to be merged
@@ -516,6 +511,11 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
     shader.uniforms.uDetailTex = terrainDetail;
     shader.uniforms.uBumpScale = uBumpScale;
     if (coast) {
+      Object.assign(shader.uniforms,paint);
+      shader.fragmentShader=`uniform sampler2D uStripPaint;
+        uniform vec4 uStripFrame[${count}],uStripSize[${count}];
+        uniform vec2 uStripV;
+      `+shader.fragmentShader;
       shader.uniforms.uSeabed = uSeabed;
       for (const [name, key] of [['uCoastWet', 'wet'], ['uCoastDry', 'dry'], ['uCoastDeep', 'deep']]) {
         const c = COAST_PALETTE[key];
@@ -535,10 +535,10 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
       .replace('#include <common>', '#include <common>' + NOISE_GLSL + (coast ? SEABED_GLSL : ''))
       .replace('#include <color_fragment>',
         '#include <color_fragment>' + (coast ? COAST_GLSL + STAMPS_GLSL : '') + (detail ? DETAIL_GLSL : '') + (coast ? DISTRICTS_GLSL + WOODLAND_GLSL + (detail ? WILD_GLSL : '') + stoneGLSL + ASSET_GLSL : '')
-        + (splat && coast ? SPLAT_GLSL : '') + (runway ? RUNWAY_GLSL : '')
-        + (coast || runway ? SCAR_GLSL : ''));
+        + (splat && coast ? SPLAT_GLSL : '') + (coast ? runwayGLSL : '')
+        + (coast ? SCAR_GLSL : ''));
     if (coast) shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(roughnessFactor,.92,gStampCover),.19,gWet);');
+      '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(mix(roughnessFactor,.92,gStampCover),.19,gWet),.91,stripCover);');
     if (splat && coast) {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + BUMP_GLSL);
@@ -551,6 +551,9 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
 const COAST_GLSL = `
 {
   float h = vGWPos.y;
+  // Beyond the visible shelf the water is opaque. Avoid fighting its
+  // depth buffer at high altitude, including freefall and cockpit views.
+  if (cameraPosition.y>2800. && h < -mix(34.,2.,smoothstep(2800.,8500.,cameraPosition.y))) discard;
   vec3 sand = mix(uCoastWet, uCoastDry, smoothstep(-.6,.7,h));
   sand = mix(sand,uCoastDeep,smoothstep(2.5,13.,-h)*.75);
   // Cross-fade both land layers at the waterline. The seabed alone

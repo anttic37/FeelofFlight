@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {speedCandidates} from './overspeed.js';
 import { fbm1 } from './noise.js';
 import { fracture } from './fracture.js';
 import { internalCrashParts } from './crashparts.js';
@@ -64,13 +65,10 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       const cell=def.retainCore?Math.min(1.48,def.cell??1.48):def.cell||(wingPanel?2.35:1.15);
       const nested=definitions.map(d=>d.object||plane.group.getObjectByName(d.name)).filter(child=>child&&child!==obj&&within(child,obj));
       const visible=nested.map(child=>child.visible);nested.forEach(child=>child.visible=false);
-      const hidePilot=plane.pilot&&within(plane.pilot,obj),pilotVisible=plane.pilot?.visible;
-      if(hidePilot)plane.pilot.visible=false;
       let fragments;
       try{fragments=fracture(obj,obj,{cell,varied:true});}
       finally{
         nested.forEach((child,i)=>child.visible=visible[i]);
-        if(hidePilot)plane.pilot.visible=pilotVisible;
       }
       if(def.retainCore&&!def.timber)fragments.push(...internalCrashParts(obj));
       // Small removable doors/flaps already are useful recognizable pieces.
@@ -214,12 +212,16 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     // catch. A low-speed scrape still accumulates damage normally.
     const crown=hit?.label==='tree canopy';
     const crushSpeed=landHit?(hit.normalSpeed+.29*Math.max(0,severity-43))*(crown?.26:1):0;
-    const violent=landHit&&!crown&&(crushSpeed>=29||severity>86&&hit.normalSpeed>=5);
+    // Both wing trusses share the Flyer's skid frame. A broken cradle
+    // must release the wings and controls too, even on a slow nose strike.
+    const collapse=phys.isFlyer&&!selected&&hit&&hit.gap<1.5&&
+      (hit.normalSpeed*(crown?.55:1)+Math.max(0,severity-9)*.26>=(hit.type==='water'?8:3.65));
+    const violent=collapse||landHit&&!crown&&(crushSpeed>=29||severity>86&&hit.normalSpeed>=5);
     if(!selected&&!retainedCores.length)scatterSeed=(Math.random()*4294967296)|0;
     for(let i=0;i<definitions.length;i++){
       const def=definitions[i],obj=def.object||plane.group.getObjectByName(def.name);
       if(!obj||(selected&&obj!==selected))continue;
-      if(def.deployedOnly&&!obj.visible)continue;
+      if(!obj.visible&&(def.deployedOnly||obj===plane.canopy||obj.name==='Canopy'))continue;
       let ancestor=obj.parent;while(ancestor&&ancestor!==plane.group)ancestor=ancestor.parent;
       if(!ancestor)continue;
       const cached=prepared.get(obj);
@@ -246,7 +248,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       let cell=def.cell||(wingPanel?2.35:1.15);
       let fragments=cached?instantiate(cached.list,obj):fracture(obj,plane.group,{cell,varied:true});
       // A separately broken canopy must not reappear inside a cached fuselage.
-      if(cached)for(const child of cached.nested)if(within(child,obj)&&prepared.has(child))fragments.push(...instantiate(prepared.get(child).list,child));
+      if(cached)for(const child of cached.nested)if(child.visible&&within(child,obj)&&prepared.has(child))fragments.push(...instantiate(prepared.get(child).list,child));
       if(cached&&(def.retainCore||violent&&!distant&&wingPanel)){
         fragments=tear(fragments,hit,def.retainCore?36:fragments.length+2,def.retainCore);
       }
@@ -325,12 +327,13 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     }
     return null;
   }
-  function shedPart(plane,phys){
+  function shedPart(plane,phys,speed=false){
     if(phys.crashed||phys.grounded)return null;
     const eligible=airParts(plane);
     if(!eligible.length)return null;
     const tier=Math.min(...eligible.map(d=>d.airborneTier||0));
-    const choices=eligible.filter(d=>(d.airborneTier||0)===tier);
+    const preferred=speed?speedCandidates(phys,eligible):[];
+    const choices=preferred.length?preferred:eligible.filter(d=>(d.airborneTier||0)===tier);
     const def=choices[Math.floor(Math.random()*choices.length)];
     return breakUp(plane,phys,18,def.object)?def.label:null;
   }
@@ -403,7 +406,33 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     }
     return supported;
   }
-  const nearby=[];
+  // Resolve large panels against the pilot's joint spheres. One-way
+  // contact prevents the two independent solvers from adding energy.
+  const nearby=[],closest=new THREE.Vector3(),localPoint=new THREE.Vector3();
+  const inverseBox=new THREE.Quaternion();
+  let pilotNodes=null;
+  function pilotContact(p){
+    const m=p.pivot,h=p.half;
+    if(p.age<.075||m.position.distanceToSquared(pilotNodes[0].p)>(h.length()+1.3)**2)return false;
+    inverseBox.copy(m.quaternion).invert();
+    let depth=0;
+    for(const n of pilotNodes){
+      localPoint.subVectors(n.p,m.position).applyQuaternion(inverseBox);
+      closest.copy(localPoint).clamp(offset.copy(h).negate(),h);
+      offset.subVectors(closest,localPoint);
+      const gap=offset.length();
+      if(gap<1e-6||n.radius-gap<=depth)continue;
+      offset.multiplyScalar(1/gap).applyQuaternion(m.quaternion);
+      if(offset.y<-.65&&n.p.y<floorAt(n.p.x,n.p.z)+n.radius+.12)continue;
+      depth=n.radius-gap;
+      normal.copy(offset);lever.copy(closest).applyQuaternion(m.quaternion);
+    }
+    if(depth<=0)return false;
+    m.position.addScaledVector(normal,Math.min(.06,depth));
+    const vn=velocity.crossVectors(p.angVel,lever).add(p.vel).dot(normal);
+    if(vn<0)applyImpulse(p,normal,-vn/denominator(p,normal));
+    return normal.y>.3;
+  }
   function step(p,dt){
     const pos=p.pivot.position,w=p.angVel;
     p.hitCd=Math.max(0,p.hitCd-dt);p.age=(p.age||0)+dt;p.vel.y-=9.81*dt;aerodynamics(p,dt);
@@ -435,6 +464,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
      }
      scenerySupport=sceneryContacts(p,candidates,true)||scenerySupport;
     }
+    if(pilotNodes)scenerySupport=pilotContact(p)||scenerySupport;
     const surf=debrisSurface(pos.x,pos.z),type=surf.type;
     let touching=scenerySupport;
     if(type==='water'&&pos.y<Math.max(0,surf.h)+.1){
@@ -527,7 +557,8 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     p.vel.multiplyScalar(Math.exp(-dt*5));w.multiplyScalar(Math.exp(-dt*4));
     if(p.vel.lengthSq()<.12&&w.lengthSq()<.25)settle(p);
   }
-  function update(dt,eye){
+  function update(dt,eye,occupant=null){
+    pilotNodes=occupant;
     hits.length=0;
     if(sleeping)return;
     const elapsed=Math.max(0,Math.min(dt,.1)),steps=Math.max(1,Math.ceil(elapsed*120));
@@ -547,6 +578,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     sleeping=parts.every(p=>p.asleep);
   }
   function restore(plane){
+    pilotNodes=null;
     if(parts.length)keys.fill(NaN);
     sleeping=false;
     for(const p of parts){scene.remove(p.pivot);dispose(p.pivot.geometry);}

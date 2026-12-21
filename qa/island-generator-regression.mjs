@@ -15,38 +15,38 @@ const SEEDS = [1, 2, 1234, 4294967295];
 const ANCHORS = ['HILLS_C', 'DESERT_C', 'FOREST_C', 'MTN_A', 'MTN_B', 'PEAK'];
 const BASELINE = {
   "1": {
-    "count": 1988,
-    "heights": "d08590d9c1aff75a1f9da0b6831dbf085c12293b0a79636dbc61dc9b2be36caa",
-    "weights": "ac0f871750f12bff696a7f3a1818753b54147f03651d54355d39774631e405eb",
-    "colors": "73a48d94c6c25877072aa3020a1bce1bb6158d59a315832275fb72992b212ae5",
-    "surfaces": "818e9fc5b653727a6ab59c30ae3de5cfa7898deff86b1d9813bede89e4e7e126",
-    "layout": "806bb8e3dc94e97fcd0eaf1bc65039f45514917feabf850f7d10960ee4748c88",
+    "count": 1979,
+    "heights": "b759a8cd84bd7ce842e36ddfad4682c4bcb33d6733db9a7ab4c53f4402551f00",
+    "weights": "df22b780b38dde624b9ab2ac90b4937bf23e45244edc3711543e15c3cfe90537",
+    "colors": "0815c7362a45c395d917d6908b5fd53900e050d8e4ce9686da968eba38b38651",
+    "surfaces": "032a58abddaec0125ccd0976b9f3a60106bdc7d0cf2833690eb0286c831fbf90",
+    "layout": "372f37521fa68151faac913702e9b4e3d75d26d77cd34e2d8879d22d890cac98",
     "bounds": [
       -20,
       1026.8079833062238
     ],
-    "strips": 5
+    "strips": 4
   },
   "2": {
-    "count": 1988,
-    "heights": "78a8157262ec123d9793a75eaac97c2c5edb369b6879f7d7b73f9a9cc10af3c8",
-    "weights": "c6e5013c91a3a4a6c707c4581a8216430e67560f9b652bc051af127252419cd4",
-    "colors": "861a51015847d5ba85aa955dd5707de463b7fe06c857d4ee03b3162cabf47920",
-    "surfaces": "5fea7d1e98d14f1e6ce78b9654edab5d97d3c100a46ef2e1c4b30c30b8626f27",
-    "layout": "ca41599c9d16ae9b1422c9515615c993b48b869fd4715593d4831390d2163231",
+    "count": 1961,
+    "heights": "42375046728417f2e59a93d129a5571e5e35dd2537601710857988a821ce48e4",
+    "weights": "f945262267fbaa7aa9fc893b89585d57e198f6badb7c17e76793de6b02451224",
+    "colors": "8f6e10e3663acbe77100d360fe8fd7574571b031fab510da55727c8330e8e883",
+    "surfaces": "1101bbd2e51f27411e1a6a814e852b4439fdf4f382e110c537178aa9de3669e3",
+    "layout": "0ddd49f362dd1513095191e3001f092ab313582277885c9c4752e028d2a15523",
     "bounds": [
       -25.420893187723035,
       1020.9001238854443
     ],
-    "strips": 5
+    "strips": 2
   },
   "1234": {
     "count": 1979,
-    "heights": "fadd4b857644c62714ea744f7d54130bdcbd62b58ef34f209e4231b5869547c0",
-    "weights": "045f52173ddde45abc111e1987fdebe7976f82331f610a4f9ca1a3d58809ebb8",
-    "colors": "8fe98881ee8153861167daa9db024d1b8207ca20d84fb9b98e98e20cc5f4a4bf",
-    "surfaces": "f02a0d1baa4f1838b22a986b3d7e9baf00157ed3519ecc923248b49108ab8879",
-    "layout": "2eac9dd18b3990d01f6b301d8cf8eec91c97cbd094bf934a0910b721a21ceb41",
+    "heights": "c00a8373bf3a438065bf5e53e99a4acdd3c264c6ed5448260220f940c399515d",
+    "weights": "b4186b45ab2ac1711e0e481281038aa691aa2caa7d30724869f4e72117baa66d",
+    "colors": "2c8f8bfcb84f59f0862053b56f263613d9037dcd1c99e4d07290d27a40d7959c",
+    "surfaces": "f54173bf4a41fb3765a51170de3a0c2bf109579b9c49559aea5c52f9d3ee0337",
+    "layout": "a87ea9027c2b766b70d2d976969b1da181939082f18d4aee794836f142ab5270",
     "bounds": [
       -37.69112413979575,
       669.4642465174194
@@ -54,17 +54,17 @@ const BASELINE = {
     "strips": 4
   },
   "4294967295": {
-    "count": 2006,
-    "heights": "c83208ac98ed75e92803e59a300381593fa469934ea1b442b18e696c50d5632a",
-    "weights": "f39586845ded91a8731f3a7b3bda067859faa54a02b75254c5e8f2661e4e8f57",
-    "colors": "de21d02cc521e37b4194dd085431af2817572df4a3f93c1377659c4c8358c2b4",
-    "surfaces": "f203909b452e6c2ec17d325c58b220f2c49aa3ff9c76b6b0f5a1f45ca08fccc4",
-    "layout": "d56e4e4f5a1c002a8ab81989ba4e1e7e0bdc3e3ffbe9d38125309a28398bdff4",
+    "count": 1979,
+    "heights": "71d5eb0fce97db1e9c9308b8698e192476e458ed60c341279a084d2d23e1b9be",
+    "weights": "1b5286753a9f04752ddb24f5f26533a5b6f65f6aad680ec439b502fa077f2758",
+    "colors": "3cf4f974f572e384761a7ec08345e89efdf72d17435bb4210d7572dc324847bc",
+    "surfaces": "a44603c7923e77f40d2a448fe9c6e7cac62bffec015e29e45baf7dab3f0c3a8f",
+    "layout": "7b00d9b1755482269926eef8dcc3af633fc6a3cf493ffc75d704424d3d8af278",
     "bounds": [
       -20,
       738.4542200827742
     ],
-    "strips": 7
+    "strips": 4
   }
 };
 

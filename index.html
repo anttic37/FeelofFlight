@@ -47,9 +47,12 @@
   #help kbd { background:#98c7ed21; border:1px solid #b6dafe47; border-radius:4px;
     padding:1px 5px; font:inherit; color:white; }
   #help kbd + kbd { margin-left:2px; }
-  #help .more kbd { color:#ffd58b; border-color:#ffd58b70; }
+  #help .more kbd,#help .actions kbd:first-child { color:#ffd58b; border-color:#ffd58b70; }
+  #help .actions { color:#fff1cf; }
+  #ui:not(.jumping) #help .jump-keys, #ui.jumping #help .flight-keys,
+  #ui.free #help .flight-keys, #ui:not(.free) #help .free-keys { display:none; }
   #ui:not(.guide) #help .extra, #ui.guide #help .more,
-  html[data-plane="flyer"] #help .retractable { display:none; }
+  html:is([data-plane="flyer"],[data-plane="xe285"]) #help .retractable { display:none; }
   #help .extra { border-top:1px solid #b6dafe38; margin-top:8px; padding-top:8px; }
   #camera-tools { transition:opacity .55s; }
   #ui.quiet:not(.guide) #camera-tools:not(:hover):not(:focus-within) { opacity:0; }
@@ -72,7 +75,6 @@
     #help .keys { gap:3px 9px; }
     #help kbd { padding:0 3px; }
     #help .keys + .keys { margin-top:3px; }
-    #ui:not(.guide) #help .secondary { display:none; }
   }
   @media(max-width:600px) {
     #panel { width:calc(100vw - 12px); transform:translateX(-50%); }
@@ -85,7 +87,8 @@
     #minimap { width:92px; height:92px; }
   }
   #paused { top: 130px; }
-  #ui.jumping > :not(#paused) {display:none!important}
+  #ui.jumping > :not(#paused,#help), #ui.jumping:not(.guide) #help {display:none!important}
+  #ui.guide #msg {display:none}
   #jump-strip {position:fixed;bottom:max(4vh,18px);left:50%;transform:translateX(-50%);z-index:6;
     color:#fff1cf;background:#0b1c2ce0;border:1px solid #aac7df57;letter-spacing:.7px;
     font:600 clamp(11px,1.15vw,15px)/1.8 ui-monospace,Consolas,monospace;text-align:center;
@@ -186,33 +189,50 @@
   <div id="overspd">OVERSPEED</div>
   <div id="msg"></div>
   <div id="help" class="panel" role="group" aria-label="Flight controls">
-    <div class="keys">
-      <span><kbd>W</kbd><kbd>S</kbd> Pitch</span>
-      <span><kbd>A</kbd><kbd>D</kbd> Roll</span><span><kbd>Q</kbd><kbd>E</kbd> Rudder</span>
-      <span><kbd>X</kbd><kbd>Z</kbd> Throttle +/−</span>
+    <div class="keys actions flight-keys">
+      <span id="primary-key"></span><span id="secondary-key"></span><span id="exit-key"></span>
+      <span id="special-key" hidden></span>
+    </div>
+    <div class="keys free-keys">
+      <span><kbd>WASD</kbd> Move</span><span><kbd>Q</kbd><kbd>E</kbd> Down / up</span>
+      <span><kbd>Shift</kbd> Fast</span><span><kbd>Z</kbd> Slow</span><span><kbd>B</kbd> Exit camera</span>
+    </div>
+    <div class="keys jump-keys">
+      <span><kbd>Space</kbd> Open parachute</span><span><kbd>Shift</kbd> Brake / flare</span>
+      <span><kbd>A</kbd><kbd>D</kbd> Turn</span><span><kbd>W</kbd> Dive</span><span><kbd>S</kbd> Brake</span>
     </div>
     <div class="keys">
-      <span class="retractable"><kbd>G</kbd> Gear</span><span class="retractable"><kbd>F</kbd> Flaps</span>
-      <span class="secondary"><kbd>Space</kbd> Brake</span><span><kbd>Y</kbd> Jump</span>
-      <span id="pulse-key" hidden><kbd>U</kbd> Pulse burst</span>
-      <span><kbd>R</kbd> Reset</span><span class="more"><kbd>?</kbd> More</span>
+      <span class="flight-keys"><kbd>W</kbd><kbd>S</kbd> Pitch</span>
+      <span class="flight-keys"><kbd>A</kbd><kbd>D</kbd> Roll</span><span class="flight-keys"><kbd>Q</kbd><kbd>E</kbd> Rudder</span>
+      <span class="flight-keys"><kbd>X</kbd><kbd>Z</kbd> Throttle +/−</span>
+      <span class="flight-keys retractable"><kbd>G</kbd> Gear</span><span class="flight-keys retractable"><kbd>F</kbd> Flaps</span>
+      <span><kbd>R</kbd> Reset</span><span class="more"><kbd>/</kbd> Help</span>
     </div>
     <div class="extra">
       <div class="keys">
         <span><kbd>T</kbd> Next runway</span><span><kbd>L</kbd> Landing practice</span>
-        <span><kbd>Space</kbd> Open parachute</span><span><kbd>N</kbd> Aircraft</span>
+        <span><kbd>N</kbd> Aircraft</span>
+        <span class="flight-keys"><kbd>Space</kbd> Open after exit</span>
       </div>
       <div class="keys">
-        <span><kbd>V</kbd> Camera</span><span><kbd>C</kbd> Chase feel</span><span><kbd>B</kbd> Free cam</span>
+        <span><kbd>V</kbd> Camera</span><span><kbd>C</kbd> Chase feel</span><span class="flight-keys"><kbd>B</kbd> Free cam</span>
         <span><kbd>K</kbd> Ground camera</span><span><kbd>H</kbd> Clean view</span>
       </div>
       <div class="keys">
-        <span><kbd>J</kbd> Simulator / minimal / cinema</span><span>Drag to orbit</span>
-        <span>Wheel or <kbd>+</kbd><kbd>−</kbd> to zoom</span>
+        <span class="flight-keys"><kbd>J</kbd> Simulator / minimal / cinema</span>
+        <span class="jump-keys"><kbd>J</kbd> Cinema</span><span class="free-keys">Drag to look · Wheel for speed</span>
+        <span class="flight-keys">Drag to orbit · Wheel or <kbd>+</kbd><kbd>−</kbd> to zoom</span>
+        <span class="jump-keys">Drag to orbit · Wheel or <kbd>+</kbd><kbd>−</kbd> to zoom</span>
       </div>
       <div class="keys">
-        <span><kbd>Esc</kbd> Pause</span><span><kbd>I</kbd> Invert</span><span><kbd>M</kbd> Mute</span>
-        <span><kbd>P</kbd> Tuning</span><span><kbd>?</kbd> Close</span>
+        <span><kbd>Esc</kbd> Pause</span><span class="flight-keys"><kbd>I</kbd> Invert</span><span><kbd>M</kbd> Mute</span>
+        <span class="flight-keys"><kbd>P</kbd> Tuning</span><span><kbd>/</kbd> Close</span>
+      </div>
+      <div class="keys flight-keys">
+        <span>Gamepad · X primary · A secondary · B exit</span><span class="retractable">Y gear</span>
+      </div>
+      <div class="keys jump-keys">
+        <span>Gamepad · X open · A brake · Left stick to steer</span>
       </div>
     </div>
   </div>

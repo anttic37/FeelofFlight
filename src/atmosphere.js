@@ -159,10 +159,11 @@ export function patchAerialPerspective() {
   #ifdef FOG_EXP2
     float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
   #else
-    float farMix = smoothstep(fogNear, fogFar, vFogDepth);
+    float strato=smoothstep(2900.,18500.,cameraPosition.y);
+    float farMix = smoothstep(fogNear, fogFar, vFogDepth*(1.-.86*strato));
     float pathKm = max(0., vFogDepth - 205.) * .001;
     float air = clamp(vFogAir,0.,1.);
-    float opticalDepth = pathKm * (.046 + .148*air) * smoothstep(.0,1.05,pathKm);
+    float opticalDepth = pathKm * (1.-.89*strato) * (.046 + .148*air) * smoothstep(.0,1.05,pathKm);
     float ffAirScatter = 1. - exp2(-opticalDepth);
     // Keep night visibility. During the day valleys gather more haze than ridges.
     float fogFactor = mix(farMix, ffAirScatter+(1.-ffAirScatter)*farMix*(.48+.38*air), uAtmSunPower);
@@ -215,6 +216,24 @@ export function buildSkyEnvironment(renderer, scene) {
   return env.texture;
 }
 
+// A shared 64 KiB weather field. Mips suppress shimmer at grazing angles.
+function makeWeatherNoise(){
+  const data = new Uint8Array(256*256);
+  let state=8371;
+  for(let i=0;i<data.length;i++){
+    state=(Math.imul(state,1664525)+1013904223)>>>0;
+    data[i]=state>>>24;
+  }
+  const noise=new THREE.DataTexture(data,256,256,THREE.RedFormat);
+  noise.wrapS=noise.wrapT=THREE.RepeatWrapping;
+  noise.generateMipmaps=true;
+  noise.minFilter=THREE.LinearMipmapLinearFilter;
+  noise.magFilter=THREE.LinearFilter;
+  noise.needsUpdate=true;
+  return noise;
+}
+const weatherNoise=makeWeatherNoise();
+
 export function createSkyMaterial() {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -244,6 +263,7 @@ export function createSkyMaterial() {
       // 0 by day, 1 once the sun is well down. Defaults to 0 so the environment bake, which
       // builds its own dome from this material, never picks up a skyful of stars.
       uStars: { value: 0 },
+      uWeatherNoise: { value: weatherNoise },
       uTime: { value: 0 },
     },
     vertexShader: `
@@ -261,8 +281,26 @@ uniform vec3 uGlow;
 uniform vec3 uAtmSunDir;
 uniform float uSunHalo;
 uniform float uStars;
+uniform sampler2D uWeatherNoise;
 uniform float uTime;
 varying vec3 vWorld;
+
+// Broad fronts with finer, wind-sheared edges. Sample in kilometres at the
+// ray's intersection with the cloud shell, so banks stay put during rolls.
+float distantBanks(vec2 km,float footprint){
+  vec2 p=(km-vec2(.004,.001)*uTime)*vec2(.042,.065)/256.;
+  mat2 rotateScale=mat2(1.71,1.31,-1.31,1.71);
+  float cover=0.;
+  float weight=.37;
+  for(int i=0;i<7;i++){
+    float n=textureLod(uWeatherNoise,p,log2(footprint)).r-.5;
+    footprint*=2.16;
+    cover+=n*weight;
+    p=rotateScale*p+vec2(.13,.21)+n*.003;
+    weight*=.68;
+  }
+  return smoothstep(.015,.205,cover);
+}
 
 float hash31(vec3 p) {
   p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -293,7 +331,7 @@ void main() {
   col += uGlow * (pow(mu, 3.0) * 0.10 * uSunHalo + pow(mu, 26.0) * 0.55);
 
   // Thin ice clouds behind the volumetric layers, fixed in sky space.
-  if(up>.045 && uStars<.97){
+  if(up>.045 && uStars<.97 && cameraPosition.y<20500.){
     vec2 high=d.xz/(up+.14);
     vec2 shear=mat2(.8,.6,-.6,.8)*high;
     float veil=vnoise3(vec3(high*1.6,7.3));
@@ -341,6 +379,36 @@ void main() {
   float sky = smoothstep(-0.03, 0.14, d.y);
   col += (stars * 0.85 + mw * vec3(0.55, 0.64, 0.92) * 0.055) * uStars * sky;
 
+  // The tangent to the Earth sets the limb for every view ray. At 70,000
+  // feet the horizon is about 4.68 degrees below horizontal.
+  float h=max(0.,cameraPosition.y);
+  float high=smoothstep(3200.,20500.,h);
+  if(high>0.){
+    const float R=6378137.;
+    float edge=d.y+sqrt(h*(2.*R+h))/(R+h);
+    float a=max(edge,0.)*mix(.24,1.,high), below=max(-edge,0.);
+    float day=1.-uStars;
+    vec3 rim=uHaze*vec3(2.,1.76,1.58)+vec3(.14,.14,.12)*day;
+    vec3 space=vec3(.00035,.00068,.002)+day*(
+      vec3(.0017,.019,.19)*exp(-a*16.)+vec3(.001,.104,.43)*exp(-a*47.));
+    space+=(stars*.85+mw*vec3(.55,.64,.92)*.055)*uStars*smoothstep(0.,.14,a);
+    vec3 air=mix(space,rim,exp(-a*125.));
+    if(edge<0.){
+      const float cloudHeight=2300.;
+      float c=(h-cloudHeight)*(2.*R+h+cloudHeight);
+      float b=-(R+h)*d.y;
+      float path=c/(b+sqrt(max(0.,b*b-c)));
+      vec2 km=(cameraPosition.xz+d.xz*path)*.001;
+      vec3 sea=vec3(.009,.049,.153)*(.01+.99*day);
+      // Local volumetric clouds and the island occupy the centre.
+      float banks=distantBanks(km,.00000017*path/max(.07,-d.y))*smoothstep(13.,29.,length(km));
+      vec3 white=(uHaze*.45+vec3(.61,.63,.66)*day);
+      sea=mix(sea,white,banks*.93);
+      air=mix(sea,rim,exp(-below*10.));
+    }
+    air+=uGlow*(.18*pow(mu,8.)*exp(-a*21.)*uSunHalo+.65*pow(mu,80.));
+    col=mix(col,air,high);
+  }
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

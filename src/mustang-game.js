@@ -450,6 +450,11 @@ export async function loadPlane(
   plane.sheetLoad=new THREE.Vector4(0,0,0,0);
   plane.group.traverse(node => {
     const m=node.material;
+    // Keep the pilot visible without a second full-scene transmission pass.
+    if(m?.name.startsWith('Glass')){
+      m.transmission=0;m.transparent=true;m.opacity=.31;m.side=THREE.FrontSide;
+      m.color.setHex(0x30485e);m.metalness=.54;m.roughness=.12;
+    }
     if (!node.isMesh || !m || !/^P51D_0[12346]_/.test(m.name)) return;
     node.geometry.setAttribute('skinPoint',node.geometry.attributes.position);
     if(skins.has(m))return;

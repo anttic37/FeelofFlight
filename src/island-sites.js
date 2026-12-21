@@ -21,7 +21,7 @@ function sample(x,z,height){
   const a=Math.atan2(-dx,-dz);
   return {x,z,h,c:Math.cos(a),s:Math.sin(a),slope:Math.hypot(dx,dz)/84};
 }
-export function alpineStrip(height,strips,peak){
+export function alpineStrip(height,strips,peak,supported){
   if(strips.some(r=>r.elev>305))return;
   let best,score=Infinity;
   for(let i=0;i<380;i++){
@@ -47,7 +47,7 @@ export function alpineStrip(height,strips,peak){
         }
       }
       const quality=cost+over*1.6-h*.032;
-      if(cost<62&&over<32&&quality<score){
+      if(cost<62&&over<32&&quality<score&&supported(x,z,heading,320,Math.round(h))){
         score=quality;best={x,z,heading,elev:Math.round(h),width:19,length:320,m:55,pad:175,name:'Summit',alpine:true};
       }
     }

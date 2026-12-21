@@ -1,3 +1,4 @@
+import {plantMaterial,plantPatch} from './understory.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import {reserved} from './island-sites.js';
@@ -7,11 +8,28 @@ import {ATMO} from './atmosphere.js';
 // empty. Duplicate the border samples for bilinear filtering across pages.
 const SPAN=16384,RES=SPAN,CELL=1,PAGE=64,STRIDE=PAGE+2,GRID_SIZE=SPAN/PAGE;
 const COLS=60,SIZE=COLS*STRIDE;
-const pages=new Uint8Array(GRID_SIZE*GRID_SIZE*2);
-const pageMap=new THREE.DataTexture(pages,GRID_SIZE,GRID_SIZE,THREE.RGFormat);
+const pages=new Uint8Array(GRID_SIZE*GRID_SIZE*4);
+const pageMap=new THREE.DataTexture(pages,GRID_SIZE,GRID_SIZE,THREE.RGBAFormat);
 pageMap.needsUpdate=true;
 export const assetPagesUniform={value:pageMap};
 export const assetPageSize=PAGE;
+// B selects a runway in the terrain paint atlas. Padded page bounds
+// are disjoint because airfields are spaced at least 1 km apart.
+export function indexAirfields(strips){
+ for(let i=2;i<pages.length;i+=4)pages[i]=0;
+ strips.forEach((r,index)=>{
+  const radius=Math.ceil((r.length/2+30)/PAGE);
+  const x=Math.floor((r.x+SPAN/2)/PAGE),z=Math.floor((r.z+SPAN/2)/PAGE);
+  for(let j=Math.max(0,z-radius);j<=Math.min(GRID_SIZE-1,z+radius);j++)
+  for(let k=Math.max(0,x-radius);k<=Math.min(GRID_SIZE-1,x+radius);k++)
+  {
+   const dx=(k+.5)*PAGE-SPAN/2-r.x,dz=(j+.5)*PAGE-SPAN/2-r.z;
+   if(Math.abs(dx*r._c-dz*r._s)<r.width/2+60 && Math.abs(dx*r._s+dz*r._c)<r.length/2+60)
+    pages[4*(j*GRID_SIZE+k)+2]=index+1;
+  }
+ });
+ pageMap.needsUpdate=true;
+}
 let nextPage=1;
 const data=new Uint8Array(SIZE*SIZE);
 const texture=new THREE.DataTexture(data,SIZE,SIZE,THREE.RedFormat);
@@ -51,7 +69,7 @@ export function groundChanged(key,since){return (revisions.get(key)||0)>since;}
 export const assetGroundStats={pads:0,routes:0,rejected:0,routePoints:[],sites:[],bytes:data.byteLength+pages.byteLength+fields.byteLength};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function address(px,pz,u,v,write){
- const i=2*(pz*GRID_SIZE+px);
+ const i=4*(pz*GRID_SIZE+px);
  if(write&&!pages[i]&&!pages[i+1]){
   if(nextPage>=COLS*COLS)return -1;
   pages[i]=nextPage%COLS;pages[i+1]=Math.floor(nextPage/COLS);
@@ -158,8 +176,8 @@ export function assetFooting(group,site,radius,material){
 export function addSiteDetails(group,sites){
  const cabinetMat=new THREE.MeshStandardMaterial({color:0x686c5b,roughness:.9});
  const rockMat=new THREE.MeshStandardMaterial({color:0x77746a,roughness:1,flatShading:true});
- const bushMat=new THREE.MeshStandardMaterial({color:0x515d37,roughness:1,flatShading:true});
- for(const mat of [cabinetMat,rockMat,bushMat]){mat.onBeforeCompile=s=>{Object.assign(s.uniforms,ATMO);s.vertexShader=s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+ const bushMat=plantMaterial('site',0x718347);
+ for(const mat of [cabinetMat,rockMat]){mat.onBeforeCompile=s=>{Object.assign(s.uniforms,ATMO);s.vertexShader=s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
  vec3 root=(modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).xyz;
  transformed*=1.-smoothstep(700.,1300.,distance(root.xz,cameraPosition.xz));`);};mat.customProgramCacheKey=()=> 'asset-details-v1';}
  const cabinets=[],stones=[],bushes=[];
@@ -185,8 +203,7 @@ export function addSiteDetails(group,sites){
  const pos=rock.attributes.position;
  for(let i=0;i<pos.count;i++)pos.setY(i,Math.min(.6,pos.getY(i))+.23*pos.getX(i)-.12*pos.getZ(i));
  rock.computeVertexNormals();
- const scrub=mergeGeometries([new THREE.IcosahedronGeometry(.8,0).translate(-.38,.13,0),
-  new THREE.IcosahedronGeometry(.68,0).translate(.38,.4,.14),new THREE.IcosahedronGeometry(.62,0).translate(.23,.08,-.48)]);
+ const scrub=plantPatch('hedge');
  batch(cabinets,cabinet,cabinetMat,'Site electrical cabinets');batch(stones,rock,rockMat,'Site edge stones');batch(bushes,scrub,bushMat,'Site edge scrub');
  assetGroundStats.cabinets=cabinets.length;assetGroundStats.stones=stones.length;assetGroundStats.bushes=bushes.length;
  const feet=group.children.filter(o=>o.name==='Embedded asset footing');

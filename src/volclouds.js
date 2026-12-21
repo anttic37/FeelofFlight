@@ -424,6 +424,14 @@ function patchCloudSampling(clouds, amount, cells) {
     if (mode !== 'legacy') src = src.replace(marker,
       'return vec2(0.5) + position.yz / '+capTileMetres(1).toFixed(2)+';');
     if (cells) src = hybridShader(src, view);
+    // Neither pass averages consecutive samples in full-frame mode. Changing
+    // the noise slice each frame flickers both the ray start and the choice
+    // of shadow projection. Keep a little spatial dither only in the view.
+    if (NO_HISTORY) {
+      src=src.replace('float stbn = getSTBN();', view
+        ? 'float stbn = .5 + .35 * (interleavedGradientNoise(gl_FragCoord.xy) - .5);'
+        : 'float stbn = .5;');
+    }
     if (view && PARAMS.get('clouddebug') === 'uv') {
       // Project a 2 km colour grid. Flag invalid legacy UVs in magenta.
       src = src.replace('outputColor = color;', `
@@ -1042,10 +1050,12 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     handlesOverlay: !!overlayScene,
     sceneDepth: stableDepth,
     // rays first: the sun's screen position and the live overlay texture are per frame
-    render: () => {
+    render: (dt) => {
+      // Include the downward slant path to the island from the stratosphere.
+      clouds.clouds.maxRayDistance=18000+Math.min(22000,Math.max(0,camera.position.y-3400));
       rays.update(sunDir, camera, clouds.atmosphereOverlay && clouds.atmosphereOverlay.map);
       photo.update(camera,sunDir,stableDepth,clouds.atmosphereOverlay?.map);
-      composer.render();
+      composer.render(dt);
     },
     setSize: (w, h) => composer.setSize(w, h),
     dispose: () => { photo.dispose(); procedural.forEach(p => p.dispose && p.dispose()); composer.dispose(); },

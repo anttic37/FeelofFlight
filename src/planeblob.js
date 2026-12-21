@@ -25,7 +25,7 @@ import { SUN_DIR } from './atmosphere.js';
 const SPAN = 11.3;      // P-51D wingspan, m
 const LENGTH = 9.8;     // nose to tail, m
 
-function silhouetteTexture(mask = 15, jet = false,flyer=false,heavy=false) {
+function silhouetteTexture(mask = 15, jet = false,flyer=false,heavy=false,u2=false,heli=false,harrier=false) {
   const S = 256;
   const cv = document.createElement('canvas');
   cv.width = cv.height = S;
@@ -37,12 +37,32 @@ function silhouetteTexture(mask = 15, jet = false,flyer=false,heavy=false) {
   ctx.scale(px, px);
   ctx.fillStyle = 'rgba(0,0,0,1)';
   const poly = (pts) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill(); };
+  if(harrier){
+    ctx.scale(1/1.29,1/1.29);
+    for(const s of [-1,1]){
+      poly([[0,-7.2],[s*.64,-5],[s*1.29,-3],[s*1.1,1.4],[s*.2,6.9],[0,6.9]]);
+      if(mask&(s<0?1:2))poly([[0,-2],[s*4.62,.92],[s*4.62,2],[0,1.52]]);
+      if(mask&(s<0?4:8))poly([[0,3.8],[s*2.15,5.45],[s*2.15,6.18],[0,5.92]]);
+    }
+  }else if(heli){
+    ctx.beginPath();ctx.ellipse(0,-.32,.56,1.42,0,0,Math.PI*2);ctx.fill();
+    poly([[-.22,0],[.22,0],[.078,4.2],[-.078,4.2]]);
+    ctx.globalAlpha=.16;ctx.beginPath();ctx.arc(0,0,3.54,0,Math.PI*2);ctx.fill();
+  }else{
   // fuselage: a long lozenge, nose at -4.9, tail at +4.9, widest at the wing root
   ctx.beginPath();
-  ctx.ellipse(0, flyer ? 0 : .3, flyer ? .48 : .62, flyer?1.12:4.9, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, u2?0:flyer ? 0 : .3, u2?.32:flyer ? .48 : .62, u2?3.4:flyer?1.12:4.9, 0, 0, Math.PI * 2);
   ctx.fill();
   // wing: laminar-flow planform, straight-ish leading edge, tapered, slight sweep
   for (const side of [-1,1]) {
+    if(u2){
+      if(mask & (side<0?1:2)){
+        poly([[0,-.8],[side*5.65,.07],[side*5.65,.69],[0,.76]]);
+        ctx.fillRect(side*2.43-.155,-1.13,.31,2.1);
+      }
+      if(mask & (side<0?4:8))poly([[0,2.21],[side*1.35,2.54],[side*1.35,3.04],[0,3.05]]);
+      continue;
+    }
     if(flyer){
       if(mask & (side<0?1:2))ctx.fillRect(0,-.91,side*(side<0?5.59:5.68),1.82);
       ctx.fillRect(side*.63-.055,-2.81,.11,3.83);
@@ -68,8 +88,9 @@ function silhouetteTexture(mask = 15, jet = false,flyer=false,heavy=false) {
   }
   // horizontal stabiliser
   for (const side of [-1,1]) {
-    if (!flyer && mask & (side < 0 ? 4 : 8))
+    if (!u2 && !flyer && mask & (side < 0 ? 4 : 8))
       poly([[0,3.4],[side*.4,3.4],[side*2.15,3.85],[side*2.15,4.25],[side*.4,4.7],[0,4.7]]);
+  }
   }
   // soften the edge: a real shadow from altitude has a penumbra long before this texture
   // is magnified, and a crisp cut-out reads as a sticker
@@ -116,10 +137,10 @@ export function groundHitAlongSun(pos, heightAt, out) {
   return t;
 }
 
-export function createPlaneBlob(scene, heightAt, jet=false,flyer=false,heavy=false) {
-  const size=heavy ? 2.8 : jet ? 1.56 : flyer?1.09:1;
+export function createPlaneBlob(scene, heightAt, jet=false,flyer=false,heavy=false,u2=false,heli=false,harrier=false) {
+  const size=harrier?1.29:u2?2.83:heavy ? 2.8 : jet ? 1.56 : flyer?1.09:1;
   const mat = new THREE.MeshBasicMaterial({
-    map: silhouetteTexture(15,jet,flyer,heavy), color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
+    map: silhouetteTexture(15,jet,flyer,heavy,u2,heli,harrier), color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
   });
   // unit quad in XZ: local +x = canvas right, local +z = canvas DOWN (tail); nose is -z
@@ -154,7 +175,7 @@ export function createPlaneBlob(scene, heightAt, jet=false,flyer=false,heavy=fal
     const mask = surfaces ? surfaces.wingPort | surfaces.wingStarboard<<1 |
       (flyer?surfaces.elevatorPort:surfaces.stabilizerPort)<<2 |
       (flyer?surfaces.elevatorStarboard:surfaces.stabilizerStarboard)<<3 : 15;
-    if (!silhouettes.has(mask)) silhouettes.set(mask, silhouetteTexture(mask,jet,flyer,heavy));
+    if (!silhouettes.has(mask)) silhouettes.set(mask, silhouetteTexture(mask,jet,flyer,heavy,u2,heli,harrier));
     mat.map = silhouettes.get(mask);
     mesh.visible = true;
     mat.opacity = 0.6 * k;

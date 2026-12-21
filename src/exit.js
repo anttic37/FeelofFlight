@@ -1,41 +1,18 @@
 import * as T from 'three';
-import {assembly,paint} from './aircraft-art.js';
+import {makeSeat} from './cockpit.js';
 
 const {smoothstep}=T.MathUtils;
 const up=new T.Vector3(0,1,0);
 
-function makeSeat(scene){
-  const {part,rod,box,finish}=assembly({group:scene});
-  const seat=part(scene,'Escape seat');
-  const frame=paint(0x41494b,.7,.39),pad=paint(0x555940,.04,.96);
-  const rubber=paint(0x181e23),yellow=paint(0xffbb27);
-  box(seat,frame,0,-.17,-.04,.5,.08,.56);
-  box(seat,pad,0,-.107,-.048,.43,.075,.48);
-  box(seat,frame,0,.32,.256,.466,1.05,.086).rotation.x=.1;
-  box(seat,pad,0,.31,.192,.364,.59,.115).rotation.x=.1;
-  box(seat,rubber,0,.716,.218,.36,.29,.21);
-  for(const s of [-1,1]){
-    rod(seat,frame,[s*.20,-.26,.247],[s*.20,.87,.374],.041);
-    box(seat,rubber,s*.242,-.02,-.018,.046,.2,.4);
-    box(seat,yellow,s*.177,.736,.215,.024,.069,.206);
-    rod(seat,frame,[s*.203,-.12,-.175],[s*.208,.36,.222],.024);
-    rod(seat,yellow,[s*.062,-.115,-.294],[s*.043,-.004,-.319],.012);
-  }
-  rod(seat,yellow,[-.043,-.004,-.319],[.043,-.004,-.319],.012);
-  finish();seat.visible=false;
-  return seat;
-}
-
 // The exit and loose props use the same substeps as the jumper. Outward
 // motion always starts in aircraft axes, even during a rolling manoeuvre.
 export function makeExit(scene,plane,phys,kind,sound,fx,surfaceAt){
-  const flyer=kind==='flyer',belly=kind==='b17',jet=kind==='a10';
-  const eject=!flyer&&!belly;
-  const seat=eject?makeSeat(scene):null;
+  const flyer=kind==='flyer',belly=kind==='b17',jet=kind==='harrier'||kind==='a10'||kind==='u2';
+  const heli=kind==='xe285',eject=!flyer&&!belly&&!heli;
+  const seat=eject?makeSeat(scene,jet):null;
   const roof=eject?(jet?plane.group.getObjectByName('Canopy'):plane.canopy):null;
   const axis=new T.Quaternion(),flat=new T.Quaternion(),tmp=new T.Vector3();
-  const door=new T.Vector3(...(flyer?[-.96,-.41,-1.23]:belly?[0,-.27,-.72]:
-    jet?[0,.81,-4.89]:[0,.62,-.16]));
+  const door=new T.Vector3(0,-.27,-.72);
   const delay=belly?.32:eject?.12:0,split=jet?.77:.68;
   const clearance=eject?split+.085:belly?.68:1.02;
   const props=[];
@@ -52,6 +29,7 @@ export function makeExit(scene,plane,phys,kind,sound,fx,surfaceAt){
   }
   function begin(pos,v,g){
     time=0;launched=released=false;
+    if(!belly)door.copy(plane.pilot.position);
     anchor(pos,v);axis.copy(phys.quat);
     g.seated=eject?1:0;
     g.tipOut=flyer?1:0;
@@ -106,7 +84,7 @@ export function makeExit(scene,plane,phys,kind,sound,fx,surfaceAt){
         v.add(tmp.set(.48,-4.6,0).applyQuaternion(axis));
         sound.cue('exit');
       }else{
-        v.add(tmp.set(-2.6,-.64,-2.8).applyQuaternion(axis));
+        v.add((heli?tmp.set(-3.65,-1.7,-.3):tmp.set(-2.6,-.64,-2.8)).applyQuaternion(axis));
         g.fallRoll=-2.4;g.spin=-.56;
       }
     }
@@ -131,6 +109,11 @@ export function makeExit(scene,plane,phys,kind,sound,fx,surfaceAt){
     rig.quaternion.copy(axis).slerp(flat,ended?1:align);
     if(seat&&!released){seat.position.copy(rig.position);seat.quaternion.copy(rig.quaternion);}
   }
+  function dropSeat(velocity){
+    if(!seat||released)return;
+    released=true;
+    loose(seat,tmp.copy(velocity).addScaledVector(up,1.5),[2,.8,-1.7],.014);
+  }
   function reset(){
     if(hidden)roof.visible=true;
     hidden=false;
@@ -139,8 +122,8 @@ export function makeExit(scene,plane,phys,kind,sound,fx,surfaceAt){
     if(belly)for(const {door} of plane.doors)door.rotation.z=0;
     props.length=0;time=0;launched=released=false;
   }
-  return {begin,advance,pose,reset,get attached(){return !launched;},
+  return {begin,advance,pose,reset,dropSeat,get attached(){return !launched;},
     get clear(){return time>=clearance;},
-    get label(){return eject?'EJECTION':belly?'BELLY HATCH':'ROLL OUT';},
+    get label(){return eject?'EJECTION':heli?'SIDE EXIT':belly?'BELLY HATCH':'ROLL OUT';},
     get seatAttached(){return eject&&!released&&seat.visible;}};
 }

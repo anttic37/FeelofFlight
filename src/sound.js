@@ -28,7 +28,13 @@ export class SoundFX {
 
     this.master = ctx.createGain();
     this.master.gain.value = 0.35;
-    this.master.connect(ctx.destination);
+    if(this.isHarrier){
+      // Catch overlapping reflected wash, nozzle transients and impacts.
+      const limiter=ctx.createDynamicsCompressor();
+      limiter.threshold.value=-7;limiter.knee.value=6;limiter.ratio.value=12;
+      limiter.attack.value=.003;limiter.release.value=.15;
+      this.master.connect(limiter).connect(ctx.destination);
+    }else this.master.connect(ctx.destination);
 
     // engine
     this.engGain = ctx.createGain();
@@ -48,7 +54,7 @@ export class SoundFX {
       tone.start();
       return {e,tone,gain};
     });
-    for (const detune of this.isJet||this.engines?[]:[-7, 6]) {
+    for (const detune of this.isJet||this.engines?[]:this.isHeli?[0]:[-7, 6]) {
       const o = ctx.createOscillator();
       o.type = this.isFlyer ? 'triangle' : 'sawtooth';
       o.frequency.value = 80;
@@ -58,12 +64,38 @@ export class SoundFX {
       this.oscs.push(o);
     }
 
+    if(this.isHeli){
+      // A blade passage twice per revolution: modulate a low harmonic
+      // and filtered air noise at audio rate so the beat survives low fps.
+      const beat=ctx.createOscillator(),depth=ctx.createGain(),chop=ctx.createGain();
+      // Several in-phase harmonics give each blade pass a short pulse
+      // followed by a quiet interval. Keep the engine note independent.
+      beat.setPeriodicWave(ctx.createPeriodicWave(
+        new Float32Array([0,1,.65,.36,.15,.07]),new Float32Array(6)));
+      beat.frequency.value=590/30;
+      depth.gain.value=.86;chop.gain.value=1;
+      beat.connect(depth).connect(chop.gain);
+      const bass=ctx.createOscillator(),filter=ctx.createBiquadFilter();
+      bass.type='triangle';bass.frequency.value=59;
+      filter.type='bandpass';filter.frequency.value=360;filter.Q.value=1.2;
+      bass.connect(chop);filter.connect(chop);chop.connect(this.engGain);
+      bass.start();beat.start();
+      const tail=ctx.createOscillator(),tailLevel=ctx.createGain();
+      tail.type='triangle';tail.frequency.value=2670/30;
+      tailLevel.gain.value=.12;tail.connect(tailLevel).connect(this.engGain);tail.start();
+      this.blades={beat,bass,filter,depth,tail,tailLevel};
+    }
+
     // wind: looped noise buffer through a bandpass
     const len = ctx.sampleRate * 2;
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     this.noiseBuf = buf;
+    if(this.blades){
+      const air=ctx.createBufferSource();
+      air.buffer=buf;air.loop=true;air.connect(this.blades.filter);air.start();
+    }
     if(this.isJet){
       // Independent, continuously running voices. Each side follows the
       // corresponding animated fan, including its rundown after separation.
@@ -87,7 +119,22 @@ export class SoundFX {
         air.connect(rush).connect(breath).connect(gain);
         return {side,fan,hum,air,roar,gain,rush,breath,bass,whistle};
       });
-      this.initBurst();
+      if(this.isHarrier){
+        // One Pegasus core. Spread the bypass rush left/right, with a
+        // low reflected jet rumble which swells near the landing surface.
+        const voice=this.jetVoices[0];
+        const layer=(filterType,pan,offset)=>{
+          const src=ctx.createBufferSource(),filter=ctx.createBiquadFilter();
+          const gain=ctx.createGain(),panner=ctx.createStereoPanner();
+          panner.pan.value=pan;filter.type=filterType;filter.Q.value=1.35;
+          src.buffer=buf;src.loop=true;gain.gain.value=0;
+          src.connect(filter).connect(gain).connect(panner).connect(voice.gain);
+          src.start(0,offset);
+          return {filter,gain,src};
+        };
+        this.pegasus=[layer('lowpass',0,.19),layer('bandpass',-.85,.48),layer('bandpass',.85,.85)];
+        voice.fan.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(6),new Float32Array([0,1,.34,.15,.07,.025])));
+      }else this.initBurst();
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -309,22 +356,47 @@ export class SoundFX {
       const beat=1+side.s*.011+.004*Math.sin(this.time*2.7+side.s)+.002*Math.sin(this.time*13);
       const surge=side.surge;
       const flutter=.93+.045*Math.sin(this.time*(5.2+side.s))+.025*Math.sin(side.phase);
+      if(this.pegasus){
+        const reflection=phys.wash||0;
+        const vector=Math.sin(phys.nozzle*Math.PI/180);
+        const sweep=(phys.vectorSpeed||0)/52;
+        for(let i=0;i<3;i++){
+          const {src,filter,gain:band}=this.pegasus[i];
+          const pulse=1+.09*Math.sin(this.time*(11+i*2))+.06*Math.sin(side.phase*.61+i);
+          const volume=i?(.18+.21*vector+.24*surge)*n*n+.19*sweep:.55*n+2.42*reflection;
+          filter.frequency.setTargetAtTime(i?450+1190*n+770*sweep+137*i:92+136*reflection,t,.054);
+          src.playbackRate.setTargetAtTime(.48+.56*n+i*.035,t,.052);
+          band.gain.setTargetAtTime(volume*pulse,t,.043);
+        }
+      }
       rush.frequency.setTargetAtTime(660+2290*n+880*surge,t,.052);
       breath.gain.setTargetAtTime((.07+.21*n+.53*surge)*flutter,t,.036);
       bass.gain.setTargetAtTime(.148+.098*n+.14*surge,t,.064);
       whistle.gain.setTargetAtTime(.047+.016*n+.05*surge,t,.068);
-      fan.frequency.setTargetAtTime((215+735*n*n)*beat,t,.05);
-      hum.frequency.setTargetAtTime((44+89*n)*beat,t,.065);
+      fan.frequency.setTargetAtTime((this.pegasus?143+681*n*n:215+735*n*n)*beat,t,.05);
+      hum.frequency.setTargetAtTime((this.pegasus?32+54*n:44+89*n)*beat,t,.065);
       air.playbackRate.setTargetAtTime((.5+.78*n)*beat,t,.08);
       roar.frequency.setTargetAtTime(175+1810*n*n+420*surge,t,.065);
-      gain.gain.setTargetAtTime(this.muted?0:Math.sqrt(n)*(.37+.21*n+.14*surge)*flutter*(this.pulseOn ? .72:1),t,.055);
+      gain.gain.setTargetAtTime(this.muted?0:Math.sqrt(n)*(this.pegasus?.34+.34*n+.12*surge:.37+.21*n+.14*surge)*flutter*(this.pulseOn ? .72:1),t,.055);
     }
     if(!this.isJet){
-      const engFreq = this.isFlyer ? phys.flyerRPM/15+.46*Math.sin(this.time*5):42 + thr * 78 + spd * 0.25 + od * 26;
+      if(this.blades){
+        const hz=phys.rotorRPM/30;
+        this.blades.beat.frequency.setTargetAtTime(hz,t,.06);
+        this.blades.bass.frequency.setTargetAtTime(3*hz,t,.06);
+        const load=Math.abs(phys.loadChange);
+        const slap=Math.min(1,Math.max(0,-phys.vel.y*.14)+Math.abs(phys.angVel.z)*.26);
+        this.blades.filter.frequency.setTargetAtTime(280+thr*510+350*slap+170*load,t,.09);
+        this.blades.depth.gain.setTargetAtTime(.58+.42*thr+.68*slap+.28*load,t,.07);
+        this.blades.tail.frequency.setTargetAtTime(hz*2670/590,t,.055);
+        this.blades.tailLevel.gain.setTargetAtTime((.13+.078*Math.abs(phys.angVel.y))*
+          phys.surfaces.rudder*phys.surfaces.fin,t,.06);
+      }
+      const engFreq = this.isHeli ? phys.rotorRPM/6+.9*Math.sin(this.time*9):this.isFlyer ? phys.flyerRPM/15+.46*Math.sin(this.time*5):42 + thr * 78 + spd * 0.25 + od * 26;
       this.oscs.forEach(o => o.frequency.setTargetAtTime(engFreq, t, 0.06));
       this.engFilter.frequency.setTargetAtTime(300 + thr * 950 + spd * 4 + od * 1100, t, 0.08);
       this.motorPhase=((this.motorPhase||0)+dt*engFreq)%(2*Math.PI);
-      const engine=this.isFlyer ? (.068+thr*.19)*(.84+.16*Math.sin(this.motorPhase))*phys.surfaces.propeller : .045 + thr*.16 + od*.06;
+      const engine=this.isHeli ? (.084+thr*.095)*phys.surfaces.propeller:this.isFlyer ? (.068+thr*.19)*(.84+.16*Math.sin(this.motorPhase))*phys.surfaces.propeller : .045 + thr*.16 + od*.06;
       this.engGain.gain.setTargetAtTime(this.muted || phys.crashed ? 0 : engine, t, phys.crashed ? .25 : .08);
     }
 
@@ -332,6 +404,7 @@ export class SoundFX {
     // scream gets louder, brighter and rougher the deeper into the red you go
     const ovs = Math.min(1, Math.max(0, phys.overspeed ?? 0));
     let wind = Math.min(.50+ovs*.34,Math.pow(spd/165,1.4)*.43);
+    if(this.isHeli)wind*=2.6;
     if(this.isFlyer)wind*=3.2+Math.abs(phys.flyerGust||0)*2.5+3*phys.stallMargin;
     if (phys.stalled) wind *= 1 + 0.5 * Math.sin(this.time * Math.PI * 2 * 9); // buffet
     if (ovs > 0) wind *= 1 + 0.18 * ovs * Math.sin(this.time * Math.PI * 2 * 11); // flutter

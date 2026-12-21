@@ -69,6 +69,7 @@ export function createWorld(scene, renderer) {
   // NOT write depth — see createSkyMaterial, which explains why that matters to
   // the clouds.
   const sky = new THREE.Mesh(new THREE.SphereGeometry(8500, 24, 16), createSkyMaterial());
+  sky.renderOrder=-100;
   scene.add(sky);
 
   const sunDir = SUN_DIR;
@@ -351,7 +352,7 @@ export function createWorld(scene, renderer) {
         sun.shadow.bias = -0.0006 * 950 / (far - cam.near);
       }
     }
-    sky.position.set(planePos.x, 0, planePos.z);
+    sky.position.copy(planePos);
     terrain.update(planePos);
     forest.update(planePos,time,wind);
     scatter.update(planePos, time);

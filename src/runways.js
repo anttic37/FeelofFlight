@@ -10,7 +10,6 @@ function tintPart(geo,hex){
 }
 import { noise2 } from './noise.js';
 import { RUNWAYS, heightAt } from './heightcore.js';
-import { injectGroundFX } from './groundfx.js';
 import { tintUnlit } from './atmosphere.js';
 
 // Runway meshes, markings, lights, windsocks + the hangar. The strips, the
@@ -26,34 +25,9 @@ export {
 export function createRunways(scene) {
   const group = new THREE.Group();group.userData.collisionObstacle=true;group.userData.collisionLabel="airfield structure";
 
-  // Shared aggregate and paving seams. The full width maps to one strip.
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = 512;
-  const ctx = cv.getContext('2d');
-  const asphalt=ctx.createImageData(512,512);
+  // The asphalt and all painted markings belong to the terrain material.
   let seed=365;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  for(let x=0;x<512;x++){
-    const edge=Math.abs(x-255.5)/256;
-    const base=78+edge**5*15+rand()*3-(x%85===0?10:0);
-    for(let y=0;y<512;y++){
-      const i=(y*512+x)*4,v=base+(rand()+rand()-1)*20;
-      asphalt.data[i]=v; asphalt.data[i+1]=v+1;
-      asphalt.data[i+2]=v+2; asphalt.data[i+3]=255;
-    }
-  }
-  ctx.putImageData(asphalt,0,0);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  tex.repeat.y = 24;
-
-  const markGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  // Paint on tarmac, and paint is lit like anything else — but a MeshBasicMaterial is not, so
-  // the markings held their midday grey while the runway under them went orange and then
-  // dark. Tinted rather than converted to a lit material: these are instanced by the hundred
-  // and stay flat and legible from the air, which is why they were Basic to begin with.
   const markMat = tintUnlit(new THREE.MeshBasicMaterial({ color: 0xd6d6ca }));
   const lightGeo = new THREE.SphereGeometry(0.42, 8, 6);
   // NOT tinted, and that is the point of the distinction: an edge light emits, so it should
@@ -88,87 +62,10 @@ export function createRunways(scene) {
   const mtx = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   q.identity();
 
-  // designation-number quads: one canvas per distinct label, tinted like the other paint
-  const numGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const numTexCache = {};
-  const numMat = (label) => {
-    if (!numTexCache[label]) {
-      const c = document.createElement('canvas');
-      c.width = 128; c.height = 192;
-      const x = c.getContext('2d');
-      x.clearRect(0, 0, 128, 192);
-      x.fillStyle = '#dcdcd0';
-      x.font = '700 118px Arial, sans-serif';
-      x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(label, 64, 100);
-      const t = new THREE.CanvasTexture(c);
-      t.colorSpace = THREE.SRGBColorSpace;
-      t.anisotropy = 4;
-      numTexCache[label] = tintUnlit(new THREE.MeshBasicMaterial({ map: t, transparent: true }));
-    }
-    return numTexCache[label];
-  };
-
   for (const r of RUNWAYS) {
     const g = new THREE.Group();
     g.position.set(r.x, r.elev, r.z);
     g.rotation.y = r.heading;
-
-    const stripMat = new THREE.MeshStandardMaterial({ map: tex, roughness: .91, flatShading: true });
-    injectGroundFX(stripMat, { detail: false, runway:true });
-    const strip = new THREE.Mesh(
-      new THREE.PlaneGeometry(r.width, r.length, 1, 10).rotateX(-Math.PI / 2),
-      stripMat
-    );
-    strip.position.y = 0.08;
-    strip.receiveShadow = true;
-    g.add(strip);
-
-    // white markings: centerline dashes + threshold piano bars
-    const dashN = Math.floor((r.length - 80) / 30) + 1;
-    const marks = new THREE.InstancedMesh(markGeo, markMat, dashN + 18);
-    let mi = 0;
-    for (let k = 0; k < dashN; k++) {
-      p.set(0, 0.12, -(dashN - 1) * 15 + k * 30);
-      s.set(0.6, 1, 10);
-      marks.setMatrixAt(mi++, mtx.compose(p, q, s));
-    }
-    const slot = r.width / 6;
-    for (const side of [-1,1]) {
-      p.set(side*(r.width/2-.65),.115,0);
-      s.set(.32,1,r.length-6);
-      marks.setMatrixAt(mi++,mtx.compose(p,q,s));
-      for (const end of [-1,1]) {
-        p.set(side*r.width*.245,.12,end*r.length*.32);
-        s.set(1.65,1,16);
-        marks.setMatrixAt(mi++,mtx.compose(p,q,s));
-      }
-    }
-    for (const end of [-1, 1]) {
-      for (let k = 0; k < 6; k++) {
-        p.set(-r.width / 2 + (k + 0.5) * slot, 0.12, end * (r.length / 2 - 10));
-        s.set(slot * 0.5, 1, 9);
-        marks.setMatrixAt(mi++, mtx.compose(p, q, s));
-      }
-    }
-    g.add(marks);
-
-    // RUNWAY DESIGNATION NUMBERS, one per threshold, from the strip's real bearing.
-    // The designator is the magnetic-style heading you fly WHEN LANDING OVER that end,
-    // rounded to tens — so the two ends differ by 18, exactly like the real thing. Painted
-    // just inside the piano keys, top of the glyph toward the runway centre, which is what
-    // makes it read upright to a pilot on final and upside-down to everyone else.
-    for (const end of [-1, 1]) {
-      const brg = Math.atan2(-end * Math.sin(r.heading), end * Math.cos(r.heading));
-      let n = Math.round(((brg * 180 / Math.PI + 360) % 360) / 10);
-      if (n === 0) n = 36;
-      const label = String(n).padStart(2, '0');
-      const numMesh = new THREE.Mesh(numGeo, numMat(label));
-      numMesh.position.set(0, 0.125, end * (r.length / 2 - 26));
-      numMesh.rotation.y = end === 1 ? 0 : Math.PI;
-      numMesh.scale.set(7, 1, 10);
-      g.add(numMesh);
-    }
 
     // edge lights (amber) + threshold rows (green), unlit so they read as emissive.
     // EACH ONE STANDS ON A POLE now: the lamps used to be spheres floating at 0.5 with
@@ -346,10 +243,15 @@ export function createRunways(scene) {
     for (const end of [-1, 1]) {
       for (let bar = 1; bar <= APP_BARS; bar++) {
         const lz = end * (r.length / 2 + bar * 58);
-        // one ground height for the whole bar, sampled at its centre
+        // Stop the array at the bank or a cliff. Sample both feet and
+        // the outer lamps so a sloping verge cannot leave one end floating.
         const cx = r.x + lz * r._s, cz = r.z + lz * r._c;
-        const gy = Math.max(0.2, heightAt(cx, cz));
-        const redBar = bar <= 3;
+        const redBar = bar <= 3, span=redBar?22.5:11.5;
+        const ground=u=>heightAt(cx+u*r._c,cz-u*r._s);
+        const left=ground(-.32*span), right=ground(.32*span);
+        const levels=[left,right,ground(0),ground(-span/2),ground(span/2)];
+        const gy=Math.max(...levels), low=Math.min(...levels);
+        if(low<1.5 || gy-low>2.5 || Math.abs(gy-r.elev)>bar*6)break;
         const lamps = redBar ? [[-10.5, lampRed], [-8.5, lampRed], [-6.5, lampRed], [-5, lampWhite], [0, lampWhite], [5, lampWhite], [6.5, lampRed], [8.5, lampRed], [10.5, lampRed]]
                              : [[-5, lampWhite], [0, lampWhite], [5, lampWhite]];
         s.set(1.25, 1.25, 1.25);
@@ -360,15 +262,17 @@ export function createRunways(scene) {
           appLights.setColorAt(ai++, col);
         }
         // the rail spans the lamps; two legs carry it to the ground
-        const span = (redBar ? 22.5 : 11.5);
+
         p.set(cx, gy + 0.38, cz);
         s.set(span, 1, 1);
         appFrames.setMatrixAt(afi++, mtx.compose(p, qr, s));
         for (const leg of [-0.32, 0.32]) {
           const lx = leg * span;
           const wx = r.x + lx * r._c + lz * r._s, wz = r.z - lx * r._s + lz * r._c;
-          p.set(wx, gy + 0.19, wz);
-          s.set(1, 0.42, 1);          // the 0.95 stalk cut down to reach rail height
+          const base=(leg<0?left:right)-.18;
+          const rise=gy+.38-base;
+          p.set(wx,base+rise/2,wz);
+          s.set(1,rise/.95,1);
           appLegs.setMatrixAt(ali++, mtx.compose(p, qr, s));
         }
       }

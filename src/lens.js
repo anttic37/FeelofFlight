@@ -13,6 +13,16 @@ uniform vec4 filmParams; // near, far, shutter, sun power
 uniform vec4 subject; // projected centre, radius, eye distance
 uniform vec4 scatter; // sun UV, forward scatter, cloud map available
 uniform vec2 pixel;
+uniform vec4 exhaustA;
+uniform vec4 exhaustB; // nozzle position and projected wake vector
+uniform vec4 exhaustData; // width, power, time, depth
+float plume(vec4 ray,vec2 p,vec2 aspect){
+  vec2 rel=(p-ray.xy)*aspect,dir=ray.zw*aspect;
+  float t=clamp(dot(rel,dir)/max(.000001,dot(dir,dir)),0.,1.);
+  vec2 delta=rel-dir*t;
+  float width=exhaustData.x*(.47+1.6*t);
+  return (1.-smoothstep(0.,width*width,dot(delta,delta)))*(1.-t*t);
+}
 void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
   vec2 r=uv*2.-1.;
   float edge=smoothstep(.15,2.,dot(r,r));
@@ -27,6 +37,16 @@ void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
   float metres=filmParams.x/(1.-z+z*filmParams.x/filmParams.y);
   float day=filmParams.w;
   vec2 aspect=vec2(pixel.y/pixel.x,1.);
+  if(exhaustData.y>.01 && metres>exhaustData.w){
+    float heat=max(plume(exhaustA,p,aspect),plume(exhaustB,p,aspect))*exhaustData.y;
+    if(heat>.004){
+      float t=exhaustData.z;
+      vec2 m=p*aspect*337.;
+      vec2 wave=sin(m.xy+vec2(13.,-11.)*t+1.8*sin(m.yx*.57+t*7.));
+      wave+=.56*cos(m.yx*2.9+t*16.+sin(m.xy*1.17));
+      color=mix(color,texture2D(inputBuffer,p+pixel*wave*2.45*heat).rgb,.88);
+    }
+  }
   // Reproject static scenery. Near the followed subject, reject samples
   // at its depth too, so no wing or line leaves a coloured streak.
   float radius=length((p-subject.xy)*aspect);
@@ -49,7 +69,8 @@ void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
     color=mix(color,sum/weight,.9*smoothstep(.7,2.4,n));
   }
   vec3 rgb=max(vec3(0.),color+inputColor.rgb-original);
-  float distanceFade=smoothstep(530.,7700.,metres)*(1.-smoothstep(.99998,1.,z));
+  float distanceFade=smoothstep(530.,7700.,metres)*(1.-smoothstep(.99998,1.,z))
+    * (1.-smoothstep(12000.,20800.,metres));
   float forwardGlow=scatter.z*exp(-5.*length((p-scatter.xy)*aspect));
   vec3 veil=mix(vec3(.22,.34,.49),vec3(.69,.61,.48),forwardGlow);
   rgb=mix(rgb,veil,day*distanceFade*.115);
@@ -98,12 +119,19 @@ export function makeLens(){
   });
   const quad=new FullScreenQuad(meter);
   const u={filmDepth:{value:null},exposureMap:{value:null},cloudVeil:{value:null},
+    exhaustA:{value:new T.Vector4()},exhaustB:{value:new T.Vector4()},exhaustData:{value:new T.Vector4(0,0,0,0)},
     previousClip:{value:new T.Matrix4()},filmParams:{value:new T.Vector4()},
     subject:{value:new T.Vector4()},scatter:{value:new T.Vector4()},pixel:{value:new T.Vector2()}};
   const prev=new T.Matrix4(),rotation=new T.Quaternion(),location=new T.Vector3();
   const v=new T.Vector3(),forward=new T.Vector3();
   function frame(camera,sun,depth,overlay){
     const data=camera.userData;
+    u.exhaustData.value.y=0;
+    if(data.heat){
+      u.exhaustA.value.copy(data.heat.left);
+      u.exhaustB.value.copy(data.heat.right);
+      u.exhaustData.value.copy(data.heat.params);
+    }
     const now=performance.now(),dt=(now-last)*.001;
     const cut=!last||lastShot!==data.shot||dt>.15||rotation.angleTo(camera.quaternion)>.24||
       location.distanceToSquared(camera.position)>30**2;

@@ -1,0 +1,97 @@
+// Run with Node 22.15+ using the game's own copy of Three.
+import assert from 'node:assert/strict';
+import {registerHooks} from 'node:module';
+import * as THREE from '../assets/three-r164/build/three.module.min.js';
+
+registerHooks({resolve(id,ctx,next){
+  if(id==='three')return next(new URL('../assets/three-r164/build/three.module.min.js',import.meta.url).href,ctx);
+  if(id.startsWith('three/addons/'))return next(new URL('../assets/three-r164/examples/jsm/'+id.slice(13),import.meta.url).href,ctx);
+  return next(id,ctx);
+}});
+
+const {loadPlane,updatePlaneVisual}=await import('../src/harrier.js');
+const {HarrierFlight}=await import('../src/harrier-flight.js');
+const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(4*w*h)}),fillRect(){},clearRect(){},
+  strokeRect(){},fillText(){},createLinearGradient:()=>({addColorStop(){}}),
+  beginPath(){},arc(){},fill(){},lineTo(){},closePath(){},
+  getImageData:()=>({data:[]}),putImageData(){}};
+globalThis.document={createElement:()=>({getContext:()=>ctx})};
+const plane=await loadPlane();
+const bounds=new THREE.Box3().setFromObject(plane.group,true);
+const size=bounds.getSize(new THREE.Vector3());
+assert.ok(Math.abs(size.x-9.25)<.09&&Math.abs(size.z-14.1)<.06,'Harrier span and length');
+assert.equal(plane.legs.length,4);
+for(const {leg} of plane.legs){
+  const floor=new THREE.Box3().setFromObject(leg,true).min.y;
+  assert.ok(Math.abs(floor+1.55)<.006,leg.name+' contact at '+floor);
+}
+updatePlaneVisual(plane,{pitchSm:.7},{gearTransit:.25,throttle:1,airspeed:0});
+assert.ok(plane.legs.every(({leg})=>leg.visible&&leg.scale.y===1));
+assert.ok(plane.wings.every(({tail,elevator})=>tail.rotation.x<0&&elevator.rotation.x===0));
+assert.ok(plane.inletDoors.every(({door})=>Math.abs(door.rotation.y)>.3));
+updatePlaneVisual(plane,{},{gearTransit:0,throttle:1,airspeed:120});
+assert.ok(plane.inletDoors.every(({door})=>Math.abs(door.rotation.y)<.05));
+assert.ok(plane.legs.every(({leg})=>!leg.visible));
+const p=new HarrierFlight(()=>({h:0,type:'runway'}));
+p.configureAirframe(plane.groundContact);
+p.sampleWind=()=>p.wind.set(0,0,0);
+function reset(y=0){
+  p.resetTo({x:0,z:0,y,yaw:0,speed:0,grounded:!y,gearDown:true});
+}
+function fly(seconds,cmd={}){
+  const c={throttle:1,roll:0,pitch:0,yaw:0,...cmd};
+  for(let i=0;i<seconds*120&&!p.crashed;i++)p.update(1/120,c);
+  assert.ok(Number.isFinite(p.pos.length()+p.speed+p.nozzle+p.quat.length()));
+}
+function checkOutlets(angle){
+  assert.ok(Math.abs(p.nozzle-angle)<.001);
+  updatePlaneVisual(plane,{},p,1/60);
+  plane.group.updateMatrixWorld(true);
+  assert.equal(plane.ducts.length,4);
+  const a=angle*Math.PI/180;
+  const exhaust=new THREE.Vector3(0,-Math.sin(a),Math.cos(a));
+  for(const {mouth} of plane.ducts){
+    const direction=new THREE.Vector3(0,0,1).transformDirection(mouth.matrixWorld);
+    assert.ok(direction.distanceTo(exhaust)<.0001,'visible exhaust follows thrust angle');
+  }
+}
+reset();
+assert.ok(Math.abs(p.groundHeight()-1.55)<.001);
+checkOutlets(90);
+fly(5);
+assert.ok(!p.grounded&&p.pos.y>15&&Math.abs(p.vel.z)<.01,'vertical liftoff');
+p.toggleVector();
+fly(1);
+checkOutlets(58);
+fly(11);
+checkOutlets(0);
+assert.ok(-p.vel.z>85&&Math.abs(p.pos.x)<.001&&!p.crashed,'straight conversion');
+fly(48,{brake:true});
+assert.ok(p.speed<.1&&p.pos.y>60,'brake to stationary hover');
+fly(85,{brake:true,lift:-1});
+assert.ok(p.grounded&&!p.crashed&&p.justTouchedDown<1.6,'controlled vertical landing');
+reset();
+p.toggleVector();
+fly(10,{pitch:.55});
+assert.ok(!p.grounded&&!p.crashed&&p.pos.y>10,'rolling takeoff');
+reset(42);
+fly(.4,{vector:1});
+checkOutlets(98);
+assert.ok(p.vel.z>0,'over-centre reverse thrust');
+fly(1,{vector:-1});
+checkOutlets(54);
+reset(35);
+fly(1,{yaw:1,brake:true});
+assert.ok(p.quat.y<-.25,'reaction jet yaw');
+reset(25);
+p.gearDown=false;
+fly(20,{brake:true,lift:-1});
+assert.equal(p.crashed,'gear up');
+reset(16);
+p.sampleWind=()=>p.wind.set(6,0,-3);
+fly(16,{brake:true});
+assert.ok(Math.hypot(p.pos.x,p.pos.z)<.55,'crosswind hover compensation');
+fly(9,{brake:true,lift:-1});
+assert.ok(!p.crashed&&p.grounded&&p.clearance<.001,'wheels on runway');
+assert.ok(p.justTouchedDown>.5&&p.justTouchedDown<1.6,'first touchdown rate preserved through spool-down');
+console.log('Harrier VTOL, conversion, nozzles, reaction control and landing passed');

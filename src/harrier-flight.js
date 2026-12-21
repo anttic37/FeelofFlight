@@ -1,0 +1,187 @@
+import * as T from 'three';
+import {FlightModel,densityRatio} from './physics.js';
+import {speedLoad} from './overspeed.js';
+
+const {clamp,damp,smoothstep}=T.MathUtils;
+const g=9.81, rad=Math.PI/180;
+const approach=(a,b,step)=>a+clamp(b-a,-step,step);
+
+// Light AV-8B loadout. Controls request rates in flight and limited attitudes
+// on the reaction jets. All modes integrate the same air-relative forces.
+export class HarrierFlight extends FlightModel {
+  constructor(surface){
+    super(surface);
+    this.isJet=this.isHarrier=true;
+    this.mass=8350;
+    this.maxThrust=104000;
+    this.wingArea=22.61;
+    this.clSlope=4.55;
+    this.clBias=.19;
+    this.inertia.set(65000,81000,15800);
+    this.resetVector(false);
+  }
+  resetVector(vertical){
+    this.vectorMode=vertical?'hover':'flight';
+    this.nozzle=this.nozzleTarget=vertical?90:0;
+    this.hoverAssist=false;
+    this.thrust=this.surge=this.wash=this.vectorSpeed=0;
+    this.hoverPower=Math.min(1,Math.sqrt(this.mass*g/(this.maxThrust*densityRatio(this.pos.y)**.72*.975)));
+  }
+  resetTo(options){
+    super.resetTo(options);
+    const vertical=this.grounded||!options.speed;
+    this.resetVector(vertical);
+    this.throttle=this.grounded?0:vertical?this.hoverPower:.56;
+  }
+  get clearance(){
+    return Math.max(0,this.altitude-this.groundHeight());
+  }
+  toggleVector(){
+    this.vectorMode=this.vectorMode==='flight'||(this.vectorMode==='manual'&&this.nozzleTarget<45)?'hover':'flight';
+  }
+  update(dt,c){
+    this.time+=dt;
+    const t=this._tmp,v=this.vel,w=this.angVel,s=this.surfaces;
+    const height=this.altitude;
+    this.sampleWind(height);
+    const sigma=densityRatio(this.pos.y);
+    const air=t.va.copy(v).sub(this.wind),speed=air.length();
+    const local=t.v.copy(air).applyQuaternion(t.q.copy(this.quat).invert());
+    const forward=Math.max(0,-local.z);
+    const q=.6125*sigma*forward*forward*this.wingArea;
+    const pitch=t.e.setFromQuaternion(this.quat,'YXZ').x,bank=t.e.z,yaw=t.e.y;
+    const sy=Math.sin(yaw),cy=Math.cos(yaw);
+    const track=-sy*v.x-cy*v.z,drift=cy*v.x-sy*v.z;
+    const weight=this.mass*g;
+    const wing=(s.wingPort+s.wingStarboard)*.5;
+    const tail=(s.stabilizerPort*s.elevatorPort+s.stabilizerStarboard*s.elevatorStarboard)*.5;
+    this.gearTransit=approach(this.gearTransit,this.gearDown?1:0,dt/2.5);
+    this.flapTransit=approach(this.flapTransit,this.flapSetting/2,dt/1.6);
+
+    // Normal conversion has a lift-preserving intermediate stop. The manual
+    // lever bypasses the schedule, including the over-centre braking range.
+    this.hoverAssist=!!c.brake&&!this.grounded;
+    if(this.hoverAssist)this.vectorMode='hover';
+    else if(c.vector){
+      if(this.vectorMode!=='manual')this.nozzleTarget=this.nozzle;
+      this.vectorMode='manual';
+      this.nozzleTarget=clamp(this.nozzleTarget+c.vector*44*dt,0,98);
+    }
+    const conversion=smoothstep(forward,25,81);
+    if(this.vectorMode==='flight'){
+      this.nozzleTarget=this.grounded?0:Math.min(this.nozzle,58*(1-conversion));
+    }else if(this.vectorMode==='hover'){
+      this.nozzleTarget=90+(this.hoverAssist?clamp(track*1.1,-8,8):0);
+    }
+    const old=this.nozzle;
+    this.nozzle=approach(old,this.nozzleTarget,52*dt);
+    this.vectorSpeed=Math.abs(this.nozzle-old)/dt;
+    const angle=this.nozzle*rad,up=Math.sin(angle),aft=Math.cos(angle);
+    const vertical=smoothstep(this.nozzle,12,78);
+    const ground=1-smoothstep(height,1.3,15);
+    const available=this.maxThrust*sigma**.72*s.propeller*(1-.025*up*up+.047*up*ground);
+    this.aoa=forward>2?Math.atan2(-local.y,forward):0;
+    const a=this.aoa,abs=Math.abs(a);
+    const stall=smoothstep(abs,.25,.49);
+    this.stallMargin=smoothstep(abs,.20,.33)*smoothstep(forward,29,60)*(1-vertical);
+    this.stalled=!this.grounded&&this.stallMargin>.7;
+    const flap=this.flapTransit*(s.flapPort+s.flapStarboard)*.5;
+    const bias=this.clBias+.56*flap;
+    const cl=clamp(bias+this.clSlope*a,-1.23,1.68+.46*flap)*(1-.78*stall);
+    const lift=q*cl*wing;
+    const liftAxis=t.v2.set(0,1,0).applyQuaternion(this.quat);
+    if(speed>1)liftAxis.addScaledVector(air,-air.dot(liftAxis)/(speed*speed)).normalize();
+    const thrustAxis=t.v3.set(0,up,-aft).applyQuaternion(this.quat);
+    this.hoverPower=Math.sqrt(weight/Math.max(1,available));
+    let demand=this.grounded&&c.brake?0:c.throttle;
+    if(this.hoverAssist){
+      // A predictive vertical-speed controller allows for engine spool time.
+      // No clamping of altitude, velocity or position, even on a missed approach.
+      const climb=(c.lift||0)*((c.lift||0)<0?.78+1.67*smoothstep(height,1.8,5):5);
+      const need=weight+this.mass*clamp((climb-v.y)*1.45,-6,5)-lift*liftAxis.y;
+      demand=Math.sqrt(clamp(need/Math.max(1,available*Math.max(.35,thrustAxis.y)),0,1));
+    }
+    this.throttle=damp(this.throttle,demand,this.throttle>.68?3.85:1.75,dt);
+    this.surge=Math.abs(demand-this.throttle);
+    this.thrust=available*this.throttle**2;
+    this.wash=ground*up*this.thrust/this.maxThrust;
+    const force=t.force.set(0,-weight,0).addScaledVector(thrustAxis,this.thrust).addScaledVector(liftAxis,lift);
+    const drag=.024+.073*cl*cl+.022*this.gearTransit+.049*flap+.19*stall+
+      .054*vertical+.056*(this.hoverAssist?1:0)+.044*smoothstep(speed,260,329)+.08*(1-wing);
+    if(speed>.01)force.addScaledVector(air,-.6125*sigma*speed*this.wingArea*drag);
+    const side=local.x*(65+sigma*(11*Math.abs(local.x)+forward*12));
+    force.addScaledVector(t.torque.set(1,0,0).applyQuaternion(this.quat),-side);
+    force.y-=v.y*(vertical*910+Math.abs(v.y)*11);
+    this.gLoad=(lift+up*this.thrust)/weight;
+    v.addScaledVector(force,dt/this.mass);
+
+    // Blend reaction-jet attitude moments into aerodynamic pitch stability,
+    // sideslip damping and roll response as dynamic pressure builds.
+    const blend=smoothstep(forward,20,78);
+    const bleed=smoothstep(this.nozzle,0,45)*this.throttle*s.propeller;
+    const jet=(1-blend)*bleed;
+    const targetPitch=this.hoverAssist?clamp(track*.029,-.19,.25):0;
+    // Lean into steady lateral drag as the hover brake settles.
+    const windTrim=clamp(-side/weight,-.06,.06)*(1-blend);
+    const targetBank=this.hoverAssist?clamp(drift*.08+windTrim,-.32,.32):0;
+    const trimWeight=weight/Math.max(.63,Math.cos(bank));
+    const trim=clamp((Math.max(0,trimWeight-this.thrust*up)/Math.max(q,1)-bias)/this.clSlope,-.08,.208);
+    const alpha=clamp(a,-.52,.62);
+    const aeroPitch=clamp((trim-alpha)*3.9-.045*(v.y-(this.hoverAssist?(c.lift||0)*3:0))*(this.hoverAssist?1:.14),-1.2,1.2)+c.pitch*clamp(83/Math.max(1,forward),.24,.87);
+    const rudder=s.rudder*s.fin;
+    const roll=(s.aileronPort*s.wingPort+s.aileronStarboard*s.wingStarboard)*.5;
+    const pitchRate=(targetPitch+.37*c.pitch-pitch)*jet*2.7+blend*aeroPitch*tail;
+    const level=this.hoverAssist?clamp(-bank*2.1,-1.7,1.7):-.085*Math.sin(bank);
+    const rollRate=(targetBank-.51*c.roll-bank)*jet*3.1+blend*(level-2.28*c.roll)*roll+
+      (s.wingStarboard-s.wingPort)*blend*2.6;
+    const yawRate=-c.yaw*(jet*1.24+.32*blend)*rudder+
+      blend*(-clamp(local.x/Math.max(forward,1),-.6,.6)*2.65*rudder+
+        Math.sin(bank)*g/Math.max(forward,1));
+    if(this.grounded){
+      const friction=(c.brake?.51:this.onRunwaySurface?.025:.095)*g;
+      const along=approach(-sy*v.x-cy*v.z,0,friction*dt);
+      const slide=damp(cy*v.x-sy*v.z,0,9,dt);
+      v.x=cy*slide-sy*along;v.z=-sy*slide-cy*along;
+      const rotate=clamp(c.pitch,0,1)*smoothstep(along,45,70)*.205;
+      this.quat.setFromEuler(t.e.set(damp(pitch,rotate,3,dt),yaw-c.yaw*clamp(along*.07,0,.68)*dt,damp(bank,0,9,dt),'YXZ'));
+      w.set(0,0,0);
+      // During an assisted landing keep the brakes set while the engine
+      // spools down, so residual lift cannot bounce us off the wheels.
+      if(force.y>0&&!c.brake)this.grounded=false;
+      else v.y=0;
+    }else{
+      w.x=damp(w.x,pitchRate,5.2,dt);
+      w.y=damp(w.y,yawRate,4.6,dt);
+      w.z=damp(w.z,rollRate,6.1,dt);
+      this.quat.multiply(t.q.setFromEuler(t.e.set(w.x*dt,w.y*dt,w.z*dt,'YXZ'))).normalize();
+    }
+    this.pos.addScaledVector(v,dt);
+    const surf=this.surfaceAt(this.pos.x,this.pos.z);
+    this.onRunwaySurface=surf.type==='runway';
+    const contact=Math.max(0,surf.h)+this.groundHeight();
+    // On rotation the aft wheels can move down faster than the centre
+    // rises. Keep that small clearance correction separate from touchdown.
+    if(this.grounded||this.pos.y<=contact&&v.y<=0){
+      if(surf.type==='water')this.crashed='splashed into water';
+      else if(this.gearTransit<.95)this.crashed='gear up';
+      else if(v.y< -4.5||Math.abs(drift)>6||(!this.grounded&&Math.abs(track)>91))this.crashed='hard touchdown';
+      else if(Math.abs(bank)>.18||pitch<-.12||pitch>.32)this.crashed='outrigger strike';
+      else{
+        if(!this.grounded)this.justTouchedDown=Math.max(0,-v.y);
+        this.grounded=this.gearDown=true;
+        this.pos.y=contact;v.y=0;this.gLoad=1;
+      }
+    }
+    if(!this.crashed&&v.y>0&&this.pos.y<contact){
+      if(contact-this.pos.y>.09||surf.type==='water')this.crashed='airframe struck the terrain';
+      else this.pos.y=contact;
+    }
+    this.speed=v.length();
+    this.airspeed=v.distanceTo(this.wind);
+    this.damageCooldown=Math.max(0,this.damageCooldown-dt);
+    this.overG=clamp((Math.abs(this.gLoad)-6.5*this.structuralStrength)/3,0,1);
+    this.stress=clamp(this.stress+dt*(this.overG?this.overG*1.4:-.35),0,1);
+    if(this.stress>=1&&!this.damageCooldown&&!this.airDamageExhausted)this.pendingAirDamage=true;
+    speedLoad(this,dt);
+  }
+}

@@ -46,7 +46,7 @@ export function setTerrainSeed(seed) {
   SH_A5 = 0.03 + 0.08 * h01(SEED * 0.089 + 8.3); SH_P5 = Math.PI * 2 * h01(SEED * 0.097 + 1.9);
   BASIN=null;
   generateIsland();
-  alpineStrip(genTerrainHeight,RUNWAYS,PEAK);
+  alpineStrip(genTerrainHeight,RUNWAYS,PEAK,stripSupport);
   rebuildDerived();
   BASIN=chooseBasin(genTerrainHeight,RUNWAYS,PEAK,heightAt);
 }
@@ -197,7 +197,7 @@ const PLATFORMS = [];
 function computePlatforms() {
   PLATFORMS.length = 0;
   for (const r of RUNWAYS) {
-    const hl = r.length / 2 + 70, hw = r.width / 2 + 55;
+    const hl = r.length / 2 + 70, hw = r===RUNWAYS[0]?88:r.width/2+55;
     // A PLATFORM MUST RUN OUT BEFORE THE WATER DOES, and the way to arrange that is to
     // shorten it, not to cut it off. Gating the lift by height instead — refusing to raise
     // ground already below sea level — does stop the apron growing into the sea, and it
@@ -244,14 +244,9 @@ function applyPlatforms(x, z, h) {
       const t = dd / p.pad;
       w = 1 - t * t * (3 - 2 * t);
     }
-    // A PLATFORM MAY CUT A HILL DOWN. IT MAY NOT BUILD LAND OUT OF THE SEA. The pad clamp in
-    // computePlatforms is what normally keeps this away from the coast; this is the backstop
-    // for a strip sitting so close to a shore that even the clamped taper reaches it.
-    // WIDE ON PURPOSE — 30 m of height, not the 4 m it started at. A narrow ramp is a step:
-    // on a shore of 20% slope, 4 m of height is 20 m of ground, so the apron went from full
-    // strength to nothing across a couple of samples and left an edge. 30 m spreads the same
-    // handover over ~150 m of shore, which reads as ground.
-    const lift = p.elev > h ? smooth(0.0, 30.0, h) : 1;
+    // Ease the perimeter back into the beach. The supported inner deck
+    // stays flat even where the natural ground is only a few metres high.
+    const lift = p.elev > h ? smooth(0, 30 - 27*w*w, h) : 1;
     h += (p.elev - h) * w * lift;
   }
   return h;
@@ -593,6 +588,31 @@ function pickName(pool, used) {
   }
 }
 
+// Check the ungraded shoulders and both overruns, including the tower and
+// hangar side. A flat centre line alone can bridge a bay or sit on a ridge.
+function stripSupport(x,z,heading,length,elev,home=false){
+  const c=Math.cos(heading),s=Math.sin(heading);
+  const sample=(u,v)=>genTerrainHeight(x+c*u+s*v,z-s*u+c*v);
+  const half=length/2;
+  for(const end of [-1,1]){
+    for(const d of [58,115,175]){
+      const h=sample(0,end*(half+d));
+      if((h<3 && d<=115) || elev-h>10+d*.115 || h-elev>13+d*.09)return false;
+    }
+  }
+  for(const u of [-68,0,68]){
+    for(let i=0;i<=10;i++){
+      const h=sample(u,(half+55)*(i*.2-1));
+      if(h<3 || Math.abs(h-elev)>(u===0?22:31))return false;
+    }
+  }
+  if(home)for(const v of [125,150,175]){
+    const h=sample(-85,v);
+    if(h<4||Math.abs(h-elev)>20)return false;
+  }
+  return true;
+}
+
 function generateIsland() {
   const R1 = (k) => h01(SEED * 0.00131 + k * 3.77);
   const jit = (k, a) => (R1(k) - 0.5) * a;
@@ -665,16 +685,8 @@ function generateIsland() {
     for (const r of RUNWAYS) { const dx = x - r.x, dz = z - r.z; if (dx * dx + dz * dz < sep2) return false; }
     return true;
   };
-  // THE FOOTPRINT WAS NEVER THE PROBLEM. Every strip already measured dead flat at its
-  // declared elevation, because the platform grades it — the footprint test only decides
-  // how much grading that takes. What was never checked is the ground at the EDGE of the
-  // platform's blend, and there it ran up to 119 m away from strip elevation. A 300-400 m
-  // apron dragging a 119 m hillside down to runway level is the melted scar in front of
-  // the strips: the runway is flat, but it is a shelf cut into a mountainside.
-  //
-  // So the apron has to land on ground that is already close to level. That is a much
-  // stronger condition than a flat footprint and it is what "on a flat place" means.
-  const siteOK = (x, z, heading, len, maxDev, apron, apronDrop) => {
+  // Cheap early rejection before checking shoulders and approach paths.
+  const siteOK = (x, z, heading, len, maxDev) => {
     const fx = -Math.sin(heading), fz = -Math.cos(heading);
     let min = 1e9, max = -1e9;
     for (let t = -0.5; t <= 0.5; t += 0.25) {
@@ -683,24 +695,7 @@ function generateIsland() {
         if (h < min) min = h; if (h > max) max = h;
       }
     }
-    if (!(min > 5 && (max - min) <= maxDev)) return false;
-    if (apron) {
-      const h0 = genTerrainHeight(x, z);
-      // A COUNT, NOT A VETO. Requiring every bearing to be level demands a plateau
-      // ~900 m across, and on a 6 km island with mountains that left seed 1 with ONE
-      // strip instead of six. Real airfields sit in a flat spot with a hill on one
-      // side, so allow a few bearings to rise: it is a bowl or a valley floor that we
-      // want to reject, not a shoulder.
-      let bad = 0;
-      for (const rr of [apron * 0.62, apron]) {   // two rings: one can sit in a saddle
-        for (let k = 0; k < 12; k++) {
-          const a = k / 12 * TAU;
-          const h = genTerrainHeight(x + Math.sin(a) * rr, z + Math.cos(a) * rr);
-          if (Math.abs(h - h0) > apronDrop && ++bad > 5) return false;
-        }
-      }
-    }
-    return true;
+    return min > 5 && max-min<=maxDev;
   };
   // THE PAD ADAPTS TO THE SITE, and this is what finally bounds the scar. The platform
   // drags surrounding ground to strip elevation across its whole reach, so on a steep
@@ -754,83 +749,55 @@ function generateIsland() {
     return true;
   };
 
-  // 1) the coastal home strip (spawn final comes in over water toward it).
-  // The island MUST end up with one, so this cannot just filter — it scores.
-  // The old version took the first site that passed and, failing that, dropped a
-  // strip at an arbitrary bearing with no checks at all. That fallback was
-  // harmless while it almost never fired; the moment the terrain grew ridges and
-  // the approach test got stricter it started firing regularly, and an unchecked
-  // placement is exactly how you get a 200 m hill on short final. Now the worst
-  // case is the least-bad real candidate instead of a random one.
+  // Prefer a coastal home. On cliff-bound islands search additional
+  // bearings and elevations inland instead of inventing a strip at sea.
   {
-    let best = null, bestOver = 1e9;
-    // 60 bearings x 3 radii, not 60 x 1. One ring at 0.84 of the shore radius is a thin
-    // slice of the island to look in, and when every bearing on it had a hill on final
-    // the strip was placed on the least-bad one anyway — measured 119 m of hillside on
-    // short final on seed 2. Letting the ring breathe in and out finds a clear approach
-    // on nearly every island instead.
-    for (let k = 0; k < 180; k++) {
-      const a = R1(130) * TAU + k * 2.39996;
-      // THE RING STAYS WHERE IT WAS, and that is a measured decision rather than an
-      // oversight. Moving it inland to 0.62-0.80 looks like the obvious answer to a platform
-      // that reaches the sea, and it costs more than it buys: inland ground is higher and
-      // hillier, so clear finals get rarer, and across 60 seeds the worst obstruction above
-      // the 6.5% approach ramp went from 153 m to 229 m and the mean from 8 m to 19 m. The
-      // bulge was never caused by where the strip is — it was caused by the platform lifting
-      // water, which is fixed at the source in applyPlatforms. Fixing the cause leaves the
-      // approaches alone.
-      const rad = RM_BASE * shapeS(a) * (0.74 + (k % 3) * 0.09);
-      const x = Math.sin(a) * rad, z = Math.cos(a) * rad;
-      const heading = Math.atan2(x, z) + jit(131 + k, 0.2);
-      const hRaw = genTerrainHeight(x, z);
-      if (hRaw < 6 || hRaw > 48) continue; // rolling ground raised the shore band
-      // the coastal strip SCORES rather than filters, so the apron is part of the score
-      // below rather than a hard reject — but a shore site on a cliff shoulder is still
-      // no use, so the gross cases go here
-      if (!siteOK(x, z, heading, 560, 48, 300, 40)) continue;
-      // worst obstruction above the 6.5% ramp along either final
-      let over = 0;
-      for (const e of [-1, 1]) {
-        const fx = -Math.sin(heading) * e, fz = -Math.cos(heading) * e;
-        for (let d = 240; d <= 1400; d += 120) {
-          const hh = genTerrainHeight(x + fx * (280 + d), z + fz * (280 + d));
-          const o = hh - (hRaw + 4 + d * 0.065);
-          if (o > over) over = o;
+    let best=null,score=Infinity;
+    const length=520+Math.round(R1(132)*120);
+    for(let pass=0;pass<3&&!best;pass++){
+      const len=pass===2?420:length;
+      const probes=[180,800,2400][pass];
+      for(let k=0;k<probes;k++){
+        const a=R1(130)*TAU+k*2.39996;
+        const frac=pass===0?.74+(k%3)*.09:.24+.68*((k*.75487766)%1);
+        const {x,z}=place(a,frac);
+        const heading=Math.atan2(x,z)+jit(131+k,pass===0?.2:Math.PI);
+        const h=genTerrainHeight(x,z);
+        if(h<6||h>[48,210,Infinity][pass])continue;
+        if(!siteOK(x,z,heading,len,44))continue;
+        const elev=Math.round(h);
+        if(!stripSupport(x,z,heading,len,elev,true))continue;
+        let over=0,drop=0;
+        for(const e of [-1,1]){
+          for(let d=240;d<=1400;d+=120){
+            const t=e*(len/2+d);
+            over=Math.max(over,genTerrainHeight(x+t*Math.sin(heading),z+t*Math.cos(heading))-elev-4-d*.065);
+          }
         }
+        for(let i=0;i<12;i++){
+          const b=i/12*TAU;
+          drop=Math.max(drop,Math.abs(genTerrainHeight(x+Math.sin(b)*300,z+Math.cos(b)*300)-h));
+        }
+        const cost=over+drop*.52+h*.045;
+        if(cost<score){score=cost;best={x,z,heading,elev,len};}
+        if(score<12)break;
       }
-      // ...and how much apron the platform would have to melt, scored alongside the
-      // approach so a clear final over a cliff edge does not win on its own
-      let drop = 0;
-      for (let k = 0; k < 12; k++) {
-        const a2 = k / 12 * TAU;
-        drop = Math.max(drop, Math.abs(genTerrainHeight(x + Math.sin(a2) * 300, z + Math.cos(a2) * 300) - hRaw));
-      }
-      const score = Math.max(over, drop * 0.55);
-      if (score < bestOver) { bestOver = score; best = { x, z, heading, hRaw }; }
-      if (score <= 12) break; // clear enough — stop looking
     }
-    if (best) {
-      pushStrip(pickName('coast', used), best.x, best.z, best.heading,
-        Math.round(best.hRaw), 520 + Math.round(R1(132) * 120), 26);
-    } else { // no shore band at all on this island (all cliff or all sea)
-      const a = R1(130) * TAU, rad = RM_BASE * shapeS(a) * 0.84;
-      const x = Math.sin(a) * rad, z = Math.cos(a) * rad;
-      pushStrip('Bay', x, z, Math.atan2(x, z), 12, 520, 26);
-    }
+    if(best)pushStrip(pickName('coast',used),best.x,best.z,best.heading,best.elev,best.len,26);
   }
 
   // 2) a high shelf near the summit, when the island grew real mountains —
   // walk candidate bearings around the peak and take the first whose finals
   // are clear enough (looser tolerance: a shelf may trim a small shoulder);
   // if every side is walled in, the island simply has no summit strip
-  if (peakH > 380) {
+  if (peakH > 380 && RUNWAYS.length) {
     const aIn = Math.atan2(-PEAK.x, -PEAK.z);
     for (let k = 0; k < 8; k++) {
       const b = aIn + k * 0.785 + jit(140 + k, 0.3);
       const hx = PEAK.x + Math.sin(b) * 850;
       const hz = PEAK.z + Math.cos(b) * 850;
       const hh = genTerrainHeight(hx, hz);
-      if (hh < 40) continue;
+      if (hh < 40 || !farFromStrips(hx,hz)) continue;
       const heading = b + Math.PI / 2 + jit(148 + k, 0.2);
       if (!approachOK(hx, hz, heading, 340, hh, 3, 55)) continue; // a shelf is expected to be tight
       // A SHELF HAS TO ALREADY EXIST. This used to place a strip near the peak on
@@ -846,7 +813,7 @@ function generateIsland() {
           if (Math.abs(genTerrainHeight(hx + Math.sin(a2) * rr, hz + Math.cos(a2) * rr) - hh) > 60) shelf = false;
         }
       }
-      if (!shelf) continue;
+      if (!shelf || !stripSupport(hx,hz,heading,340,Math.round(hh))) continue;
       pushStrip(pickName('high', used), hx, hz, heading, Math.round(hh), 340, 20);
       break;
     }
@@ -895,19 +862,32 @@ function generateIsland() {
     cands.sort((u, v) => u.score - v.score);
     for (const c of cands) {
       if (RUNWAYS.length >= N) break;
-      // A QUALITY CEILING, not just a ranking. Ranking alone still fills the island with
-      // mountain sites once the good ones run out, and a strip whose platform has to move
-      // 250 m of rock is worse than no strip. A flat site scores under 30; 95 lets in
-      // undulating ground and keeps hillsides out. The floor is 2 — with the coastal
-      // strip that is two places to fly between, and it means a forced bad site only
-      // happens on an island that genuinely has nowhere flat.
-      if (c.score > 120 && RUNWAYS.length >= 2) break;
-      if (!farFromStrips(c.p.x, c.p.z)) continue;
+      if (c.score > 120 || !farFromStrips(c.p.x,c.p.z)) continue;
+      // Try a shorter strip on confined sites instead of forcing the
+      // runway through the edge of a usable plateau.
+      const supported=len=>stripSupport(c.p.x,c.p.z,c.heading,len,Math.round(c.hRaw),!RUNWAYS.length);
+      if(!supported(c.len)){
+        if(!supported(350)||!approachOK(c.p.x,c.p.z,c.heading,350,c.hRaw,1,38))continue;
+        c.len=350;
+      }
       biomeWeightsGen(c.p.x, c.p.z);
       const pool = c.hRaw > 260 ? 'high' : _wD > 0.45 ? 'desert' : _wF > 0.45 ? 'forest' : 'open';
       pushStrip(pickName(pool, used), c.p.x, c.p.z, c.heading, Math.round(c.hRaw), c.len,
         20 + Math.round(((R1(154) + c.tries * 0.29) % 1) * 10));
     }
+  }
+  // On especially rugged islands try short strips oriented along contours.
+  // Never synthesize a platform at an unchecked offshore coordinate.
+  for(let i=0;i<1800&&RUNWAYS.length<2;i++){
+    const {x,z}=place(i*2.39996,.23+.68*((R1(157)+i*.75487766)%1));
+    if(!farFromStrips(x,z))continue;
+    const h=Math.round(genTerrainHeight(x,z));
+    if(h<9||h>380)continue;
+    const dx=genTerrainHeight(x+100,z)-genTerrainHeight(x-100,z);
+    const dz=genTerrainHeight(x,z+100)-genTerrainHeight(x,z-100);
+    const heading=Math.atan2(-dz,dx), len=RUNWAYS.length?320:400;
+    if(!stripSupport(x,z,heading,len,h,!RUNWAYS.length)||!approachOK(x,z,heading,len,h,2,38))continue;
+    pushStrip(pickName('open',used),x,z,heading,h,len,24);
   }
 }
 

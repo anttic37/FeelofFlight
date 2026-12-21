@@ -41,7 +41,7 @@ vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
       .replace('#include <common>', '#include <common>\n' + WATER_GLSL)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + WATER_COLOR);
   };
-  material.customProgramCacheKey = () => 'ocean-radiance-4';
+  material.customProgramCacheKey = () => 'ocean-radiance-5';
   return { material, uniforms };
 }
 
@@ -152,7 +152,8 @@ body *= uSurfaceTint;
 // Snell's law bounds the underwater path even when viewed near the horizon.
 float underwaterCos = sqrt(1.-(1.-NoV*NoV)/(1.333*1.333));
 float transmission = exp(-depth*mix(.055,.085,exposure)/underwaterCos)
-  * (1.-smoothstep(6.,31.,depth));
+  * (1.-smoothstep(6.,31.,depth))
+  * (1.-smoothstep(.35,1.8,depth)*smoothstep(2800.,8500.,cameraPosition.y));
 float opacity = 1.-(1.-fresnel)*transmission;
 vec3 radiance = body*(1.-fresnel)*(1.-transmission) + reflected*fresnel;
 
@@ -205,11 +206,19 @@ opacity = mix(opacity,1.,foam);
 float coverage = smoothstep(0.,.18,depth);
 // Match the horizon exactly as the sea fades out. Use slant range so
 // the transition stays circular while banking.
-float haze = smoothstep(1050.,15700.,distanceToEye);
+float stratosphere=smoothstep(2400.,18500.,cameraPosition.y);
+float haze = smoothstep(1050.,15700.,distanceToEye*(1.-.83*stratosphere));
 // Straight-alpha blending supplies the visible seabed. Divide by opacity so
 // blending does not dim the reflection a second time in clear shallow water.
 diffuseColor.a = coverage * mix(opacity,1.,haze);
 diffuseColor.rgb = mix(radiance,mix(uHorizon,uHaze,.89)+uGlow*pow(max(0.,-dot(V.xz,L.xz)),3.)*.1*uSunHalo,haze)
   / max(mix(opacity,1.,haze),.0001);
-diffuseColor.a *= 1.-smoothstep(20000.,28000.,distanceToEye);
+float radius=length(vWorldPos.xz);
+// Preserve the shallows and sun glitter, then blend open water into the
+// distant sea before the outer mesh fades. The depth field stops at 8.2 km.
+float openSea=max(.67*smoothstep(8.,50.,depth),smoothstep(5300.,15700.,radius+1300.*(current-.5)));
+vec3 distantSea=vec3(.009,.049,.153)*uSurfaceTint*(.89+.22*current);
+diffuseColor.rgb=mix(diffuseColor.rgb,distantSea,stratosphere*openSea*.96);
+diffuseColor.a *= 1.-mix(smoothstep(20000.,28000.,distanceToEye),
+  max(smoothstep(12000.,27500.,radius),smoothstep(34500.,43000.,distanceToEye)),stratosphere);
 `;

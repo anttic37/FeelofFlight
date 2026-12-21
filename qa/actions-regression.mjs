@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import {Input,flightActions} from '../src/input.js';
+
+const events={};
+globalThis.window={addEventListener:(name,fn)=>events[name]=fn};
+globalThis.document={...window,activeElement:null};
+const pad={axes:[0,0],buttons:Array.from({length:8},()=>({pressed:false,value:0}))};
+Object.defineProperty(navigator,'getGamepads',{value:()=>[pad]});
+const down=(code,extra)=>events.keydown({code,preventDefault(){},...extra});
+const up=code=>events.keyup({code});
+for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
+  const input=new Input(id);
+  input.isHeli=id==='xe285';
+  input.isHarrier=id==='harrier';
+  const step=()=>input.update(1/60);
+  let taps=0,opens=0,exits=0,guides=0;
+  input.onPrimary=()=>taps++;
+  input.onDeploy=()=>opens++;
+  input.onHelp=()=>guides++;
+  input.onJump=()=>{exits++;input.jumping=true;input.resetFlight(0);};
+  const special=['a10','b17','harrier'].includes(id);
+  const edge=id==='b17'||id==='harrier';
+  assert.equal(flightActions(id).primary==='assist',!special);
+  down('KeyU');step();assert.equal(input.primary,false);up('KeyU');
+  down('Space');step();down('Space',{repeat:true});step();
+  assert.equal(input.primary,true);
+  assert.equal(input.brake,!special);
+  assert.equal(taps,+edge);
+  up('Space');step();assert.equal(input.primary,false);
+  down('Space');up('Space');step();
+  assert.equal(input.primary,id==='a10','short fire tap');
+  step();assert.equal(input.primary,false);
+  down('ShiftRight');step();
+  assert.equal(input.brake,true);assert.equal(input.throttle,.65);
+  up('ShiftRight');down('KeyX');step();assert.ok(input.throttle>.65);
+  up('KeyX');down('Space');down('KeyY');step();
+  assert.equal(input.primary,false);assert.equal(exits,1);
+  down('Space',{repeat:true});assert.equal(opens,0);
+  up('Space');down('Space');up('Space');step();
+  assert.equal(opens,1);assert.equal(taps,3*edge);
+  down('Slash');assert.equal(guides,1);
+  down('ShiftLeft');down('Digit7',{shiftKey:true,key:'/'});step();
+  assert.equal(guides,2);assert.equal(input.secondary,false);
+  down('Slash',{key:'-'});assert.equal(guides,2);
+  down('ShiftLeft');step();assert.equal(input.pitch,1);
+  input.jumping=false;input.resetFlight();
+  for(const field of ['paused','freeCam']){
+    input[field]=true;down('Space');down('KeyY');step();
+    input[field]=false;step();
+    assert.ok(!input.primary&&!input.brake);
+    assert.equal(exits,1);assert.equal(taps,3*edge);
+  }
+  down('Space',{target:{tagName:'BUTTON'}});step();assert.equal(input.primary,false);
+  down('Space');events.blur();step();events.focus();step();assert.equal(input.primary,false);
+  pad.buttons[2].pressed=true;step();step();
+  assert.equal(input.primary,true);assert.equal(taps,5*edge);
+  input.resetFlight();step();assert.equal(input.primary,false);
+  pad.buttons[2].pressed=false;step();
+  pad.buttons[1].pressed=true;step();step();assert.equal(exits,2);
+  pad.buttons[2].pressed=true;step();step();assert.equal(opens,2);
+  pad.buttons[0].pressed=true;step();assert.equal(input.pitch,1);
+  for(const b of pad.buttons)b.pressed=false;
+}
+console.log('All seven aircraft passed keyboard, gamepad, focus, exit and deployment checks');

@@ -1,3 +1,4 @@
+import {plantMaterial,plantPatch} from './understory.js';
 import * as THREE from 'three';
 import { getTerrainSeed, heightAt, nearCorridor, runwayInfluence } from './heightcore.js';
 import { mapFarms, groundPad, commitGround, paintLane, groundWearAt } from './asset-ground.js';
@@ -195,7 +196,7 @@ function plantGardens(scene,buildings,roads){
       const h=heightAt(x,z);
       if(Math.abs(h-p.y)>3)continue;
       const r=1.6+.38*Math.cos(x)+((i===0||i===count-1)&&p.tint>.89?1.14:0);
-      plants.push({x,y:h+r*.43,z,r});
+      plants.push({x,y:h,z,r});
     }
   }
   // Sparse hedgerows beside lanes. The wear atlas includes driveways.
@@ -208,29 +209,18 @@ function plantGardens(scene,buildings,roads){
         const x=p.x+(a.x-p.x)*t+(p.z-a.z)*d/len,z=p.z+(a.z-p.z)*t-(p.x-a.x)*d/len;
         if(groundWearAt(x,z)>.085||nearCorridor(x,z)||runwayInfluence(x,z)>.001)continue;
         const r=.73+.58*Math.abs(Math.sin(z));
-        plants.push({x,y:heightAt(x,z)+r*.26,z,r});
+        plants.push({x,y:heightAt(x,z),z,r});
       }
     }
   }
   if(!plants.length)return;
-  const hedge=new THREE.IcosahedronGeometry(1,1);
-  const pos=hedge.attributes.position,tones=[];
-  for(let i=0;i<pos.count;i++){
-    const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
-    const r=.93+.19*Math.sin(x*11+y*5)*Math.cos(z*8)+.084*Math.sin(18*z+9*y+4*x);
-    const v=.65+.4*y+.9*(r-.92)+.14*Math.sin(x*16+z*28);
-    pos.setXYZ(i,x*r,y*r,z*r);tones.push(v,v,v*.91);
-  }
-  hedge.computeVertexNormals();
-  hedge.setAttribute('color',new THREE.Float32BufferAttribute(tones,3));
-  const mesh=new THREE.InstancedMesh(hedge,
-    new THREE.MeshStandardMaterial({roughness:1,vertexColors:true}),plants.length);
+  const mesh=new THREE.InstancedMesh(plantPatch('hedge'),plantMaterial('hedge'),plants.length);
   mesh.name='Garden hedge';
   const dummy=new THREE.Object3D(),color=new THREE.Color();
   plants.forEach(({x,y,z,r},i)=>{
-    dummy.position.set(x,y,z);dummy.scale.set(r*1.3,r*(1.09+.19*Math.cos(z)),r);dummy.rotation.y=x;
+    dummy.position.set(x,y,z);dummy.scale.set(r*.98,r*(1.06+.19*Math.cos(z)),r*.78);dummy.rotation.y=x;
     dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);
-    mesh.setColorAt(i,color.setHex(i%3===0?0x627334:0x445d30));
+    mesh.setColorAt(i,color.setHex(i%3===0?0x91a34c:0x607a3f));
   });
   mesh.castShadow=mesh.receiveShadow=true;
   scene.add(mesh);

@@ -126,6 +126,13 @@ export function aircraftProbes(parts){
  for(const p of parts){
   if(/wheel|gear/i.test(p.name))continue;
   const [x,y,z]=p.pos,[hx,hy,hz]=p.half;
+  if(p.name==='Main rotor'){
+    for(let i=0;i<32;i++){
+      const a=i*Math.PI/16;
+      for(const r of [1.5,2.96])points.push([x+r*Math.cos(a),y,z+r*Math.sin(a)]);
+    }
+    continue;
+  }
   // Surface strips catch mid-wing strikes as well as tips and nose/tail.
   const n=Math.max(1,Math.ceil(hx*2/.65));
   for(let i=0;i<=n;i++){const xx=x-hx+2*hx*i/n;points.push([xx,y-hy,z],[xx,y+hy,z],[xx,y,z-hz],[xx,y,z+hz]);}

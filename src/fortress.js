@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { assembly, paint, skin, insignia, decal, updateSkin } from './aircraft-art.js';
+import {openDeck} from './cockpit.js';
 
 // "Wind Rose" — original livery, model units in metres, nose along -Z.
 export async function loadPlane(){
@@ -34,7 +35,9 @@ export async function loadPlane(){
   // Cut both skins between the hinged doors; the recess stays dark
   // when viewed from below, even with the cabin fully sunlit.
   function shell(rows,material,n){
-    const geometry=loft(hull,material,rows,n).geometry;
+    const shellMesh=loft(hull,material,rows,n);
+    if(material===olive)openDeck(shellMesh,n,-6.3,-4.33,5);
+    const geometry=shellMesh.geometry;
     const keep=[],indices=geometry.index.array,p=geometry.attributes.position;
     for(let i=0;i<indices.length;i+=3){
       const a=indices[i],b=indices[i+1],c=indices[i+2];
@@ -64,15 +67,22 @@ export async function loadPlane(){
     for(let j=1;j<points.length;j++)rod(hull,olive,points[j-1],points[j],.023);
   }
   sphere(hull,belly,0,-.827,-8.04,.665,.56,.804);
-  loft(hull,dark,[[-6.93,.11,.08,.94],[-6.12,.816,.335,1.01],[-5.63,1.118,.376,1.05],
-    [-4.05,1.184,.54,1.16],[-2.06,1.015,.484,1.13],[.93,.174,.059,1.39]]);
+  const coaming=loft(hull,dark,[[-6.93,.11,.08,.94],[-6.12,.816,.255,1.01],[-5.63,1.118,.235,1.05],
+    [-4.05,1.184,.25,1.16],[-2.06,1.015,.484,1.13],[.93,.174,.059,1.39]]);
+  openDeck(coaming,28,-6.12,-4.05,6);
+  openDeck(coaming,28,-6.12,-4.05,7,true);
   const deck=bind(part(root,'Cockpit glazing'),41,2.1,null,null,{hitPoints:94});
-  loft(deck,glass,[[-6.08,.87,.27,1.135],[-5.35,1.059,.723,1.173],[-4.15,1.124,.69,1.19],
+  const windows=glass.clone();
+  windows.transparent=true;windows.opacity=.38;
+  const hood=loft(deck,windows,[[-6.08,.87,.27,1.135],[-5.35,1.059,.723,1.173],[-4.15,1.124,.69,1.19],
     [-3.61,1.023,.552,1.19]],24);
+  openDeck(hood,24,-7,-3,6,true);
   loft(deck,olive,[[-5.41,.647,.077,1.836],[-5.24,.836,.119,1.816],[-4.04,.862,.143,1.77],[-3.4,.74,.15,1.62]]);
   rod(deck,olive,[0,1.42,-6.122],[0,1.922,-5.347],.051);
   for(const s of [-1,1]){
-    rod(deck,olive,[s*.679,1.319,-6.028],[s*.734,1.773,-5.36],.046);
+    rod(deck,olive,[s*.679,1.236,-6.028],[s*.734,1.773,-5.36],.042);
+    rod(deck,olive,[0,1.414,-6.122],[s*.679,1.293,-6.028],.04);
+    rod(deck,olive,[s*.679,1.293,-6.028],[s*1.065,1.154,-5.342],.04);
     for(const z of [-5.35,-4.76,-4.12])rod(deck,olive,[s*1.117,1.13,z],[s*.771,1.792,z],.05);
     rod(deck,olive,[s*1.094,1.14,-5.34],[s*1.141,1.14,-4.02],.052);
     for(const z of [-7.87,-7.21,-6.58]){
