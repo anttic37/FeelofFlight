@@ -1,6 +1,7 @@
 // Gameplay envelopes, in km/h of airspeed. Seconds at 10% above redline
 // govern how much time the pilot has to recover after the first warning.
 const limits={
+ x15:{caution:1130,red:1268,seconds:4},
  harrier:{caution:1030,red:1160,seconds:4},
  xe285:{caution:136,red:161,seconds:2.5},
  flyer:{caution:55,red:66,seconds:.84},

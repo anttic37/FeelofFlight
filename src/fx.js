@@ -568,7 +568,7 @@ export function createFX(scene,plane) {
         p.addScaledVector(jet,lag-dt);
         wake.emit(p,jet,lag-dt,k*(rear?.49:.125)+.26*surge,true,rear?.48:.35);
       }
-    }else if(phys.isJet&&!phys.crashed){
+    }else if(phys.isJet&&!phys.isX15&&!phys.crashed){
       // Emit from the attached, failed nacelle using the existing bounded
       // pools. Backdate births along the flight path even on slow frames.
       if(phys.engineFire>0){

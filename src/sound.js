@@ -28,7 +28,7 @@ export class SoundFX {
 
     this.master = ctx.createGain();
     this.master.gain.value = 0.35;
-    if(this.isHarrier){
+    if(this.isHarrier||this.isX15){
       // Catch overlapping reflected wash, nozzle transients and impacts.
       const limiter=ctx.createDynamicsCompressor();
       limiter.threshold.value=-7;limiter.knee.value=6;limiter.ratio.value=12;
@@ -134,7 +134,7 @@ export class SoundFX {
         };
         this.pegasus=[layer('lowpass',0,.19),layer('bandpass',-.85,.48),layer('bandpass',.85,.85)];
         voice.fan.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(6),new Float32Array([0,1,.34,.15,.07,.025])));
-      }else this.initBurst();
+      }else if(!this.isX15)this.initBurst();
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -347,13 +347,28 @@ export class SoundFX {
       tone.frequency.setTargetAtTime((31+e.spool*69)*(1+e.s*.007+(e.inner?0:.018)),t,.048);
       gain.gain.setTargetAtTime(Math.sqrt(e.spool)*(.63+.054*Math.sin(e.phase*2)),t,.063);
     }
-    const thr = phys.crashed ? 0 : phys.throttle*phys.engineHealth, spd = phys.speed;
+    const thr = phys.crashed ? 0 : phys.throttle*phys.engineHealth, spd = this.isX15?phys.equivalentSpeed:phys.speed;
 
     // OVERDRIVE lifts the note past where the throttle alone can take it, and opens the
     // filter further than full power does — the engine has to sound like it is being asked
     // for something it does not normally give.
     const od = Math.min(1, Math.max(0, phys.overdrive ?? 0));
     if(this.jetVoices)for(const {side,fan,hum,air,roar,gain,rush,breath,bass,whistle} of this.jetVoices){
+      if(this.isX15){
+        // XLR-99 combustion roar with a low pulse and broadband crackle.
+        const n=side.spool,carrier=phys.attached;
+        const pulse=.94+.055*Math.sin(t*46)+.048*Math.sin(t*127);
+        roar.frequency.setTargetAtTime(carrier?245:112+96*n*pulse,t,.04);
+        roar.Q.value=1.1;
+        rush.frequency.setTargetAtTime(660+1490*n*pulse,t,.035);
+        breath.gain.setTargetAtTime(.055+.27*n,t,.04);
+        whistle.gain.value=carrier?.033:0;
+        fan.frequency.setTargetAtTime(338,t,.05);
+        hum.frequency.setTargetAtTime(carrier?74:36+22*n*pulse,t,.06);
+        bass.gain.setTargetAtTime(.09+.09*n,t,.08);
+        gain.gain.setTargetAtTime(this.muted?0:carrier?.38:n*1.46*pulse,t,n>.1?.035:.14);
+        continue;
+      }
       const n=side.spool;
       const beat=1+side.s*.011+.004*Math.sin(this.time*2.7+side.s)+.002*Math.sin(this.time*13);
       const surge=side.surge;

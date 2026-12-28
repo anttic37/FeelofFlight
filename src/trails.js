@@ -233,7 +233,7 @@ export class WingTrails {
     const angle=Math.abs(phys.aoa);
     const vortices=THREE.MathUtils.smoothstep(load,1.17,2.7);
     const highAlpha=THREE.MathUtils.smoothstep(angle,.115,.268);
-    const target=phys.grounded?0:pressure*Math.max(vortices,highAlpha*.89,phys.stalled?.76:0);
+    const target=phys.grounded||phys.isX15&&phys.pos.y>9500?0:pressure*Math.max(vortices,highAlpha*.89,phys.stalled?.76:0);
     this.smoothed+=(target-this.smoothed)*(1-Math.exp(-dt*(target>this.smoothed?12:5.7)));
     const bias=THREE.MathUtils.clamp((phys.angVel?.z||0)*.24,-.36,.36);
     for(const [tip,ribbon] of [[this.tipL,this.l],[this.tipR,this.r]]){

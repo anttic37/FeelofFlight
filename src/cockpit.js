@@ -327,7 +327,7 @@ export function createCockpit(plane,phys){
     axis.copy(up).applyQuaternion(inverse.copy(phys.quat).invert());
     for(const ball of horizons)ball.quaternion.setFromUnitVectors(up,axis);
     for(const {arm,i} of needles){
-      const f=i===0?phys.airspeed*3.6/(heli?180:jet?1000:800):i===1?phys.pos.y/8000:i===3?.5+phys.vel.y/80:(phys.enginePower??power)/1.5;
+      const f=i===0?phys.airspeed*3.6/(phys.isX15?7500:heli?180:jet?1000:800):i===1?phys.pos.y/(phys.isX15?120000:8000):i===3?.5+phys.vel.y/(phys.isX15?2600:80):(phys.enginePower??power)/1.5;
       arm.rotation.z=2.48-4.96*T.MathUtils.clamp(f,0,1);
     }
   }

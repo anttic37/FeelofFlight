@@ -960,7 +960,9 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     multisampling: Math.min(4, renderer.capabilities.maxSamples),
   });
   composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new EffectPass(camera, clouds, aerial));
+  const localAir=new EffectPass(camera, clouds, aerial);
+  let prepareAtmosphere=2;
+  composer.addPass(localAir);
 
   // THE OVERLAY PASS: additive in-air effects, composited AFTER the clouds.
   //
@@ -1078,8 +1080,15 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     render: (dt) => {
       // Include the downward slant path to the island from the stratosphere.
       clouds.clouds.maxRayDistance=18000+Math.min(22000,Math.max(0,camera.position.y-3400));
-      rays.update(sunDir, camera, clouds.atmosphereOverlay && clouds.atmosphereOverlay.map);
-      photo.update(camera,sunDir,stableDepth,clouds.atmosphereOverlay?.map);
+      // Outside the local weather volume the planetary sky supplies
+      // distant banks. Avoid marching an empty volume or reusing its mask.
+      const eye=camera.position;
+      // Compile under the loading screen even for an offshore launch.
+      localAir.enabled=prepareAtmosphere>0||eye.y<44000&&eye.x*eye.x+eye.z*eye.z<60000**2;
+      if(prepareAtmosphere>0)prepareAtmosphere--;
+      const veil=localAir.enabled?clouds.atmosphereOverlay?.map:null;
+      rays.update(sunDir,camera,veil);
+      photo.update(camera,sunDir,stableDepth,veil);
       composer.render(dt);
     },
     setSize: (w, h) => composer.setSize(w, h),

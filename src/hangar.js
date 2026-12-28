@@ -17,6 +17,14 @@ function fly(id){
   special.hidden=id!=='b17'&&id!=='harrier';
   if(id==='b17')special.innerHTML='<kbd>O</kbd> Drop camera';
   if(id==='harrier')special.innerHTML='<kbd>,</kbd><kbd>.</kbd> Nozzles';
+  if(id==='x15'){
+    special.hidden=false;
+    special.innerHTML='<kbd>U</kbd> Auto coast 1/4/12×';
+    for(const key of document.querySelectorAll('#help kbd')){
+      if(key.textContent==='T')key.parentElement.lastChild.textContent=' Next final';
+      if(key.textContent==='L')key.parentElement.lastChild.textContent=' Main final';
+    }
+  }
   if(id==='xe285'){
     const labels={W:' Cyclic',A:' Bank',Q:' Pedals',X:' Collective +/−'};
     for(const key of document.querySelectorAll('#help > .keys span.flight-keys')){
@@ -46,7 +54,8 @@ const fleet=[
   ['b17','B-17 Flying Fortress','Four props  ·  Space to drop'],
   ['u2','Lockheed U-2S','Dragon Lady  ·  70,000 ft'],
   ['xe285','Mosquito XE285','Helicopter  ·  Single seat'],
-  ['harrier','AV-8B Harrier II','Jump jet  ·  Vertical takeoff']
+  ['harrier','AV-8B Harrier II','Jump jet  ·  Vertical takeoff'],
+  ['x15','North American X-15','Rocket  ·  Space to release']
 ];
 if(fleet.some(([id])=>id===aircraft))fly(aircraft);
 else{
@@ -91,13 +100,14 @@ else{
       <header><svg width="51" height="22" viewBox="0 0 51 22" fill="currentColor" aria-hidden="true"><path d="M0 4h18l7.5 9L33 4h18L30 15l-4.5 6-4.5-6ZM22 4l3.5-4L29 4l-3.5 4Z"/></svg>FEEL OF FLIGHT</header>
       <h1>Choose your aircraft</h1>
       <div class="fleet">${fleet.map(([id,name,desc],i)=>`<button data-plane="${id}" type="button" aria-keyshortcuts="${i+1}">
-        <span class="art">${(id==="xe285"||id==="harrier") ? '<canvas width="690" height="390" aria-hidden="true"></canvas>' : `<img src="./assets/hangar-${id}.${id==="u2"?"png":"webp"}" alt="">`}<kbd>${i+1}</kbd></span>
+        <span class="art">${(id==="x15"||id==="xe285"||id==="harrier") ? '<canvas width="690" height="390" aria-hidden="true"></canvas>' : `<img src="./assets/hangar-${id}.${id==="u2"?"png":"webp"}" alt="">`}<kbd>${i+1}</kbd></span>
         <span class="meta"><strong>${name}</strong><small>${desc.toUpperCase()}</small><span class="go" aria-hidden="true">→</span></span>
       </button>`).join('')}</div>
       <footer>Space primary  ·  Shift brake / hover  ·  Y exit aircraft  ·  Space open parachute  ·  N hangar</footer>
     </section>`;
   document.body.append(menu);
   import('./mosquito.js').then(m=>m.preview(menu.querySelector('[data-plane=xe285] canvas'))).catch(console.warn);
+  import('./x15.js').then(m=>m.preview(menu.querySelector('[data-plane=x15] canvas'))).catch(console.warn);
   import('./harrier.js').then(m=>m.preview(menu.querySelector('[data-plane=harrier] canvas'))).catch(console.warn);
   function choose(id){
     window.removeEventListener('keydown',select);

@@ -85,7 +85,7 @@ export class HUD {
       this.airData.className='chip';
       document.getElementById('chips').prepend(this.airData);
     }
-    if(document.documentElement.dataset.plane==='harrier'){
+    if(['harrier','x15'].includes(document.documentElement.dataset.plane)){
       this.vector=document.createElement('span');
       this.vector.className='chip';
       document.getElementById('chips').prepend(this.vector);
@@ -115,6 +115,13 @@ export class HUD {
       this.nextAirData=this._pt+100;
     }
     if(this.vector&&this._pt>=(this.nextVector??0)){
+      if(phys.isX15){
+        const mode=phys.phase+(phys.rcs>.5?' · RCS':'');
+        const mach='M '+phys.mach.toFixed(2);
+        this.vector.textContent=mode+'  ·  '+mach+'  ·  '+(phys.pos.y*.001).toFixed(2)+' KM  ·  '+Math.round(phys.vel.y)+' M/S';
+        this.miniVector.textContent=mode+' · '+mach+' · '+Math.ceil(phys.fuelFraction*100)+'% FUEL';
+        this.nextVector=this._pt+90;
+      }else{
       const mode=phys.hoverAssist?'HOLD':phys.vectorMode.toUpperCase();
       const degrees=Math.round(phys.nozzle);
       const text=mode+'  '+degrees+'°  ·  '+phys.vel.y.toFixed(1)+' M/S';
@@ -122,6 +129,7 @@ export class HUD {
       this.miniVector.textContent=text;
       this.brakeChip.textContent=phys.grounded?'BRAKE':'HOVER ASSIST';
       this.nextVector=this._pt+65;
+      }
     }
     const stall = !phys.crashed && phys.stalled;
     if (stall !== this._stallOn) {
@@ -175,10 +183,10 @@ export class HUD {
       this.gearChip.textContent = (phys.isFlyer||phys.isHeli)?'FIXED SKIDS':gs === 'down' ? 'GEAR ▼' : (gs === 'transit' ? 'GEAR ··' : 'GEAR UP');
     }
 
-    const bk = phys.isHeli ? phys.hoverAssist&&!phys.crashed : !!(input && input.brake);
+    const bk = phys.isX15?phys.brakes>.15:phys.isHeli ? phys.hoverAssist&&!phys.crashed : !!(input && input.brake);
     if (bk !== this._brakeOn) { this._brakeOn = bk; this.brakeChip.className = bk ? 'chip on' : 'chip'; }
 
-    const warn = !phys.crashed && !phys.grounded && !phys.gearDown && phys.speed < 45 && vy < 0 && phys.altitude < 90;
+    const warn = !phys.crashed && !phys.grounded && !phys.gearDown && phys.speed < (phys.isX15?145:45) && vy < 0 && phys.altitude < 90;
     if (warn !== this._gearWarnOn) { this._gearWarnOn = warn; this.gearWarn.style.display = warn ? 'block' : 'none'; }
 
     // flaps chip: dim UP / amber 1 / amber 2, blinking while between detents
@@ -209,7 +217,7 @@ export class HUD {
     this._updateVignette(phys.gLoad);
     // At island scale even 100 m/s moves under one backing pixel in 50 ms.
     if (!this.clean && (this._pt >= (this._nextMap || 0) ||
-        Math.abs(phys.pos.x-this._mapX)+Math.abs(phys.pos.z-this._mapZ)>30)) {
+        !phys.isX15&&Math.abs(phys.pos.x-this._mapX)+Math.abs(phys.pos.z-this._mapZ)>30)) {
       this._drawMap(phys, hdgRad);
       this._nextMap = this._pt + 50;
       this._mapX = phys.pos.x;

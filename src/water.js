@@ -134,7 +134,32 @@ export function createWater(scene, heightAt) {
     } catch (error) { fieldFailed(error); }
   } else status.stage = 'safe-flat-disabled';
 
-  function update(time) {
+  // Continue the sea beyond the island on long downrange flights.
+  // Four coplanar quads share the original edge without covering the coast.
+  let extension;
+  function update(time,focus) {
+    if(focus){
+      const reach=Math.max(Math.abs(focus.x),Math.abs(focus.z));
+      // Near the ground fog hides the outer ring across the whole island.
+      const needed=reach>outer-20000&&focus.y<12500;
+      if(needed&&!extension){
+        const verts=[],indices=[],side=1000000;
+        for(let i=0;i<4;i++){
+          const n=verts.length/3;
+          for(const [x,z] of [[-outer,outer],[outer,outer],[side,side],[-side,side]]){
+            verts.push([x,z,-x,-z][i],0,[z,-x,-z,x][i]);
+          }
+          indices.push(n,n+2,n+1,n,n+3,n+2);
+        }
+        const g=new THREE.BufferGeometry();
+        g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+        g.setAttribute('shoreDepth',new THREE.Float32BufferAttribute(new Float32Array(16).fill(20),1));
+        g.setAttribute('waveAmp',new THREE.Float32BufferAttribute(new Float32Array(16),1));
+        g.setIndex(indices);g.computeVertexNormals();
+        extension=new THREE.Mesh(g,mat);extension.renderOrder=-2;scene.add(extension);
+      }
+      if(extension)extension.visible=needed;
+    }
     // Keep noise advection continuous through long sessions.
     uTime.value = time;
     const t = status.ready ? Math.min(1, Math.max(0, (performance.now() - waveReadyAt) / 1200)) : 0;
@@ -164,6 +189,7 @@ export function createWater(scene, heightAt) {
     nearTriangles: geo.index.count / 3, farTriangles: farGeo.index.count / 3 });
   function dispose() {
     disposed = true; shoreWorker?.terminate(); shared.uShoreTex.value?.dispose(); shared.uExposureTex.value?.dispose();
+    if(extension){scene.remove(extension);extension.geometry.dispose();}
     scene.remove(water); scene.remove(far); geo.dispose(); farGeo.dispose(); mat.dispose();
   }
   window.__water = { material: mat, uniforms: shared, sheet: water, far, stats, sampleSurface };

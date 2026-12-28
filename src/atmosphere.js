@@ -135,6 +135,8 @@ export function patchAerialPerspective() {
   // aircraft into a solid fog-coloured silhouette at the horizon cutoff.
   vFogAir.x = dot(exp2(-max(heights, vec3(0.)) / 500.), vec3(1.,4.,1.) / 6.);
   vFogAir.y = smoothstep(2900.,18500.,max(startY,endY));
+  // Integrate only the atmospheric segment of a steep orbital sightline.
+  vFogDepth *= min(1.,18500./max(1.,abs(endY-startY)));
   vec3 sunView = normalize((viewMatrix * vec4(uAtmSunDir, 0.0)).xyz);
   vFogMu = dot(normalize(mvPosition.xyz), sunView);
 #endif`;
@@ -394,7 +396,7 @@ void main() {
     vec3 rim=uHaze*vec3(2.,1.76,1.58)+vec3(.14,.14,.12)*day;
     vec3 space=vec3(.00035,.00068,.002)+day*(
       vec3(.0017,.019,.19)*exp(-a*16.)+vec3(.001,.104,.43)*exp(-a*47.));
-    space+=(stars*.85+mw*vec3(.55,.64,.92)*.055)*uStars*smoothstep(0.,.14,a);
+    space+=(stars*.85+mw*vec3(.55,.64,.92)*.055)*max(uStars,.32*smoothstep(42000.,94000.,h))*smoothstep(0.,.14,a);
     vec3 air=mix(space,rim,exp(-a*125.));
     if(edge<0.){
       const float cloudHeight=2300.;
@@ -403,6 +405,11 @@ void main() {
       float path=c/(b+sqrt(max(0.,b*b-c)));
       vec2 km=(cameraPosition.xz+d.xz*path)*.001;
       vec3 sea=vec3(.009,.049,.153)*(.01+.99*day);
+      if(h>26500.){
+        // Broad ocean currents below the cloud layer, locked to the globe.
+        float oceanPatch=textureLod(uWeatherNoise,km*.000071,1.).r;
+        sea*=1.+(oceanPatch-.5)*.49*smoothstep(26500.,65000.,h);
+      }
       // Local volumetric clouds and the island occupy the centre.
       float banks=distantBanks(km,.00000017*path/max(.07,-d.y))*smoothstep(13.,29.,length(km));
       vec3 white=(uHaze*.45+vec3(.61,.63,.66)*day);

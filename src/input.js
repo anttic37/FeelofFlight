@@ -9,10 +9,10 @@ const isControl = target => target?.isContentEditable || /^(INPUT|TEXTAREA|SELEC
 // Shared by the input router and the flight guide. Aircraft without a
 // special action also accept Space for the normal brake / hover control.
 export function flightActions(id) {
-  const primary = ({a10:'fire', b17:'drop', harrier:'vector'})[id] || 'assist';
-  const assist = id==='xe285' ? 'Hover assist' : id==='harrier' ? 'Hover / brake' : 'Brake';
+  const primary = ({a10:'fire', b17:'drop', harrier:'vector',x15:'launch'})[id] || 'assist';
+  const assist = id==='x15'?'Speed brake':id==='xe285' ? 'Hover assist' : id==='harrier' ? 'Hover / brake' : 'Brake';
   const exit = ({xe285:'Side exit',flyer:'Roll out',b17:'Belly exit'})[id] || 'Eject';
-  return {primary, assist, exit, label:({fire:'Fire',drop:'Drop bombs',vector:'Hover / flight',assist})[primary]};
+  return {primary, assist, exit, label:({launch:'Release / engine',fire:'Fire',drop:'Drop bombs',vector:'Hover / flight',assist})[primary]};
 }
 
 // A tap moves the virtual cyclic just off centre. Continuing to press
@@ -82,6 +82,7 @@ export class Input {
       if(this.jumping){
         if(!['KeyR','KeyT','KeyL','KeyM','KeyV','KeyC','KeyK','KeyJ','KeyH','Escape','Pause'].includes(e.code))return;
       }
+      if(e.code==='KeyU')this.onWarp?.();
       if(e.code==='KeyO')this.onFollowDrop?.();
       if (e.code === 'KeyR' && this.onReset) this.onReset();
       if (e.code === 'KeyI') this.invertY = !this.invertY;

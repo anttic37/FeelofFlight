@@ -353,12 +353,15 @@ export function createWorld(scene, renderer) {
       }
     }
     sky.position.copy(planePos);
+    // The local island is outside the 45 km viewing frustum on long
+    // rocket flights. Keep the sky and sea live, stream back in early.
+    water.update(time,planePos);
+    if(planePos.y>49000||planePos.x**2+planePos.z**2>64000**2)return;
     terrain.update(planePos);
     forest.update(planePos,time,wind);
     scatter.update(planePos, time);
     birds.update(planePos,time,wind,landmarks.settlements);
     runways.update(time);
-    water.update(time);
     landmarks.update(time,planePos,wind);
   }
 

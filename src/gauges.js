@@ -219,8 +219,9 @@ export class Gauges {
     this.u2=document.documentElement.dataset.plane==='u2';
     this.heli=document.documentElement.dataset.plane==='xe285';
     this.harrier=document.documentElement.dataset.plane==='harrier';
-    this.vMax=this.harrier?1250:this.heli?180:this.flyer?90:this.u2?675:V_MAX;
-    this.dialMax=this.harrier?100:this.heli?8:this.flyer?12:RPM_MAX/100;
+    this.x15=document.documentElement.dataset.plane==='x15';
+    this.vMax=this.x15?1440:this.harrier?1250:this.heli?180:this.flyer?90:this.u2?675:V_MAX;
+    this.dialMax=this.x15||this.harrier?100:this.heli?8:this.flyer?12:RPM_MAX/100;
     this.W = CELL * N;
     canvas.width = Math.round(this.W * SCALE * DPR); canvas.height = Math.round(HGT * SCALE * DPR);
     canvas.style.width = Math.round(this.W * SCALE) + 'px';
@@ -246,13 +247,13 @@ export class Gauges {
     let cx = this.cx[ASI];
     const tv = (kmh) => kmh / this.vMax;
     const {caution,red}=speedLimits(document.documentElement.dataset.plane);
-    if(!this.flyer&&!this.heli)ring(g, cx, cy, R - 11, sweepAng(tv(this.u2?125:86)), sweepAng(tv(this.u2?223:200)), 'rgba(240,248,255,0.85)', 3);
+    if(!this.x15&&!this.flyer&&!this.heli)ring(g, cx, cy, R - 11, sweepAng(tv(this.u2?125:86)), sweepAng(tv(this.u2?223:200)), 'rgba(240,248,255,0.85)', 3);
     ring(g, cx, cy, R - 15, sweepAng(tv(this.heli?0:this.flyer?35:this.u2?135:98)), sweepAng(tv(caution)), 'rgba(110,225,140,0.9)', 3);
     ring(g, cx, cy, R - 15, sweepAng(tv(caution)), sweepAng(tv(red)), 'rgba(255,200,80,0.95)', 3);
     ring(g, cx, cy, R - 15, sweepAng(tv(red)), sweepAng(1), WARN, 3);
     ticks(g, cx, cy, A0, A0 + SWEEP, 18, 4, R - 6, 3.5, 7);
     for (let v = 0; v < this.vMax; v += this.heli?40:this.flyer?15:200) label(g, cx, cy, A0 + SWEEP * tv(v), String(v), R - 20, 8.5);
-    caption(g, cx, cy, this.u2?'EAS km/h':'AIRSPEED km/h');
+    caption(g, cx, cy, this.u2||this.x15?'EAS km/h':'AIRSPEED km/h');
 
     // --- attitude: only the fixed bank scale is static
     cx = this.cx[ATT];
@@ -290,17 +291,22 @@ export class Gauges {
       label(g, cx, cy, 180 + 150 * (v / VS_MAX), String(Math.abs(v)), R - 19, 8.5);
     }
     ring(g, cx, cy, R - 13, 180 * D2R - 0.06, 180 * D2R + 0.06, 'rgba(110,225,140,0.9)', 3);
-    caption(g, cx, cy, 'VERT SPD m/s');
+    caption(g, cx, cy, this.x15?'VERT SPD ×100 m/s':'VERT SPD m/s');
 
     // --- tachometer
     cx = this.cx[TAC];
     const tr = (r) => r / this.dialMax;
+    if(this.x15){
+      ring(g,cx,cy,R-13,sweepAng(0),sweepAng(.12),WARN,3);
+      ring(g,cx,cy,R-13,sweepAng(.12),sweepAng(1),'rgba(110,225,140,0.9)',3);
+    }else{
     ring(g, cx, cy, R - 13, sweepAng(tr(this.harrier?80:this.heli?5.4:this.flyer?7.3:18)), sweepAng(tr(this.harrier?94:this.heli?6.1:this.flyer?10.2:27)), 'rgba(110,225,140,0.9)', 3);
     ring(g, cx, cy, R - 13, sweepAng(tr(this.harrier?96:this.heli?6.3:this.flyer?10.5:28)), sweepAng(1), WARN, 3);
-    const step=this.harrier?20:this.heli?1:this.flyer?2:5;
+    }
+    const step=this.x15||this.harrier?20:this.heli?1:this.flyer?2:5;
     ticks(g, cx, cy, A0, A0 + SWEEP, this.dialMax, step, R - 6, 3.5, 7);
     for (let r = step; r <= this.dialMax; r += step) label(g, cx, cy, A0 + SWEEP * tr(r), String(r), R - 19, 8.5);
-    caption(g, cx, cy, this.harrier?'NOZZLE °':this.heli?'ROTOR x100':'RPM x100');
+    caption(g, cx, cy, this.x15?'FUEL %':this.harrier?'NOZZLE °':this.heli?'ROTOR x100':'RPM x100');
 
     // --- G meter: amber from sustained-load territory, red at the 4.5 g limit
     cx = this.cx[GEE];
@@ -379,7 +385,7 @@ export class Gauges {
 
     // AIRSPEED
     let cx = this.cx[ASI];
-    const kmh = (this.u2?phys.equivalentSpeed:phys.airspeed) * 3.6;
+    const kmh = (this.u2||this.x15?phys.equivalentSpeed:phys.airspeed) * 3.6;
     const hot = (phys.overspeed ?? 0) > 0.12;
     needle(g, cx, cy, sweepAng(kmh / this.vMax), R - 12, hot ? WARN : INK);
     hub(g, cx, cy);
@@ -401,7 +407,7 @@ export class Gauges {
 
     // VERTICAL SPEED
     cx = this.cx[VSI];
-    const vy = Math.max(-VS_MAX, Math.min(VS_MAX, phys.vel.y));
+    const vy = Math.max(-VS_MAX, Math.min(VS_MAX, phys.vel.y/(this.x15?100:1)));
     needle(g, cx, cy, (180 + 150 * (vy / VS_MAX)) * D2R, R - 12, INK);
     hub(g, cx, cy);
 
@@ -412,13 +418,13 @@ export class Gauges {
     // there is something beyond full throttle, and it costs one multiply.
     const od = dead ? 0 : (phys.overdrive || 0);
     const power = dead ? 0 : phys.enginePower;
-    const dial = this.harrier ? phys.nozzle : dead ? 0 :
+    const dial = this.x15?phys.fuelFraction*100:this.harrier ? phys.nozzle : dead ? 0 :
       (this.heli ? phys.rotorRPM : this.flyer ? phys.flyerRPM : 600 * phys.engineHealth + power * 2400)/100;
     // clamped just past full scale so the needle PINS against the stop rather than
     // wrapping back around the dial and reading as a low RPM
     needle(g, cx, cy, sweepAng(Math.min(1.04, dial / this.dialMax)), R - 12, od > 0.05 ? WARN : INK);
     hub(g, cx, cy);
-    digital(g, cx, cy, Math.round(power * 100) + '%', od > 0.05 ? WARN : INK);
+    digital(g, cx, cy, Math.round(this.x15?dial:power * 100) + '%', od > 0.05 ? WARN : INK);
 
     // G METER — stress rides the rim as a filling red arc
     cx = this.cx[GEE];

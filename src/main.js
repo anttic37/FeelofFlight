@@ -26,9 +26,11 @@ const isHeavy=document.documentElement.dataset.plane==='b17';
 const isHeli=document.documentElement.dataset.plane==='xe285';
 const isU2=document.documentElement.dataset.plane==='u2';
 const isHarrier=document.documentElement.dataset.plane==='harrier';
-const isJet=isHarrier||isU2||document.documentElement.dataset.plane==='a10';
+const isX15=document.documentElement.dataset.plane==='x15';
+const rocket=isX15?await import('./x15.js'):null;
+const isJet=isX15||isHarrier||isU2||document.documentElement.dataset.plane==='a10';
 const isFlyer=document.documentElement.dataset.plane==='flyer';
-const {loadPlane,updatePlaneVisual}=await (isHarrier?import('./harrier.js'):isHeli?import('./mosquito.js'):isU2?import('./dragon-lady.js'):isHeavy?import('./fortress.js'):isFlyer?import('./flyer.js'):isJet?import('./warthog.js'):import('./mustang-game.js'));
+const {loadPlane,updatePlaneVisual}=await (rocket??(isHarrier?import('./harrier.js'):isHeli?import('./mosquito.js'):isU2?import('./dragon-lady.js'):isHeavy?import('./fortress.js'):isFlyer?import('./flyer.js'):isJet?import('./warthog.js'):import('./mustang-game.js')));
 import { FlightModel, configureU2, startU2 } from './physics.js';
 import { measureContacts, measureParts, prepareAirframe } from './airframe.js';
 import { crashContact } from './crash-contact.js';
@@ -101,7 +103,7 @@ dayNight.update(0);   // so frame one is already at the right time rather than a
 window.__dn = dayNight;
 // ?tod=0..1 pins the time of day (0 = dawn, 0.33 = noon, 0.67 = dusk, 0.85 = deep night)
 const aircraftStatus = document.getElementById('prep-status');
-if (aircraftStatus) aircraftStatus.textContent = isHarrier?'Preparing Harrier II':isHeli?'Preparing Mosquito XE285':isHeavy?'Preparing Flying Fortress':isFlyer?'Preparing Wright Flyer':isU2?'Preparing Dragon Lady':isJet ? 'Preparing Warthog' : 'Loading Mustang';
+if (aircraftStatus) aircraftStatus.textContent = isX15?'Preparing X-15 and NB-52':isHarrier?'Preparing Harrier II':isHeli?'Preparing Mosquito XE285':isHeavy?'Preparing Flying Fortress':isFlyer?'Preparing Wright Flyer':isU2?'Preparing Dragon Lady':isJet ? 'Preparing Warthog' : 'Loading Mustang';
 let plane;
 try {
   plane = await loadPlane(undefined, (event) => {
@@ -143,8 +145,9 @@ const planeShadowCasters = [];
   console.log(`[flighfeel] shadow casters: kept ${planeShadowCasters.length}, dropped ${dropped}`);
 }
 scene.add(plane.group);
+if(isX15)plane.mission=rocket.mission(scene,plane);
 // the soft ground shadow that takes over above the shadow box — see planeblob.js
-const planeBlob = createPlaneBlob(scene, heightAt,isJet,isFlyer,isHeavy,isU2,isHeli,isHarrier);
+const planeBlob = createPlaneBlob(scene, heightAt,isJet,isFlyer,isHeavy,isU2,isHeli,isHarrier,isX15);
 
 // ...AND SKIP THE PLANE'S SHADOW PASS WHEN IT CANNOT LAND ON THE GROUND. The shadow camera's
 // far plane follows the shadow's landing point up to SHADOW_FAR_CAP (world.js); past that the
@@ -187,7 +190,7 @@ function aircraftSurface(x,z){
   }
   return aircraftGround;
 }
-const phys = isHarrier?new (await import('./harrier-flight.js')).HarrierFlight(aircraftSurface):isHeli?new (await import('./rotor-flight.js')).RotorFlight(aircraftSurface):new FlightModel(aircraftSurface,isFlyer);
+const phys = isX15?new (await import('./x15-flight.js')).X15Flight(aircraftSurface):isHarrier?new (await import('./harrier-flight.js')).HarrierFlight(aircraftSurface):isHeli?new (await import('./rotor-flight.js')).RotorFlight(aircraftSurface):new FlightModel(aircraftSurface,isFlyer);
 phys.isJet=isJet;
 phys.isHeavy=isHeavy;
 if(isHeavy){
@@ -197,7 +200,7 @@ if(isHeavy){
   phys.inertia.set(7800,11200,6900);
 }
 if(isU2)configureU2(phys);
-else if(isJet&&!isHarrier){
+else if(isJet&&!isX15&&!isHarrier){
   phys.inertia.set(4320,6240,2420);
   phys.rollDamp*=1.17;
   phys.maxThrust=4770;
@@ -248,11 +251,12 @@ let flightProbes, intactProbes;
 const sound = new SoundFX();
 if(isHeavy)sound.engines=plane.engines;
 sound.isJet=isJet;
+sound.isX15=isX15;
 sound.isHarrier=isHarrier;
 sound.isFlyer=isFlyer;
 sound.isHeli=isHeli;
 if(isJet)sound.turbines=plane.sides;
-const pulses=isJet&&!isU2&&!isHarrier ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
+const pulses=isJet&&!isX15&&!isU2&&!isHarrier ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
 const drops=isHeavy?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera):null;
 const abandoned=new Unpiloted();
 const jump=createBailout(scene,camera,plane,phys,input,sound,surfaceAt,collisionWorld,fx,chase,()=>abandoned.release(phys,input));
@@ -313,6 +317,10 @@ function updateFlightFX(dt){
     return;
   }
   drops?.follow(dt);
+  if(isX15&&!phys.crashed){
+    if(phys.justLit){phys.justLit=false;sound.cue('charge');}
+    if(!phys.sonic&&phys.mach>=1){phys.sonic=true;sound.cue('boom',0,.54);}
+  }
   if(isHarrier&&!phys.crashed&&chase.director==='off'&&!reduceMotion.matches&&input.flightMotion){
     const t=phys.time,k=.0018*phys.wash+.00068*phys.surge+.00028*phys.throttle;
     camera.rotateX(k*(Math.sin(t*89)*.57+fbm1(t*28,17)));
@@ -363,7 +371,8 @@ function reset(message) {
   sound.resetImpacts();
   wreckage.restore(plane); // reattach any sheared-off parts before flying again
   phys.reset();
-  if((isHeli||isHarrier)&&!portStart&&!damStart){
+  if(isX15)phys.align(RUNWAYS[0]);
+  else if((isHeli||isHarrier)&&!portStart&&!damStart){
     const r=RUNWAYS[0];
     const yaw=r?.heading||0, back=(r?.length||0)*.32;
     const x=(r?.x||0)+Math.sin(yaw)*back,z=(r?.z||0)+Math.cos(yaw)*back;
@@ -386,7 +395,7 @@ function reset(message) {
     }
     phys.resetTo({...p,y,yaw:Math.atan2(BASIN.s,BASIN.c),speed:isHeli?0:isFlyer?13.8:98,grounded:false,gearDown:isHeli});
   }
-  input.resetFlight(phys.throttle);
+  input.resetFlight(phys.attached?1:phys.throttle);
   updatePlaneVisual(plane, input, phys, 0);
   syncPlaneToPhysics();
   // Keep the clean, gear-up airframe separate from wheel support and damage.
@@ -479,11 +488,20 @@ const inFlight=()=>readyFired&&!paused&&!chase.free&&!jump.active;
 input.onJump=()=>{
   if(!inFlight())return;
   if(phys.crashed||phys.grounded)return hud.msg('JUMP AVAILABLE IN FLIGHT');
+  if(phys.attached)return hud.msg('SPACE TO RELEASE FIRST');
+  if(isX15){phys.ignition=false;phys.assist=false;}
   jump.exit();
 };
 input.onDeploy=()=>{if(!paused)jump.deploy();};
 input.onCutaway=()=>{if(!paused)jump.cutaway();};
 input.onPrimary=()=>{
+  if(isX15&&inFlight()){
+    if(phys.primary()){
+      if(phys.releaseTime===0)sound.cue('release');
+      hud.msg(phys.releaseTime===0?'RELEASE  ·  AUTO CLIMB  ·  STEER TO TAKE CONTROL':phys.ignition?'XLR-99 RESTART':'ENGINE CUTOFF',2200);
+    }
+    return;
+  }
   if(isHarrier&&inFlight()&&!phys.crashed){
     if(input.brake&&!phys.grounded)return hud.msg('RELEASE SHIFT OR PAD A BEFORE TRANSITION',1600);
     phys.toggleVector();
@@ -491,6 +509,12 @@ input.onPrimary=()=>{
     return;
   }
   if(inFlight()&&!phys.grounded&&!phys.crashed)drops?.tap();
+};
+if(isX15)input.onWarp=()=>{
+  if(!inFlight()||paused||chase.free)return;
+  if(!phys.canWarp)return hud.msg('TIME WARP · AUTO COAST ABOVE 5 KM ONLY',1500);
+  phys.warp=phys.warp===1?4:phys.warp===4?12:1;
+  hud.msg('SIM TIME ×'+phys.warp,1300);
 };
 input.onFollowDrop=()=>{
   if(drops&&inFlight())hud.msg(drops.toggle()?'DROP CAMERA ON · SPACE TO DROP':'DROP CAMERA OFF',1500);
@@ -539,11 +563,18 @@ function runwayStart(approach) {
   const x = r.x - fx0 * back, z = r.z - fz0 * back;
   phys.resetTo({ x, z, y: isHeli||isHarrier?r.elev+16:Math.max(r.elev + 82, heightAt(x,z) + 40), yaw: r.heading,
     speed: approach&&!isHeli&&!isHarrier ? (isFlyer?13.8:44) : 0, grounded: !approach, gearDown: true });
+  if(isX15){
+    // No runway takeoff. T cycles landing sites, L selects the main final.
+    phys.resetTo({x,z,y:Math.max(r.elev+151,heightAt(x,z)+65),yaw:r.heading,speed:107,gearDown:true});
+    phys.vel.y=-13;
+    phys.trimAlpha=.115;
+    phys.quat.setFromEuler(new THREE.Euler(-.01,r.heading,0,'YXZ'));
+  }
   if(isHeavy&&!approach){
     phys.flapSetting=1;
     phys.flapTransit=.5;
   }
-  if (approach&&!isHeli&&!isHarrier) {
+  if (approach&&!isX15&&!isHeli&&!isHarrier) {
     // Repeat the same gust sequence on every practice attempt.
     phys.time = 44.5; // calm entry in the procedural turbulence cycle
     phys.sampleWind(phys.altitude);
@@ -563,19 +594,20 @@ function runwayStart(approach) {
     phys.speed = phys.vel.length();
     phys.airspeed = phys.vel.distanceTo(phys.wind);
   }
-  input.resetFlight(phys.throttle);
+  input.resetFlight(phys.attached?1:phys.throttle);
   updatePlaneVisual(plane, input, phys, 0);
   syncPlaneToPhysics();
   chase.snap(phys);
   trails.reset();
   const name = (r.name || 'RUNWAY ' + (runwayCycle + 1)).toUpperCase();
+  if(isX15)return hud.msg(name+' · GLIDE FINAL · S TO FLARE · SHIFT TO BRAKE',3300);
   if(isHarrier)return hud.msg(name+(approach?' · HOLD SHIFT + Z TO LAND':' · HOLD X FOR VERTICAL TAKEOFF'),3500);
   if(isHeli)return hud.msg(name+(approach?' · Z LOWER COLLECTIVE · SPACE HOVER':' · HOLD X TO LIFT OFF'),3800);
   hud.msg(name + (isFlyer ? (approach ? ' · 1.1 KM FINAL · SKIDS' : ' · FULL POWER · GENTLY PULL AT 43 KM/H')
     : approach ? ' · 1.1 KM FINAL · GEAR DOWN' : isHeavy ? ' · HOLD X · PULL S AT 120 KM/H' : isU2 ? ' · FULL POWER · GENTLY PULL AT 145 KM/H' : ' — FULL THROTTLE, S TO ROTATE'), 3800);
 }
-input.onRunwaySpawn = () => runwayStart(false);
-input.onApproach = () => runwayStart(true);
+input.onRunwaySpawn = () => runwayStart(isX15);
+input.onApproach = () => {if(isX15)runwayCycle=-1;runwayStart(true);};
 
 function landingReport(aircraft, sink) {
   const grade = sink < 1.8 ? 'SMOOTH' : sink < 3.5 ? 'TOUCHDOWN' : 'FIRM';
@@ -644,7 +676,7 @@ const markReady = () => {
   input.clearActions();
   // Only the camera controls fade. Keep the primary flight keys in Simulator.
   setTimeout(()=>ui.classList.add('quiet'),8800);
-  if(!hud.clean)hud.msg(isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
+  if(!hud.clean)hud.msg(isX15?'X-15  ·  SPACE TO RELEASE  ·  L FOR FINAL':isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');
@@ -707,12 +739,18 @@ const draw = () => {
   const near=tracking ? trackingNear(distance,capture.radius)
     : inside ? .16 : jump.active||chase.free||phys.crashed ? .5
     : .5+THREE.MathUtils.clamp(distance-19,0,12)*THREE.MathUtils.smoothstep(camera.position.y,3000,12000);
-  if(camera.near!==near){camera.near=near;camera.updateProjectionMatrix();}
+  const far=tracking?Math.max(45000,distance+1500):45000;
+  if(isX15){
+    const sky=world.sunSpr.parent;
+    sky.position.copy(camera.position);
+    sky.scale.setScalar(Math.max(1,(near+far)/(2*8500)));
+  }
+  if(camera.near!==near||camera.far!==far){camera.near=near;camera.far=far;camera.updateProjectionMatrix();}
   jump.occupant.draw(inside,camera.position.distanceToSquared(phys.pos),jump.active);
   capture.moving=!paused&&!reduceMotion.matches&&!!input.flightMotion&&!chase.free;
   capture.shot=100*(jump.active?1:0)+view+10*(chase.director==='off'?0:chase.director==='auto'?1:2)
     +(chase.free?30:0)+(phys.crashed?60:0);
-  if(isHarrier)capture.heat=!jump.active&&!inside&&!phys.crashed&&capture.moving?plane.projectHeat(camera,phys):null;
+  if(isHarrier||isX15)capture.heat=!jump.active&&!inside&&!phys.crashed&&capture.moving?plane.projectHeat?.(camera,phys):null;
   setCloudShadowView(camera);
   if (volClouds) {
     syncNear(overlay,volClouds.sceneDepth);
@@ -774,7 +812,7 @@ function collisionStep(dt,controls,wreck=false){
    const reach=first.tree.bounds,top=reach.max.y;
    const brush=(top-first.point.y)/Math.max(1,top-reach.min.y);
    const side=probeStart.copy(first.point).sub(phys.pos).applyQuaternion(probeRotation.copy(phys.quat).invert()).x;
-   const outer=Math.abs(side)>(isHeavy||isU2?8:isJet&&!isHarrier?4.8:3.1);
+   const outer=Math.abs(side)>(isHeavy||isU2?8:isJet&&!isX15&&!isHarrier?4.8:3.1);
    if(!isHeli&&!isFlyer&&(brush<.22||outer&&brush<.49)){
     // Let the wing comb through a crown. Keep the integrated motion so a
     // glance cannot pin the aircraft against a disappearing collider.
@@ -846,7 +884,19 @@ function collisionStep(dt,controls,wreck=false){
  }
 }
 function flightStep(dt,controls){
- if(isJet&&!isU2&&!isHarrier)jetBalance(phys,plane);
+ if(isX15&&!jump.active){
+   // A repeatable release-to-runway trajectory, independent of render FPS.
+   const warp=phys.canWarp&&!controls.brake&&Math.max(Math.abs(controls.pitch),Math.abs(controls.roll),Math.abs(controls.yaw))<.045?phys.warp:1;
+   phys.remainder+=Math.min(.1,dt)*warp;
+   while(phys.remainder+1e-10>=1/120&&!phys.crashed){
+     phys.remainder-=1/120;
+     if(phys.pos.y>5000)phys.update(1/120,controls);
+     else collisionStep(1/120,controls);
+     if(warp>1&&!phys.canWarp){phys.remainder=0;break;}
+   }
+   return;
+ }
+ if(isJet&&!isX15&&!isU2&&!isHarrier)jetBalance(phys,plane);
  if(isHeavy){
    phys.engineBias=0;
    for(const e of plane.engines)if(e.engine.parent===e.wing&&e.wing.parent===plane.group)
@@ -1124,7 +1174,7 @@ renderer.setAnimationLoop(() => {
     wreckImpact();
   }
 
-  sound.setBrake(!isHeli&&input.brake&&!jump.active);
+  sound.setBrake((!isX15||phys.grounded)&&!isHeli&&input.brake&&!jump.active);
   syncPlaneToPhysics();
   // FROZEN STOPS EVERYTHING THAT MOVES ON ITS OWN, and no more than that. The camera and
   // the terrain streamer keep running below, because you still want to look around while
@@ -1171,7 +1221,7 @@ renderer.setAnimationLoop(() => {
     lastPrograms=programs;
     const terrain=world.terrain.ownsCoast&&world.terrain.stats();
     const warm=++readyFrames>=6&&(stableFrames>=3||readyFrames>=16);
-    if(warm&&(!terrain||terrain.nearReady||prepOverdue))markReady();
+    if(warm&&(phys.attached||!terrain||terrain.nearReady||prepOverdue))markReady();
     else prepStatus('Refining nearby terrain');
   }
 });

@@ -220,5 +220,5 @@ float openSea=max(.67*smoothstep(8.,50.,depth),smoothstep(5300.,15700.,radius+13
 vec3 distantSea=vec3(.009,.049,.153)*uSurfaceTint*(.89+.22*current);
 diffuseColor.rgb=mix(diffuseColor.rgb,distantSea,stratosphere*openSea*.96);
 diffuseColor.a *= 1.-mix(smoothstep(20000.,28000.,distanceToEye),
-  max(smoothstep(12000.,27500.,radius),smoothstep(34500.,43000.,distanceToEye)),stratosphere);
+  max(smoothstep(12000.,27500.,radius)*smoothstep(3200.,12500.,cameraPosition.y),smoothstep(34500.,43000.,distanceToEye)),stratosphere);
 `;
