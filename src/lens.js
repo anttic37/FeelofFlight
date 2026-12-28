@@ -52,6 +52,7 @@ void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
   float radius=length((p-subject.xy)*aspect);
   float mask=1.-smoothstep(subject.z,subject.z*1.16+.001,radius);
   float farSide=subject.w;
+  float subjectDepth=(1.-filmParams.x/max(filmParams.x,farSide))/(1.-filmParams.x/filmParams.y);
   float protect=mask*(1.-smoothstep(farSide,farSide*1.1+.05,metres));
   vec4 past=previousClip*vec4(p*2.-1.,z*2.-1.,1.);
   vec2 travel=(past.xy/max(.01,past.w)*.5+.5-p)*filmParams.z*(1.-protect);
@@ -62,7 +63,7 @@ void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
     float weight=2.;
     for(int i=1;i<=4;i++){
       vec2 q=p+stepUV*float(i);
-      if(mask>.001 && texture2D(filmDepth,q).r<1.-filmParams.x/max(.51,farSide))continue;
+      if(mask>.001 && texture2D(filmDepth,q).r<=subjectDepth)continue;
       sum+=texture2D(inputBuffer,q).rgb;
       weight+=1.;
     }

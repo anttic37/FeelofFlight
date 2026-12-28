@@ -8,8 +8,18 @@ registerHooks({resolve(id,ctx,next){
 }});
 globalThis.window={addEventListener(){}};
 const {ChaseCam}=await import('../src/camera.js');
-const {CameraMotion,clearSight}=await import('../src/flight-camera.js');
+const {CameraMotion,clearSight,trackingNear}=await import('../src/flight-camera.js');
 const v=(...args)=>new T.Vector3(...args);
+
+for(const radius of [1.4,6.8,9.8,17]){
+  assert.equal(trackingNear(10,radius),.5);
+  for(const distance of [80,350,1815,4200,21000]){
+    const near=trackingNear(distance,radius);
+    assert.ok(near>=.5&&near<distance-radius,'subject must stay in the frustum');
+    const step=distance**2*(1/near-1/45000)/(2**24-1);
+    assert.ok(step<(distance<5000?.001:.002),'telephoto depth precision at '+distance+' m');
+  }
+}
 
 for(const hz of [30,60,120]){
   const m=new CameraMotion(),dt=1/hz;

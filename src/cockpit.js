@@ -55,6 +55,22 @@ export function makeSeat(parent,jet,heavy=false,heli=false){
     rod(seat,frame,[s*.246,-.089,-.166],[s*.22,.313,.218],.016);
   }
   for(let j=0;j<3;j++)box(seat,pad,0,.535+j*.047,.161,.245,.042,.016);
+  if(jet){
+    // Fixed fittings are batched with the bucket in both cockpit and flight.
+    box(seat,rubber,0,.56,.365,.36,.25,.085);
+    box(seat,pad,0,.54,.416,.29,.15,.035);
+    for(const s of [-1,1]){
+      box(seat,frame,s*.194,.18,.365,.042,.84,.065);
+      rod(seat,rubber,[s*.125,-.24,.367],[s*.125,.421,.367],.04);
+      rod(seat,frame,[s*.125,.36,.367],[s*.125,.495,.367],.024);
+      rod(seat,rubber,[s*.135,-.27,-.23],[s*.135,-.27,.263],.054);
+      rod(seat,frame,[s*.135,-.27,.16],[s*.148,-.347,.177],.048);
+      box(seat,web,s*.218,.227,.332,.017,.127,.067);
+      rod(seat,web,[s*.058,-.149,-.261],[s*.049,-.067,-.261],.012);
+    }
+    rod(seat,web,[-.05,-.067,-.261],[.05,-.067,-.261],.012);
+    for(const x of [-.03,0,.03])box(seat,rubber,x,-.067,-.261,.013,.024,.024);
+  }
   finish();seat.traverse(o=>{o.castShadow=false;});
   seat.visible=false;
   return seat;

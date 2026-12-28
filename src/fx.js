@@ -221,6 +221,51 @@ export function createFX(scene,plane) {
   scene.add(group);
 
   const mist=puffBatch(group,tex,POOL,false),fire=puffBatch(group,tex,FLAME_POOL,true);
+  // Two overlapping showers of hot fragments, batched into one draw.
+  // The head and tail follow the airframe velocity at release, then slow
+  // in the slipstream. This keeps the burst local even at jet speeds.
+  const sparkCount=48,ember=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),
+    new THREE.MeshBasicMaterial({color:new THREE.Color(4,1.55,.29),transparent:true,
+      blending:THREE.AdditiveBlending,depthWrite:false,toneMapped:false}),sparkCount);
+  ember.visible=false;ember.frustumCulled=false;ember.name='Ejection sparks';
+  ember.instanceMatrix.setUsage(THREE.DynamicDrawUsage);group.add(ember);
+  const sparks=Array.from({length:sparkCount},()=>({p:new THREE.Vector3(),v:new THREE.Vector3(),life:0}));
+  const stamp=new THREE.Object3D(),along=new THREE.Vector3(0,0,1),dir=new THREE.Vector3();
+  let sparkCursor=0;
+  function seatBurst(origin,velocity,rotation,hood,power){
+    const radius=hood?.49:.27;
+    for(let i=0;i<(hood?18:30);i++){
+      const a=i*2.4+Math.random()*.38,x=Math.cos(a),z=Math.sin(a);
+      const sp=sparks[sparkCursor++%sparkCount];
+      sp.p.set(radius*x,hood?.61:.38,radius*z*1.52).applyQuaternion(rotation).add(origin);
+      dir.set(x,.22+Math.random()*1.23,z).applyQuaternion(rotation);
+      sp.v.copy(velocity).addScaledVector(dir,(7+Math.random()*15)*power);
+      sp.life=.16+Math.random()*.24;
+      if(i%2===0){
+        const {p}=sp;
+        const vx=velocity.x+dir.x*5,vy=velocity.y+dir.y*5,vz=velocity.z+dir.z*5;
+        spawn(p.x,p.y,p.z,i%6===0?COL_EXHAUST:COL_SMOKE,.85*power,
+          .65,hood?2.45:4.7,hood?.47:.86,vx,vy,vz);
+        spawnFlame(p.x,p.y,p.z,(hood?1.8:3.25)*power,hood?.62:1.04,
+          hood?1.3:2.55,hood?.107:.185,vx,vy,vz);
+      }
+    }
+    ember.visible=true;
+  }
+  function updateSparks(dt){
+    let n=0;
+    for(const s of sparks){
+      if(s.life<=0||(s.life-=dt)<=0)continue;
+      s.v.multiplyScalar(Math.exp(-2.2*dt));s.v.y-=dt*9.81;
+      s.p.addScaledVector(s.v,dt);
+      stamp.position.copy(s.p);
+      stamp.quaternion.setFromUnitVectors(along,dir.copy(s.v).normalize());
+      const size=Math.min(1,s.life*7);
+      stamp.scale.set(.019*size,.019*size,size*Math.min(.55,.08+s.v.length()*.004));
+      stamp.updateMatrix();ember.setMatrixAt(n++,stamp.matrix);
+    }
+    ember.count=n;ember.visible=n>0;ember.instanceMatrix.needsUpdate=true;
+  }
   const wake=engineWake(group);
   const singleJet=!plane.ducts&&plane.sides?.length===1?plane.sides[0]:null;
   let jetGlow;
@@ -394,6 +439,7 @@ export function createFX(scene,plane) {
   function update(dt, phys) {
     if(!(dt>0))return;
     crashFX.update(dt, phys, groundFire);
+    if(ember.visible)updateSparks(dt);
     advanceWaterFX(dt,phys);
     // LOW PASS WASH: propwash and wingtip vortices scuff the surface when you
     // scream past a few metres up. Nothing sells "fast and low" like the ground
@@ -666,6 +712,14 @@ export function createFX(scene,plane) {
     if(flameActive){fire.upload(flVel);flameActive=fire.mesh.visible;}
   }
 
+  // Share the existing sprite pools. Exhaust leaves the moving seat along
+  // its rail axis, so banked launches also carry a banked plume.
+  function seatBlast(p,v,axis,load){
+    spawn(p.x,p.y,p.z,COL_SMOKE,.81*load,.76,3.8,.66,
+      .88*v.x-axis.x*18,.88*v.y-axis.y*18,.88*v.z-axis.z*18);
+    spawnFlame(p.x,p.y,p.z,1.9*load,.65,.31,.095,
+      v.x-axis.x*14,v.y-axis.y*14,v.z-axis.z*14);
+  }
   function pulseMist(p,v){
     spawn(p.x,p.y,p.z,COL_SMOKE,.33,1.04,5.2,.39,
       .73*v.x+Math.random()*3-1.5,.73*v.y+1.6,.73*v.z+Math.random()*3-1.5);
@@ -736,12 +790,14 @@ export function createFX(scene,plane) {
     clearWaterFX();
     rollingSide=exhaustIndex=jetMist=fireAcc=0;
     mistActive=flameActive=false;
+    ember.visible=false;sparkCursor=0;
+    for(const s of sparks)s.life=0;
     emitAcc=washAcc=odAcc=flAcc=0;
     life.fill(-1);flLife.fill(-1);
     for(const s of sprites)s.visible=false;
     for(const s of flames)s.visible=false;
     mist.upload(vel,gravity);fire.upload(flVel);
   }
-  return { landing, touchdown, woodBurst, update, impact, pulseHit, pulseMist, burstAt, puffTexture:tex,
+  return { landing, touchdown, woodBurst, update, impact, pulseHit, pulseMist, seatBlast, seatBurst, burstAt, puffTexture:tex,
     groundFire, crashStats:()=>({...crashFX.stats(),...groundFire.stats()}), resetCrash:reset };
 }

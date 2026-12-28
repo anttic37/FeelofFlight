@@ -34,6 +34,7 @@ import { measureContacts, measureParts, prepareAirframe } from './airframe.js';
 import { crashContact } from './crash-contact.js';
 import { createPlaneBlob } from './planeblob.js';
 import { ChaseCam } from './camera.js';
+import { trackingNear } from './flight-camera.js';
 import { WingTrails } from './trails.js';
 import { createFX } from './fx.js';
 import { createWreckage } from './wreckage.js';
@@ -701,9 +702,11 @@ const draw = () => {
   const inside=capture.helmet&&!jump.active&&!phys.crashed;
   // At 21 km the normal 50 cm near plane can quantize sea and bed
   // to the same depth. Use the empty space behind the aircraft in chase.
-  const clearance=camera.position.distanceTo(phys.pos)-19;
-  const near=inside ? .16 : jump.active||chase.free||phys.crashed ? .5
-    : .5+THREE.MathUtils.clamp(clearance,0,12)*THREE.MathUtils.smoothstep(camera.position.y,3000,12000);
+  const distance=camera.position.distanceTo(capture.focus);
+  const tracking=chase.director!=='off'&&!chase.free&&(jump.active||!phys.crashed);
+  const near=tracking ? trackingNear(distance,capture.radius)
+    : inside ? .16 : jump.active||chase.free||phys.crashed ? .5
+    : .5+THREE.MathUtils.clamp(distance-19,0,12)*THREE.MathUtils.smoothstep(camera.position.y,3000,12000);
   if(camera.near!==near){camera.near=near;camera.updateProjectionMatrix();}
   jump.occupant.draw(inside,camera.position.distanceToSquared(phys.pos),jump.active);
   capture.moving=!paused&&!reduceMotion.matches&&!!input.flightMotion&&!chase.free;

@@ -4,6 +4,15 @@ import {fbm1} from './noise.js';
 const {clamp,damp}=MathUtils;
 export const shots=['CHASE','CLOSE','WING SIDE','HELMET','WINGMAN','TELEPHOTO'];
 
+// At 1.8 km a 24-bit depth buffer with a 0.5 m near plane can put
+// surfaces 39 cm apart in the same bin. Zoom doesn't change that.
+// Borrow space from the clear sightline, keeping the whole subject
+// and its surroundings ahead of the clip plane during a close pass.
+export function trackingNear(distance,radius){
+  const clearance=Math.max(0,distance-2*radius-12);
+  return .5+clearance*Math.min(.51,clearance/3200);
+}
+
 // Keep the operator's inertia separate from both the physics and the orbit.
 // Work in metres and world space so a roll never reverses the lag.
 export class CameraMotion {

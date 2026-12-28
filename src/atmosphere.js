@@ -116,7 +116,7 @@ export function patchAerialPerspective() {
   THREE.ShaderChunk.fog_pars_vertex = `
 #ifdef USE_FOG
   uniform vec3 uAtmSunDir;
-  varying float vFogAir;
+  varying vec2 vFogAir;
   varying float vFogDepth;
   varying float vFogMu;   // cos angle between the view ray and the sun
 #endif`;
@@ -131,7 +131,10 @@ export function patchAerialPerspective() {
   float startY = cameraPosition.y;
   float endY = startY + dot(mvPosition.xyz, viewMatrix[1].xyz);
   vec3 heights = vec3(startY, .5*(startY+endY), endY);
-  vFogAir = dot(exp2(-max(heights, vec3(0.)) / 500.), vec3(1.,4.,1.) / 6.);
+  // A ground lens looking up through thin air should not turn a high
+  // aircraft into a solid fog-coloured silhouette at the horizon cutoff.
+  vFogAir.x = dot(exp2(-max(heights, vec3(0.)) / 500.), vec3(1.,4.,1.) / 6.);
+  vFogAir.y = smoothstep(2900.,18500.,max(startY,endY));
   vec3 sunView = normalize((viewMatrix * vec4(uAtmSunDir, 0.0)).xyz);
   vFogMu = dot(normalize(mvPosition.xyz), sunView);
 #endif`;
@@ -143,7 +146,7 @@ export function patchAerialPerspective() {
   uniform vec3 uAtmHazeToward;
   uniform vec3 uAtmGlow;
   uniform float uAtmSunPower;
-  varying float vFogAir;
+  varying vec2 vFogAir;
   varying float vFogDepth;
   varying float vFogMu;
   #ifdef FOG_EXP2
@@ -159,10 +162,10 @@ export function patchAerialPerspective() {
   #ifdef FOG_EXP2
     float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
   #else
-    float strato=smoothstep(2900.,18500.,cameraPosition.y);
+    float strato=vFogAir.y;
     float farMix = smoothstep(fogNear, fogFar, vFogDepth*(1.-.86*strato));
     float pathKm = max(0., vFogDepth - 205.) * .001;
-    float air = clamp(vFogAir,0.,1.);
+    float air = clamp(vFogAir.x,0.,1.);
     float opticalDepth = pathKm * (1.-.89*strato) * (.046 + .148*air) * smoothstep(.0,1.05,pathKm);
     float ffAirScatter = 1. - exp2(-opticalDepth);
     // Keep night visibility. During the day valleys gather more haze than ridges.

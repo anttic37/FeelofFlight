@@ -175,7 +175,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   function exit(){
     if(state||phys.grounded||phys.crashed)return;
     onExit?.();
-    // All four aircraft use metres. Keep the jumper at the same scale,
+    // All aircraft use metres. Keep the jumper at the same scale,
     // even during the handoff from the much larger aircraft camera.
     span=plane.tipL.getWorldPosition(leftTip).distanceTo(plane.tipR.getWorldPosition(rightTip));
     span=clamp(span,10,32);
@@ -192,6 +192,8 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     settle=0;height=pos.y-floor();state=escape.label;
     rig.visible=true;bar.hidden=false;input.jumping=true;
     occupant.depart(rig);
+    rig.position.copy(pos);
+    escape.pose(rig,g,false);
     const ui=document.getElementById('ui');
     ui.classList.remove('guide');
     ui.classList.add('jumping');
@@ -359,12 +361,14 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   }
   function frame(dt){
     blendTime+=dt;
+    const kick=!end&&!input.reduceMotion&&input.flightMotion?escape.shock:0;
     const director=chase.director;
     bar.hidden=director!=='off'||chase.hideJump;
     motion.track(input.paused?0:dt,vel,vel.length(),g.gust+g.shock*2,
       !end&&input.flightMotion!==0&&!input.reduceMotion,.85+.15*chase.mode);
     const flyer=entry==='flyer',belly=entry==='b17';
-    const blend=smoothstep(blendTime,0,belly?.57:flyer?.48:.63);
+    const sideExit=entry==='xe285';
+    const blend=smoothstep(blendTime,0,belly?.57:flyer?.48:sideExit?.34:.46);
     // Frame the deploying fabric as the lines extend, before it inflates.
     const a=g.deployTime;
     const impulse=g.shock*(1-smoothstep(settle,0,.4));
@@ -404,6 +408,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
       camera.translateZ(-.19);
       camera.position.y=Math.max(camera.position.y,terrain(camera.position.x,camera.position.z)+.4);
       motion.air(camera,1.25);
+      camera.rotateX(-.028*kick);
       lens(camera,clamp(77+range*24,34,98));
       return;
     }
@@ -446,12 +451,17 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
       // Stay outside the port wing and below the lower fabric as he rolls off.
       const clear=(1-smoothstep(blendTime,1.08,2.1))*framing;
       offsetPitch-=1.03*clear;offsetYaw-=1.94*clear;
+    }else if(!manualOrbit&&sideExit){
+      // Move around the open side, clear of the rotor and the tail boom.
+      const side=(1-smoothstep(blendTime,.62,1.63))*framing;
+      offsetYaw-=2.04*side;offsetPitch-=.64*side;
     }else if(!manualOrbit&&belly){
       const under=(1-smoothstep(blendTime,.62,1.82))*framing;
       offsetPitch-=1.12*under;offsetYaw+=.69*under;
     }else if(!manualOrbit){
       const side=(1-smoothstep(blendTime,.62,1.53))*framing;
-      offsetYaw+=.96*side;offsetPitch-=.23*side;
+      // Keep the lens on the opposite side to the departing canopy.
+      offsetYaw+=(1.38*escape.cameraSide-.42)*side;offsetPitch-=.23*side;
     }
     // Reveal the fore/aft separation at steep pitch without moving the
     // player's manual orbit. Ease the chase view towards a rear quarter.
@@ -481,13 +491,17 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     camera.position.copy(eye);camera.up.copy(UP);camera.lookAt(aim);
     camera.quaternion.slerp(from,1-smoothstep(blendTime,0,.32));
     motion.air(camera,view===5?.18:1);
+    if(kick){
+      camera.rotateX(-.023*kick);
+      camera.rotateZ(.012*kick);
+    }
     const target=view===5?clamp(19+range*10,8,36):53+4*(1-hanging)+2.4*impulse*wide;
     lens(camera,view===5||camera.fov<38?target:damp(camera.fov,target,5,dt));
   }
   return {exit,deploy,cutaway,reset,update,occupant,pos,vel,orbit,zoom,recenter,frame,get active(){return !!state;},
     setView,get view(){return view;},get focus(){return aim;},
     get radius(){return 1.4+5.4*Math.max(g.lines,g.fill);},
-    stats:()=>({state,end,height,span,queued,cut:cutAt>=0,seat:escape.seatAttached,fallBank:g.fallBank,spin:g.spin,
+    stats:()=>({state,end,height,span,queued,cut:cutAt>=0,seat:escape.seatAttached,exitPhase:state?escape.phase:'',fallBank:g.fallBank,spin:g.spin,
       swingRate:g.swingRate,sideG:g.sideG,swingSpeed:swingVelocity.length(),fill:g.fill,turn:g.turn,bank:g.bank,speed:g.speed,swing:g.swing,torso:g.torso,pitch:g.pitch,
       pitchRate:g.pitchRate,stroke:g.stroke,airspeed:g.airspeed,front:g.front,foilPitch:g.foilPitch,sink:g.sink,heading:g.heading,landingSpeed,range,yaw,tilt,
       left:g.left,right:g.right,slider:g.slider,lines:g.lines,flare:g.flare})};

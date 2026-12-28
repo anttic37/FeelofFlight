@@ -424,13 +424,38 @@ function patchCloudSampling(clouds, amount, cells) {
     if (mode !== 'legacy') src = src.replace(marker,
       'return vec2(0.5) + position.yz / '+capTileMetres(1).toFixed(2)+';');
     if (cells) src = hybridShader(src, view);
-    // Neither pass averages consecutive samples in full-frame mode. Changing
-    // the noise slice each frame flickers both the ray start and the choice
-    // of shadow projection. Keep a little spatial dither only in the view.
+    if(view){
+      // Changing the geometry clip plane for the long lens must not
+      // move the start of the atmosphere past clouds in the foreground.
+      // Keep cameraNear for depth reconstruction and cascade selection.
+      src=src.replaceAll('nearFar = vec2(cameraNear,','nearFar = vec2(min(.5, cameraNear),')
+        .replace('cameraNear * rayDirection + cameraPosition','min(.5, cameraNear) * rayDirection + cameraPosition');
+    }
+    // A reduced, full-frame buffer has no temporal resolve. A jitter fixed
+    // to the screen still crawls across the clouds when the camera rotates.
     if (NO_HISTORY) {
-      src=src.replace('float stbn = getSTBN();', view
-        ? 'float stbn = .5 + .35 * (interleavedGradientNoise(gl_FragCoord.xy) - .5);'
-        : 'float stbn = .5;');
+      const patch=(from,to)=>{
+        if(!src.includes(from))throw Error('Missing cloud sampling hook: '+from);
+        src=src.replace(from,to);
+      };
+      patch('float stbn = getSTBN();','float stbn = .5;');
+      // Neighbouring rays can be in different iterations or already
+      // terminated. Implicit texture derivatives are undefined there.
+      patch('texture(turbulenceTexture, turbulenceUv)','textureLod(turbulenceTexture, turbulenceUv, 0.)');
+      patch('texture(shapeDetailTexture, detailPosition).r','mix(.55,textureLod(shapeDetailTexture, detailPosition, 0.).r,.68)');
+      if(view){
+        // Midpoints and a continuous stride keep the phase intact even
+        // when neighbouring rays enter the gaps between cloud layers.
+        patch('float rayDistance = stepSize * jitter * 2.0;', 'float rayDistance = stepSize * jitter;');
+        patch('rayDistance += mix(stepSize, maxStepSize, min(1.0, mipLevel));','rayDistance += stepSize;');
+        // Direct lighting uses a longer sun march through the same density
+        // field. The moving cascades are too coarse for local extinction,
+        // but remain useful for integrated atmospheric shadow length.
+        const tail=/if \(height < shadowTopHeight\) \{\s*\/\/ Obtain the optical depth[^{}]+opticalDepth \+= sampleShadowOpticalDepth\([^{}]+?\);\s*\}/;
+        const block=src.match(tail);
+        if(!block)throw Error('Missing cloud lighting hook');
+        patch(block[0],cells?'opticalDepth += .45 * (1. - media.skyAccess);':'');
+      }
     }
     if (view && PARAMS.get('clouddebug') === 'uv') {
       // Project a 2 km colour grid. Flag invalid legacy UVs in magenta.
@@ -788,8 +813,8 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // iterations at 100 m is enough for cloudscapes viewed from far away and too
   // coarse from inside one, where it banded the nearer masses.
   clouds.clouds.maxIterationCountToSun = 7;
-  clouds.clouds.minSecondaryStepSize = 80;
-  clouds.clouds.secondaryStepScale = 1.6;
+  clouds.clouds.minSecondaryStepSize = NO_HISTORY ? 126 : 80;
+  clouds.clouds.secondaryStepScale = NO_HISTORY ? 1.88 : 1.6;
 
   // 512 across three cascades put visible steps in the cloud self-shadowing at
   // this range. The cascade split planes were showing up as flat vertical faces
@@ -819,7 +844,7 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   ];
   if(cells){
     clouds.coverage=.218;
-    clouds.clouds.minStepSize=44;
+    clouds.clouds.minStepSize=NO_HISTORY?37:44;
     clouds.clouds.perspectiveStepScale=1.004;
     clouds.clouds.maxIterationCount=435;
     clouds.clouds.maxIterationCountToSun=6;

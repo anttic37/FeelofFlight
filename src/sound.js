@@ -300,6 +300,8 @@ export class SoundFX {
     if(!ctx||this.muted||distance>1500)return;
     const [duration,hz,cut,gain,body]={
       eject:[.54,131,5400,.85,.39],release:[.23,308,3800,.34,.12],hatch:[.46,155,1210,.41,.19],
+      booster:[.39,76,2750,.64,.26],rail:[.18,205,4700,.48,.29],
+      squib:[.14,270,9200,.71,.18],charge:[.74,93,3900,1.06,.61],
       exit:[.39,186,3100,.41,.13],silk:[.29,186,5700,.54,.12],
       pilotChute:[.31,243,7600,.27,.03],canopy:[1.05,87,2850,.85,.27],
       land:[.34,97,830,.47,.29],splash:[1.21,76,2900,.74,.18],
@@ -315,7 +317,7 @@ export class SoundFX {
     const play=(node,volume,len)=>{
       const env=ctx.createGain();
       env.gain.setValueAtTime(0,t);
-      env.gain.linearRampToValueAtTime(volume*level,t+.014);
+      env.gain.linearRampToValueAtTime(volume*level,t+(kind==='squib'||kind==='charge'?.003:.014));
       env.gain.exponentialRampToValueAtTime(.0001,t+len);
       if(node===src)node.connect(filter).connect(env);else node.connect(env);
       env.connect(this.master);
