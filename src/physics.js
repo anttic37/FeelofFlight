@@ -46,10 +46,9 @@ export function startU2(p){
 const SPAWN_SPEED = 106;
 export const {caution:SPEED_CAUTION,red:SPEED_LIMIT}=speedLimits('mustang');
 
-// Overdrive: the fraction of extra thrust on top of the normal 100% gate, so 0.50 is a
-// 150% engine. Exported because the tachometer reads out the same number — the gauge saying
-// 150% and the airframe getting 140% would be a lie told by two files that disagree.
+// The first detent uses half of the total available boost.
 export const OD_GAIN = 0.50;
+export const BOOST_GRACE = 5;
 
 const GEAR_TIME = 1.6;      // s to extend/retract
 const STANCE_PITCH = 0.10;  // taildragger nose-up at rest
@@ -334,7 +333,29 @@ export class FlightModel {
   }
 
   get flyerRPM(){
-    return this.crashed || !this.surfaces.propeller ? 0 : 295+725*Math.sqrt(this.throttle);
+    return this.crashed || !this.surfaces.propeller ? 0 : (295+725*Math.sqrt(this.throttle*(1+OD_GAIN*this.overdrive)))*Math.sqrt(this.engineHealth);
+  }
+  get powerFactor(){
+    return (1+OD_GAIN*this.overdrive)*this.engineHealth;
+  }
+  get enginePower(){
+    return this.crashed?0:this.throttle*this.powerFactor;
+  }
+  updateBoost(dt,request=0){
+    const target=this.surfaces.propeller&&this.engineHealth>0?clamp(request,0,1):0;
+    // Both detents have a finite spool-up. A release shuts the bypass
+    // immediately so the last fraction of a safe burst stays safe.
+    this.overdrive=Math.min(target,this.overdrive+dt);
+    if(this.overdrive<=.5||this.throttle*(1+OD_GAIN*this.overdrive)<=1.25){
+      this.boostTime=0;
+      return;
+    }
+    this.boostTime+=dt;
+    const excess=Math.min(dt,this.boostTime-BOOST_GRACE);
+    if(excess<=1e-9)return;
+    const wear=this.isFlyer?.32:this.isHeli?.21:this.isHeavy?.11:this.isJet?.13:.16;
+    this.engineHealth=Math.max(0,this.engineHealth-excess*wear*(2*this.overdrive-1));
+    if(!this.engineHealth)this.overdrive=0;
   }
   cruisePitch(speed,y=this.pos.y){
     if(this.isU2)speed*=Math.sqrt(densityRatio(y));
@@ -393,6 +414,8 @@ export class FlightModel {
   // R / T reset as usual. Incoming momentum and actual contact drive the motion.
   resetAeroSurfaces() {
     resetSpeedDamage(this);
+    this.engineHealth=1;
+    this.boostTime=this.overdrive=0;
     this.surfaces = {wingPort:1,wingStarboard:1,stabilizerPort:1,stabilizerStarboard:1,
       fin:1,aileronPort:1,aileronStarboard:1,elevatorPort:1,elevatorStarboard:1,
       flapPort:1,flapStarboard:1,rudder:1,propeller:1};
@@ -544,15 +567,7 @@ export class FlightModel {
     // throttle spool lag
     this.throttle += (controls.throttle - this.throttle) * Math.min(1, dt * 1.4);
 
-    // OVERDRIVE. The engine has 50% more than the gate normally lets through; forcing the
-    // lever past its stop opens it. Spooled separately and SLOWER than the throttle so it
-    // arrives as a surge you feel building rather than a step in the numbers.
-    //
-    // It multiplies thrust only. Nothing else in here is touched, so the whole airframe —
-    // prop torque, P-factor, the drag rise, Vne buffet — responds to the extra power on its
-    // own terms rather than through a special case, and running it fast enough to shake the
-    // wings is something the flight model already knows how to punish.
-    if(!this.isFlyer&&!this.isU2)this.overdrive += ((controls.overdrive || 0) - this.overdrive) * Math.min(1, dt * 0.9);
+    this.updateBoost(dt,controls.overdrive);
 
     const agl = this.altitude;
 
@@ -626,7 +641,7 @@ export class FlightModel {
     // Higher static thrust on the four-prop model for the island's short strips.
     const staticBoost=this.isHeavy ? 1+.57*clamp((72-airSpeed)/36,0,1) : 1;
     const powerFraction=this.isJet?Math.min(s.propeller,this.jetThrust):s.propeller;
-    force.addScaledVector(fwd, this.maxThrust * staticBoost * this.throttle * propEff * (1 + OD_GAIN * this.overdrive) * powerFraction);
+    force.addScaledVector(fwd, this.maxThrust * staticBoost * this.enginePower * propEff * powerFraction);
 
     let liftN = 0, liftRollMoment = 0;
     if (aero) {
@@ -732,7 +747,7 @@ export class FlightModel {
       // wind weathervane: nothing parked, mild while rolling (same sign as -beta*yawStab)
       this._gYaw -= beta * (this.isHeavy ? .008 : .09) * clamp((speed - 2) / 18, 0, 1) * dt;
       // prop P-factor: gentle nose-left bias on the power, only once rolling
-      if (!this.isJet&&!this.isHeavy&&!this.isFlyer) this._gYaw += (480 * this.throttle * Math.max(0, 1 - airSpeed / 45) / this.inertia.y)
+      if (!this.isJet&&!this.isHeavy&&!this.isFlyer) this._gYaw += (480 * this.enginePower * Math.max(0, 1 - airSpeed / 45) / this.inertia.y)
                   * Math.min(1, speed / 6) * dt;
 
       // wheels level the wings
@@ -790,8 +805,8 @@ export class FlightModel {
          + beta * this.dihedral * qn * wings
          - w.z * this.rollDamp * qnD * (.12+.88*wings);
     tq.z += liftRollMoment;
-    if(this.isHeavy)tq.y+=this.throttle*2050*this.engineBias;
-    if(this.isJet)tq.y+=this.jetBias*(this.throttle*2650+450)*qn;
+    if(this.isHeavy)tq.y+=this.enginePower*2050*this.engineBias;
+    if(this.isJet)tq.y+=this.jetBias*(this.enginePower*2650+450*this.engineHealth)*qn;
     tq.y += q * this.wingArea * cd * .5 * (s.wingPort-s.wingStarboard) * WINGSPAN * .22;
     // rudder banks the plane toward ~29° into the turn (gated by rudder input):
     // the tilted lift vector turns the flight path far harder than the skid
@@ -823,8 +838,8 @@ export class FlightModel {
     // prop torque / P-factor: high power at low airspeed rolls and yaws LEFT —
     // takeoff and climb-out want a touch of right rudder
     if (!this.isJet&&!this.isHeavy&&!this.isFlyer) {
-      tq.z += 320 * this.throttle * Math.max(0, 1 - airSpeed / 55);
-      tq.y += 480 * this.throttle * Math.max(0, 1 - airSpeed / 45);
+      tq.z += 320 * this.enginePower * Math.max(0, 1 - airSpeed / 55);
+      tq.y += 480 * this.enginePower * Math.max(0, 1 - airSpeed / 45);
     }
 
     // overspeed airframe buffet past ~Vne

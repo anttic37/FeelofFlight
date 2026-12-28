@@ -872,5 +872,86 @@ export function makeCanopy(rig){
     }
     finishLines();
   }
-  return {update,centre:apex,get touched(){return groundCloth.touched;}};
+  // Keep the main in world space after release. Only the detached fabric
+  // and a light set of trailing lines need animation while the reserve flies.
+  let loose=null;
+  function clearLoose(){
+    if(!loose)return;
+    loose.shell.removeFromParent();
+    loose.shell.geometry.dispose();
+    loose.ends.geometry.dispose();loose.ends.material.dispose();
+    loose=null;
+  }
+  function release(scene,pilot,velocity){
+    clearLoose();
+    const shell=new T.Mesh(geo.clone(),cloth);
+    shell.name='Released main';
+    shell.receiveShadow=shell.castShadow=true;
+    const attr=shell.geometry.attributes.position;
+    const centre=new T.Vector3().fromBufferAttribute(position,cellIndex((WIDTH-1)/2,10,0));
+    shell.geometry.translate(-centre.x,-centre.y,-centre.z);
+    rig.localToWorld(shell.position.copy(centre));
+    rig.getWorldQuaternion(shell.quaternion);
+    const leads=[];
+    for(let rib=0;rib<=CELLS;rib++){
+      const side=pilot.sides.find(s=>s.sign===(rib<5?-1:1));
+      for(const row of stations)leads.push({k:cellIndex(rib*N,row,0),end:side.riser.clone().sub(centre)});
+    }
+    const cordPoints=new T.BufferAttribute(new Float32Array(leads.length*6*3),3);
+    const ends=new T.LineSegments(new T.BufferGeometry().setAttribute('position',cordPoints),
+      new T.LineBasicMaterial({color:0xbdb6a8,transparent:true,opacity:.6,depthWrite:false}));
+    ends.frustumCulled=shell.frustumCulled=false;
+    shell.add(ends);scene.add(shell);
+    loose={shell,attr,base:attr.array.slice(),ends,leads,cordPoints,v:velocity.clone(),age:0,next:0,rest:false};
+    hideWing();
+  }
+  function driftAway(dt,wind,terrain,player){
+    if(!loose)return;
+    const {shell,v,attr,base,ends,leads,cordPoints}=loose,p=shell.position;
+    if(p.distanceToSquared(player)>220*220){clearLoose();return;}
+    if(loose.rest)return;
+    const t=loose.age+=dt,fold=smoothstep(t,0,2.4);
+    v.x=T.MathUtils.damp(v.x,wind.x,2.3,dt);
+    v.z=T.MathUtils.damp(v.z,wind.z,2.3,dt);
+    v.y=T.MathUtils.damp(v.y,-.75-3.6*fold,4.2,dt);
+    p.addScaledVector(v,dt);
+    shell.rotateY(dt*.42*fold);
+    if(t<loose.next)return;
+    loose.next=t+(t<3?1/30:1/12);
+    const floor=terrain(p.x,p.z);
+    const land=1-smoothstep(p.y-floor,0,4);
+    if(p.y<=floor){p.y=floor;loose.rest=true;}
+    for(let i=0;i<attr.count;i++){
+      const {x,t:u}=samples[i],j=i*3;
+      const wave=sin(9*x+3*u+t*4);
+      const y=base[j+1]*(1-fold)-fold*(2.8*x*x+.48*wave+.33*sin(15*u+3*x+t*6));
+      attr.setXYZ(i,base[j]*(1-.55*fold)+.27*fold*wave,
+        Math.max(floor-p.y+.04,y*(1-land)+land*(.14+.09*wave+.05*sin(25*u))),
+        base[j+2]*(1-.46*fold)+fold*.4*sin(8*x+t*3));
+    }
+    attr.needsUpdate=true;shell.geometry.computeVertexNormals();
+    let n=0;
+    const drop=smoothstep(t,0,1.3);
+    ends.visible=p.y>floor+.2;
+    for(const {k,end} of leads){
+      const x=attr.getX(k),y=attr.getY(k),z=attr.getZ(k);
+      let a=x,b=y,c=z;
+      for(let j=1;j<=3;j++){
+        const u=j/3;
+        cordPoints.setXYZ(n++,a,b,c);
+        a=x+u*((end.x-x)*(1-drop)+drop*(.52*sin(t*5+u*3+k)-.26*x));
+        b=Math.max(floor-p.y+.02,y+u*((end.y-y)*(1-drop)-5.8*drop));
+        c=z+u*((end.z-z)*(1-drop)+drop*(.3*cos(k+t*4+u*5)+.46));
+        cordPoints.setXYZ(n++,a,b,c);
+      }
+    }
+    cordPoints.needsUpdate=true;
+  }
+  function hideWing(){
+    lastTime=-1;groundCloth.reset();
+    lines.visible=slider.visible=fabric.visible=bag.visible=chute.visible=false;
+    lineGeo.setDrawRange(0,0);
+  }
+  function reset(){clearLoose();hideWing();}
+  return {update,reset,release,driftAway,centre:apex,get touched(){return groundCloth.touched;}};
 }

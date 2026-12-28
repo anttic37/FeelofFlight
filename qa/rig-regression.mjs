@@ -167,7 +167,30 @@ for(let i=0;i<100;i++){
   for(const s of jumper.sides)assert.ok(attached(s.riser),'loose harness disconnected');
 }
 
-g.reset();draw();assert.ok(!lines.visible&&!wing.touched);
+// Fast skid, including repeated changes of the local floor cache origin.
+const scene=new THREE.Scene();
+scene.add(rig);
+scene.attach(jumper.harness);
+for(let i=0;i<160;i++){
+  jumper.harness.position.x+=.6*Math.max(0,1-i/130);
+  if(jumper.harness.position.x-rig.position.x>1)rig.position.x=jumper.harness.position.x;
+  jumper.followShoulders();
+  wing.update(g,jumper,(100+i)/60,flat,true,1,2+Math.floor(rig.position.x));
+  for(const s of jumper.sides)assert.ok(attached(s.riser),'sliding harness disconnected');
+  for(let k=0;k<cloth.count;k+=9)assert.ok(vertex.fromBufferAttribute(cloth,k).length()<10);
+}
+rig.attach(jumper.harness);
+rig.position.x=0;jumper.harness.position.x=0;
+wing.reset();g.reset();draw();assert.ok(!lines.visible&&!wing.touched);
+for(const duration of [0,.16,.51]){
+  wing.reset();g.reset();
+  if(duration)g.open();
+  for(let t=0;t<duration;t+=1/60)g.step(1/60,{x:0,y:-52,z:-15},0,0);
+  draw();
+  wing.update(g,jumper,0,flat,true,1,1);
+  assert.ok(!canopy.visible&&!slider.visible&&!lines.visible,'ghost rig on packed impact');
+}
+wing.reset();
 function inflatedCell(airspeed){
   g.reset();draw();
   Object.assign(g,{fill:1,inflation:1,unfurl:1,lines:1,slider:1,opening:4,deployTime:3.4,load:1,extraction:1,airspeed});
@@ -179,4 +202,13 @@ function inflatedCell(airspeed){
 const slow=inflatedCell(5),fast=inflatedCell(27);
 assert.ok(fast.pressure>slow.pressure+.05&&fast.thickness>slow.thickness+.06,'airflow did not inflate the cell');
 assert.deepEqual(inflatedCell(5),slow,'stale fabric after reset');
+wing.release(scene,jumper,new THREE.Vector3(0,-4,12));
+const loose=scene.getObjectByName('Released main');
+assert.ok(loose&&!canopy.visible&&!lines.visible);
+rig.position.x=30;
+for(let i=0;i<180;i++)wing.driftAway(1/60,new THREE.Vector3(2,0,0),()=>0,rig.position);
+assert.ok(loose.position.x>0&&loose.position.x<8&&loose.position.y>=0);
+assert.ok(loose.geometry.attributes.position.array.every(Number.isFinite));
+assert.ok(loose.children[0].geometry.attributes.position.array.every(Number.isFinite));
+wing.reset();assert.equal(loose.parent,null);
 console.log('Fabric pressure, seam continuity, line loads, deployment, steering, dive, braking, slider and riser attachment, wind drag, terrain, splashdown, low exit and reset passed');

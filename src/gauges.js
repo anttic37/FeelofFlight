@@ -1,4 +1,3 @@
-import { OD_GAIN } from './physics.js';
 import {speedLimits} from './overspeed.js';
 
 // Light-aircraft instrument panel: a row of real round dials across the bottom
@@ -35,7 +34,7 @@ const DIM = 'rgba(168,204,240,0.5)';
 const WARN = '#ff5a4d';
 const V_MAX = 900;   // ASI full scale, km/h
 const VS_MAX = 15;   // VSI full scale, m/s
-const RPM_MAX = 3000;
+const RPM_MAX = 4500;
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const sweepAng = (t) => (A0 + SWEEP * clamp01(t)) * D2R;
@@ -412,9 +411,9 @@ export class Gauges {
     // redline and the window saying 150%. This is the clearest statement in the game that
     // there is something beyond full throttle, and it costs one multiply.
     const od = dead ? 0 : (phys.overdrive || 0);
-    const power = dead ? 0 : phys.throttle * (1 + OD_GAIN * od);
+    const power = dead ? 0 : phys.enginePower;
     const dial = this.harrier ? phys.nozzle : dead ? 0 :
-      (this.heli ? phys.rotorRPM : this.flyer ? phys.flyerRPM : 600 + power * 2400)/100;
+      (this.heli ? phys.rotorRPM : this.flyer ? phys.flyerRPM : 600 * phys.engineHealth + power * 2400)/100;
     // clamped just past full scale so the needle PINS against the stop rather than
     // wrapping back around the dial and reading as a low RPM
     needle(g, cx, cy, sweepAng(Math.min(1.04, dial / this.dialMax)), R - 12, od > 0.05 ? WARN : INK);

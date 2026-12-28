@@ -128,7 +128,7 @@ export function updatePlaneVisual(plane,input={},physics={},dt=0){
   sample(plane,'Gear_Retract',s.gear);sample(plane,'Canopy',s.canopy);
   sample(plane,'Flaps',s.flaps);sample(plane,'Aileron_Port',.5);sample(plane,'Aileron_Starboard',.5);
   sample(plane,'Elevators',.6);sample(plane,'Rudder',.5);sample(plane,'Radiator',s.radiator);
-  plane.propAngle=(plane.propAngle+dt*s.throttle*26)%(Math.PI*2);
+  plane.propAngle=(plane.propAngle+dt*(physics.enginePower??s.throttle)*26)%(Math.PI*2);
   plane.wheelAngle=(plane.wheelAngle+dt*s.speed/.343)%(Math.PI*2);
   plane.tailWheelAngle=(plane.tailWheelAngle+dt*s.speed/.159)%(Math.PI*2);
   sample(plane,'Propeller_Spin',plane.propAngle/(Math.PI*2));

@@ -109,8 +109,8 @@ function engineWake(group){
   const velocity=new Float32Array(count*3);
   const radial=new THREE.Color(0x363739),turbine=new THREE.Color(0x47515b);
   let next=0,active=false;
-  const vapour=new THREE.Color(0xdce9fc);
-  function emit(p,v,lag,load,jet,scale=1,cold=0){
+  const vapour=new THREE.Color(0xdce9fc),oil=new THREE.Color(0x8999af);
+  function emit(p,v,lag,load,jet,scale=1,cold=0,rotor=false){
     active=true;
     const i=next;
     next=(next+1)%count;
@@ -119,7 +119,11 @@ function engineWake(group){
     s.age=lag;s.life=(jet?.45:.54)*Math.sqrt(scale)+Math.min(1,load)*.27;
     s.opacity=load*(jet?.37:.56);
     s.initial=(jet?1.64:1.04)*scale;s.growth=(jet?4.55:3.85)*(.9+.2*Math.random())*scale;
-    s.material.color.copy(jet?turbine:radial).multiply(SURFACE_TINT);
+    s.material.color.copy(rotor?oil:jet?turbine:radial).multiply(SURFACE_TINT);
+    if(rotor){
+      s.life+=.29;
+      s.growth*=1.53;
+    }
     s.cold=cold;
     if(cold){
       s.life+=cold*.92;
@@ -131,6 +135,8 @@ function engineWake(group){
   function update(dt,phys){
     if(!active)return;
     const loss=Math.exp(-dt*1.76);
+    const rotorFloor=phys.isHeli?phys.pos.y-phys.altitude+.09:0;
+    const downwash=phys.isHeli&&!phys.crashed?4+phys.throttle*15:0;
     for(let i=0;i<count;i++){
       const s=batch.pool[i];
       if(!s.visible)continue;
@@ -141,6 +147,10 @@ function engineWake(group){
       velocity[j]=velocity[j]*loss+(phys.wind?.x||0)*(1-loss);
       velocity[j+1]=velocity[j+1]*loss+dt*1.35;
       velocity[j+2]=velocity[j+2]*loss+(phys.wind?.z||0)*(1-loss);
+      if(phys.isHeli){
+        velocity[j+1]-=downwash*(1-u)*dt;
+        if(s.position.y<rotorFloor){s.position.y=rotorFloor;velocity[j+1]=.24;}
+      }
       s.scale.x=s.initial+s.growth*u;
       // Condensation forms downstream, behind the darker hot exhaust.
       if(s.cold){
@@ -438,7 +448,7 @@ export function createFX(scene,plane) {
     } else washAcc = 0;
 
     const od=phys.overdrive||0;
-    const demand=phys.crashed?0:phys.throttle||0;
+    const demand=phys.crashed?0:phys.throttle*phys.engineHealth;
     power=power===null?demand:THREE.MathUtils.damp(power,demand,3,dt);
     rotors?.(phys,power);
     const surge=Math.min(1,Math.abs(demand-power)*4);
@@ -451,7 +461,7 @@ export function createFX(scene,plane) {
         p.set(.59,-.41,-.295+.186*port).applyQuaternion(phys.quat).add(phys.pos);
         jet.set(.51,1.12+.32*Math.sin(phys.time*18),2.7+power).applyQuaternion(phys.quat).addScaledVector(phys.vel,.57);
         p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
-        wake.emit(p,jet,lag-dt,.19+.26*power+.28*surge,false,.235);
+        wake.emit(p,jet,lag-dt,.19+.26*power+.28*surge+.24*od,false,.235);
       }
     }
     if(phys.isHeavy&&!phys.crashed){
@@ -484,7 +494,7 @@ export function createFX(scene,plane) {
     if(phys.isHarrier&&!phys.crashed){
       // Resolve each exhaust ray against the ground. Keep the four outlets
       // independent in a bank, and let crosswind carry the expanding wall.
-      const k=phys.throttle**2,rate=24+108*k;
+      const k=phys.throttle**2*phys.powerFactor,rate=24+108*Math.min(k,1);
       const agl=phys.altitude;
       for(const {mouth} of plane.ducts)mouth.updateWorldMatrix(true,false);
       jetMist+=dt*rate;
@@ -562,7 +572,19 @@ export function createFX(scene,plane) {
         }
       }
     }
-    if(outlets.length && !phys.crashed && phys.surfaces.propeller){
+    if(plane.pipe&&!phys.crashed&&plane.motor.visible&&plane.motor.parent===plane.group&&phys.rotorRPM>60){
+      const hz=48+power*25;
+      odAcc+=dt*hz;
+      plane.pipe.updateWorldMatrix(true,false);
+      while(odAcc>=1){
+        const lag=--odAcc/hz,pulse=.5+.5*Math.sin(plane.motorPhase-lag*85);
+        p.setFromMatrixPosition(plane.pipe.matrixWorld);
+        jet.set((Math.random()-.5)*.84,-.38-.6*power,4.4+2.7*power+pulse)
+          .applyQuaternion(phys.quat).addScaledVector(phys.vel,.72);
+        p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
+        wake.emit(p,jet,lag-dt,.27+.16*power+.24*pulse+.35*surge+.2*od,false,.19,0,true);
+      }
+    }else if(outlets.length && !phys.crashed && phys.surfaces.propeller && phys.engineHealth){
       const rate=28+52*power;
       odAcc+=dt*rate;
       while(odAcc>=1)exhaust(phys,false,--odAcc/rate,dt,.105+.16*power+.27*surge+.22*od);

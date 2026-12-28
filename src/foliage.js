@@ -66,7 +66,8 @@ export function foliage(){
    const {geometry,material}=models[trees.userData.species];
    const mesh=new T.InstancedMesh(geometry,material,trees.count);
    mesh.instanceMatrix=trees.instanceMatrix;mesh.instanceColor=trees.instanceColor;
-   mesh.receiveShadow=true;mesh.computeBoundingSphere();out.add(mesh);
+   mesh.receiveShadow=true;mesh.boundingSphere=trees.boundingSphere.clone();
+   mesh.boundingSphere.radius+=geometry.boundingSphere?.radius??20;out.add(mesh);
   }
   return out;
  }

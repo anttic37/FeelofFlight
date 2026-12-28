@@ -225,7 +225,7 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     side.rudder.rotation.y=(input.yawSm||0)*.41;
     const failed=side.s===p.failedEngine;
     const active=!p.crashed && !failed && side.engine.parent===plane.group;
-    const demand=active ? .13+.72*(p.throttle||0)+.15*(p.overdrive||0) : 0;
+    const demand=active ? (.13+.72*(p.throttle||0)+.15*(p.overdrive||0))*Math.sqrt(p.engineHealth??1) : 0;
     const tau=(demand>side.spool ? .48 : .87)+side.s*.045;
     side.spool=dt>0?T.MathUtils.damp(side.spool,demand,1/tau,dt):demand;
     const n=side.spool;

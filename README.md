@@ -27,6 +27,7 @@ opening a browser. `fly.bat -PreferredPort 18080` changes the preferred port.
 | `A`/`D` or `←`/`→` | roll |
 | `Q`/`E` | rudder (steers the tailwheel on the ground) |
 | `X` / `Z` | throttle or collective up / down |
+| Hold `X` or right trigger | Hold at full throttle for 1 s to latch 125%. Hold another 1.5 s for 150%. Release to return to 125%, or reduce throttle to cancel. Hover assist takes priority. |
 | `G` | landing gear up/down |
 | `F` | flaps (up / 1 / 2) — slower approaches, lower stall speed |
 | `Space` | Primary action. Hold to fire the A-10, tap or hold to drop bombs on the B-17, or tap to switch Harrier hover / flight. Other aircraft use brake or hover assist. |
@@ -51,6 +52,9 @@ opening a browser. `fly.bat -PreferredPort 18080` changes the preferred port.
 Switching away from the game tab pauses flight. Press **Esc** to resume when
 you return. Typing in tuning controls does not activate flight shortcuts.
 Air and runway resets clear boost, brakes and held flight controls.
+All aircraft can run above 125% for five continuous seconds before engine damage starts.
+Releasing emergency power resets the countdown. Lost engine health stays lost until
+reset. Prolonged overload can stop the engine. Airspeed and structural limits still apply.
 
 ## Flying it
 

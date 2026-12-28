@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 const CELL=48,axes=['x','y','z'];
 const unavailable=e=>e.mesh.userData.felled?.has(e.index);
+// Local tree boxes are immutable. Both halves of a tree also share its
+// upright transform even when the visible trunk falls and is reset.
+const trunk=new THREE.Box3(new THREE.Vector3(-.24,0,-.24),new THREE.Vector3(.24,8,.24));
+const crowns=[[3.48,4.65,12.2],[3.05,2.95,12.1],[2.44,4.6,13.5],[2.98,7.2,13.4]]
+ .map(([r,y,h])=>new THREE.Box3(new THREE.Vector3(-r,y,-r),new THREE.Vector3(r,h,r)));
 // Broad-phase cells contain individual instances, not whole forests/farms.
 // Oriented boxes approximate solid scenery; rotor blades have separate moving boxes.
 export function createCollisionWorld(scene){
@@ -25,11 +30,15 @@ export function createCollisionWorld(scene){
   if(entry.local)matrix.multiply(entry.local);
   entry.inverse.copy(matrix).invert();entry.normal.getNormalMatrix(matrix);matrix.decompose(position,rotation,scale);entry.scale.copy(scale);
  }
- function insert(mesh,index,box,transform,label,collection,dynamic=false){
-  const e={id:nextId++,mesh,index,box:box.clone(),local:transform?.clone(),label,dynamic,inverse:new THREE.Matrix4(),normal:new THREE.Matrix3(),scale:new THREE.Vector3(),cells:[],stamp:0};pose(e);if(Math.min(...e.scale.toArray().map(Math.abs))<.01)return;
+ function insert(mesh,index,box,transform,label,collection,dynamic=false,shared=null){
+  const e={id:nextId++,mesh,index,box:box===trunk||shared?box:box.clone(),local:transform?.clone(),label,dynamic,
+   inverse:shared?.inverse??new THREE.Matrix4(),normal:shared?.normal??new THREE.Matrix3(),scale:shared?.scale??new THREE.Vector3(),cells:[],stamp:0};
+  if(!shared)pose(e);
+  if(Math.min(Math.abs(e.scale.x),Math.abs(e.scale.y),Math.abs(e.scale.z))<.01)return;
   const bounds=box.clone().applyMatrix4(matrix);e.bounds=bounds;if(dynamic){bounds.expandByScalar(24);}
   for(let x=Math.floor(bounds.min.x/CELL);x<=Math.floor(bounds.max.x/CELL);x++)for(let z=Math.floor(bounds.min.z/CELL);z<=Math.floor(bounds.max.z/CELL);z++){const key=x+':'+z;if(!bins.has(key))bins.set(key,[]);bins.get(key).push(e);e.cells.push(key);}
   collection.push(e);stats.objects++;
+  return e;
  }
  function add(root){const entries=[];root.updateWorldMatrix(true,true);const tree=!!root.userData.forestChunk;
   root.traverse(mesh=>{
@@ -47,10 +56,8 @@ export function createCollisionWorld(scene){
    for(let i=0;i<count;i++){
     const index=mesh.isInstancedMesh?i:null;
     if(tree){
-     const species=mesh.userData.species;
-     const [width,base,top]=species===3?[2.98,7.2,13.4]:species===2?[2.44,4.6,13.5]:species===1?[3.05,2.95,12.1]:[3.48,4.65,12.2];
-     insert(mesh,index,new THREE.Box3(new THREE.Vector3(-.24,0,-.24),new THREE.Vector3(.24,8,.24)),null,'tree trunk',entries);
-     insert(mesh,index,new THREE.Box3(new THREE.Vector3(-width,base,-width),new THREE.Vector3(width,top,width)),null,'tree canopy',entries);
+     const rootPose=insert(mesh,index,trunk,null,'tree trunk',entries);
+     if(rootPose)insert(mesh,index,crowns[mesh.userData.species]??crowns[0],null,'tree canopy',entries,false,rootPose);
     }else if(mesh.userData.solidBounds){
      for(const bound of mesh.userData.solidBounds)insert(mesh,index,bound,null,mesh.name,entries,!!root.userData.collisionMutable);
     }else if(mesh.userData.collisionBoxes){for(const part of mesh.userData.collisionBoxes){local.makeRotationZ(part.angle||0);local.setPosition(new THREE.Vector3(...part.center).applyMatrix4(local));insert(mesh,index,new THREE.Box3(new THREE.Vector3(...part.half).negate(),new THREE.Vector3(...part.half)),local,'turbine blade',entries,true);}}

@@ -232,7 +232,7 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
   const t=p.time||0;
   for(const e of plane.engines){
     const live=!p.crashed&&e.engine.parent===e.wing&&e.wing.parent===plane.group;
-    const demand=live ? .16+.84*(p.throttle||0):0;
+    const demand=live ? (.16+.84*(p.throttle||0)+.22*(p.overdrive||0))*Math.sqrt(p.engineHealth??1):0;
     e.spool=dt ? T.MathUtils.damp(e.spool,demand,live?2.45:3.8,dt):demand;
     e.phase=(e.phase+dt*(6+e.spool*(38+e.s*.51+(e.inner?0:1.23))))%(2*Math.PI);
     e.prop.rotation.z=e.phase;

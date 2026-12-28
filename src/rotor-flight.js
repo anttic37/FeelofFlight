@@ -45,7 +45,7 @@ export class RotorFlight extends FlightModel {
     const forward=-sy*v.x-cy*v.z,side=cy*v.x-sy*v.z;
     const tail=this.surfaces.rudder*this.surfaces.fin;
     const rotor=this.surfaces.propeller;
-    const assist=!!c.brake&&!this.grounded&&!!rotor;
+    const assist=!!c.brake&&!this.grounded&&!!rotor&&this.engineHealth>0;
     if(assist&&!this.hoverAssist)this.holdY=this.pos.y+clamp(v.y*.57,-3.3,3.3);
     this.hoverAssist=assist;
     const authority=this.grounded?0:rotor;
@@ -102,7 +102,7 @@ export class RotorFlight extends FlightModel {
       +(assist?0:turn-clamp(lateral*.063,-.65,.65)*smoothstep(forward,3,14))
       +this.loadChange*.29)*tail*rotor
       +(1-tail)*(1.2+this.throttle*3.1)*rotor;
-    w.y=damp(w.y,this.grounded?0:yawRate,4.35,dt);
+    w.y=damp(w.y,this.grounded?0:yawRate*this.engineHealth,4.35,dt);
     const ax=pitch+w.x*dt,az=bank+w.z*dt;
     this.quat.setFromEuler(t.e.set(ax,yaw+w.y*dt,az,'YXZ'));
     const axis=t.force.set(0,1,0).applyEuler(t.e.set(this.discPitch,0,this.discBank,'YXZ')).applyQuaternion(this.quat);
@@ -116,7 +116,9 @@ export class RotorFlight extends FlightModel {
     const lever=assist?hoverSetting+(1/Math.max(.68,axis.y*gain)-1)/1.07+hold:c.throttle;
     this.loadChange=damp(this.loadChange,clamp((lever-this.throttle)*4,-1,1),7,dt);
     this.throttle=damp(this.throttle,clamp(lever,0,1),5.2,dt);
-    const rpmTarget=mainRPM*(1-.032*this.loadChange-.012*Math.max(0,this.throttle-.7));
+    this.updateBoost(dt,c.brake?0:c.overdrive);
+    // Rotor lift follows RPM squared. Apply the power multiplier only once.
+    const rpmTarget=mainRPM*(1-.032*this.loadChange-.012*Math.max(0,this.throttle-.7))*Math.sqrt(this.powerFactor);
     this.rotorRPM=damp(this.rotorRPM,rotor?rpmTarget:0,4,dt);
     this.rotorPhase=(this.rotorPhase+dt*this.rotorRPM*Math.PI/30)%(Math.PI*2);
     const maxLift=1.54*sigma**1.67;

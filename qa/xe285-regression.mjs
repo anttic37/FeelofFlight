@@ -80,6 +80,11 @@ assert.equal(p.angVel.y,0,'no powered pivot after losing the rotor drive');
 reset();
 updatePlaneVisual(plane,{},p,1/120);
 assert.ok(plane.main.rotation.y>0&&plane.anti.rotation.y<0&&plane.sweep.visible);
+const outlet=plane.pipe.getWorldPosition(new THREE.Vector3());
+const phase=plane.flywheel.rotation.z;
+updatePlaneVisual(plane,{},p,1/60);
+const shake=plane.pipe.getWorldPosition(new THREE.Vector3()).distanceTo(outlet);
+assert.ok(shake>.0001&&shake<.03&&phase!==plane.flywheel.rotation.z,'moving exhaust and drive');
 const probes=aircraftProbes(measureParts(plane));
 for(const sign of [-1,1]){
   assert.ok(probes.some(([x,y])=>y>1&&x*sign>radius-.03),'disc clearance');
@@ -87,6 +92,7 @@ for(const sign of [-1,1]){
 p.crashed='impact';
 updatePlaneVisual(plane,{},p,1/120);
 assert.ok(!plane.sweep.visible&&!plane.tailSweep.visible);
+assert.equal(plane.motor.position.length(),0,'mounts at rest after impact');
 console.log('XE285 flight, landing, rotor damage, animation and clearance passed');
 
 // Exercise the actual keyboard filters and frame-rate-dependent input path.

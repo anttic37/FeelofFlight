@@ -10,6 +10,7 @@ export function makeGroundCloth(rig,position,panel,samples,row,lengths,stations)
   const nodes=[],edges=[],ties=[];
   let rest;
   const inverse=new Quaternion(),motion=new Vector3(),centre=new Vector3();
+  const origin=new Vector3(),shift=new Vector3();
   const map=[],cache=new Float32Array(41*41);
   let touched=false,carry=0,previousDt=1/60,terrain,stamp=-1,age=-1,wet=false,clock=0,stampY=0;
   let xx=1,xz=0,wx=0,wz=0,breeze=0;
@@ -61,6 +62,7 @@ export function makeGroundCloth(rig,position,panel,samples,row,lengths,stations)
   }
   function start(g,impact){
     if(!nodes.length)build();
+    origin.copy(rig.position);
     wet=!!impact?.wet;
     if(impact?.velocity)motion.copy(impact.velocity).applyQuaternion(inverse.copy(rig.quaternion).invert());
     else motion.set(0,-g.sink,-g.speed);
@@ -147,6 +149,13 @@ export function makeGroundCloth(rig,position,panel,samples,row,lengths,stations)
       xx=1-2*rig.quaternion.y**2;xz=2*rig.quaternion.w*rig.quaternion.y;
     }
     if(age<0||settle<age)start(g,impact);
+    else if(!origin.equals(rig.position)){
+      // Translate both Verlet samples to conserve momentum, even when
+      // the harness slides many metres along the runway.
+      shift.subVectors(origin,rig.position).applyQuaternion(inverse.copy(rig.quaternion).invert());
+      for(const n of nodes){n.p.add(shift);n.prev.add(shift);}
+      origin.copy(rig.position);
+    }
     wx=clamp(impact?.wind?.x??0,-12,12);
     wz=clamp(impact?.wind?.z??0,-12,12);
     breeze=Math.min(6,Math.hypot(wx,wz));

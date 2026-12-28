@@ -31,11 +31,11 @@ function footwell(plane){
   });
 }
 
-export function makeSeat(parent,jet,heavy=false){
-  const {part,rod,box,finish}=assembly({group:parent});
+export function makeSeat(parent,jet,heavy=false,heli=false){
+  const {part,rod,box,mesh,finish}=assembly({group:parent});
   const seat=part(parent,heavy?'Pilot seat':'Escape seat');
-  const frame=paint(jet?0x46525b:0x51583e,.46,.54),pad=paint(jet?0x495143:0x705038,.04,.94);
-  const rubber=paint(0x1d2123),web=paint(jet?0xe8a435:0xbba785);
+  const frame=paint(heli?0x56606a:jet?0x46525b:0x51583e,.46,.54),pad=paint(heli?0x2d3946:jet?0x495143:0x705038,.04,.94);
+  const rubber=paint(0x1d2123),web=paint(heli?0xf37930:jet?0xe8a435:0xbba785);
   box(seat,frame,0,-.229,-.036,.505,.065,.548);
   box(seat,pad,0,-.196,-.046,.46,.066,.495);
   // A recessed pack well, bolsters at the shoulders, and a padded head stop.
@@ -46,7 +46,11 @@ export function makeSeat(parent,jet,heavy=false){
   for(const s of [-1,1]){
     rod(seat,frame,[s*.207,-.21,.23],[s*.207,.506,.314],.025);
     box(seat,pad,s*.194,.168,.188,.064,.58,.122).rotation.x=.095;
-    box(seat,rubber,s*.25,-.11,-.038,.033,.179,.364);
+    if(heli){
+      mesh(seat,new T.SphereGeometry(1,14,10),pad,s*.238,-.134,-.036).scale.set(.045,.079,.215);
+      rod(seat,web,[s*.277,-.142,-.14],[s*.277,-.142,.082],.006);
+      for(const z of [-.141,.089])rod(seat,frame,[s*.228,-.159,z],[s*.287,-.159,z],.017);
+    }else box(seat,rubber,s*.25,-.11,-.038,.033,.179,.364);
     box(seat,web,s*.163,.49,.229,.038,.045,.112);
     rod(seat,frame,[s*.246,-.089,-.166],[s*.22,.313,.218],.016);
   }
@@ -62,7 +66,7 @@ function faces(jet,heli){
   const g=c.getContext('2d');
   g.fillStyle=jet?'#293036':'#30312b';g.fillRect(0,0,768,288);
   const legends=['IAS','ALT','','VSI','PWR','OIL','FUEL','TEMP','VOLT','PRESS'];
-  const ticks=[heli?22.5:jet?125:100,1000,1,10,12.5];
+  const ticks=[heli?22.5:jet?125:100,1000,1,10,18.75];
   for(let i=0;i<10;i++){
     const x=96+i%5*144,y=i<5?76:213;
     g.save();g.translate(x,y);
@@ -98,12 +102,12 @@ export function createCockpit(plane,phys){
   if(!heli&&!jet&&!heavy)footwell(plane);
   const {part,rod,box,mesh,finish}=assembly(plane);
   const deck=part(plane.group,'Flight deck');
-  const black=paint(0x171e22,.15,.73),metal=paint(jet?0x47535d:0x565c43,.28,.59);
+  const black=paint(0x171e22,.15,.73),metal=paint(heli?0x677583:jet?0x47535d:0x565c43,.28,.59);
   const ivory=paint(0xfaf2d8),amber=paint(0xd58335);
   const half=heavy?.985:jet?.49:.348,offset=heavy?.45:0;
   const sill=heavy?.286:jet?.309:.273;
   const pedals=[],controls=[],needles=[],horizons=[],hands=[new T.Vector3(),new T.Vector3()];
-  const chair=makeSeat(deck,jet,heavy);
+  const chair=makeSeat(deck,jet,heavy,heli);
   const panel=faces(jet,heli);
   const instruments=new T.Group();deck.add(instruments);
   const white=new T.MeshBasicMaterial({color:0xfff3cf});
@@ -127,6 +131,14 @@ export function createCockpit(plane,phys){
     box(deck,metal,0,.101,-.698,.12,.064,.089);
     box(deck,black,0,.092,-.655,.104,.033,.014);
     for(let i=0;i<5;i++)box(deck,i===1?amber:ivory,(i-2)*.018,.092,-.646,.009,.008,.004);
+    // Corrugated boot around the cyclic pivot and a slotted footwell.
+    for(let i=0;i<6;i++)rod(deck,black,[.02,-.25+i*.012,-.402],[.02,-.242+i*.012,-.402],.059-.006*i);
+    for(const s of [-1,1]){
+      for(let j=0;j<6;j++)box(deck,metal,s*.133,-.472,-.352-j*.048,.103,.005,.012);
+      rod(deck,black,[s*.165,-.47,-.56],[s*.165,-.47,-.72],.009);
+      rod(deck,black,[s*.108,.124,-.727],[s*.061,-.19,-.66],.009);
+      rod(deck,black,[s*.061,-.19,-.66],[s*.084,-.471,-.597],.009);
+    }
   }else{
   box(deck,black,offset,-.615,-.19,2*half,.045,1.42);
   box(deck,metal,offset,-.051,.514,2*half,.98,.074);
@@ -211,6 +223,13 @@ export function createCockpit(plane,phys){
         bevelSegments:2,curveSegments:5}),black,0,.22,-.757);
       mesh(deck,new T.SphereGeometry(1,20,12),black,0,.227,-.749).scale.set(.198,.088,.097);
       for(let j=0;j<7;j++)box(deck,metal,0,.177+.013*j,-.841,.126,.005,.009);
+      // Recessed gauge bezels, brow and captive screws in the instrument pod.
+      box(deck,black,0,.322,-.652,.35,.013,.082);
+      for(let j=-2;j<=2;j++){
+        mesh(deck,new T.TorusGeometry(.033,.0027,6,24),metal,j*144*width/768,.22+68*width/768,-.646);
+      }
+      for(const s of [-1,1])for(const y of [.158,.278])
+        rod(deck,metal,[s*.208,y,-.66],[s*.208,y,-.648],.005);
     }else{
       box(deck,black,x,.219,-.717,width+.044,.328,.13);
       box(deck,black,x,.39,-.725,width+.05,.041,.218);
@@ -266,6 +285,8 @@ export function createCockpit(plane,phys){
       throttle=part(deck,'Collective',-.273,-.139,.058);
       rod(throttle,metal,[0,0,0],[0,0,-.294],.014);
       rod(throttle,black,[0,0,-.278],[0,0,-.424],.024);
+      for(const z of [-.295,-.409])rod(throttle,metal,[0,0,z],[0,0,z-.009],.026);
+      box(throttle,amber,0,.019,-.415,.019,.016,.018);
     }else{
     throttle=part(deck,'Throttle',-.288,.087,-.284);
     rod(throttle,metal,[0,0,0],[0,.086,0],.014);
@@ -290,7 +311,7 @@ export function createCockpit(plane,phys){
     axis.copy(up).applyQuaternion(inverse.copy(phys.quat).invert());
     for(const ball of horizons)ball.quaternion.setFromUnitVectors(up,axis);
     for(const {arm,i} of needles){
-      const f=i===0?phys.airspeed*3.6/(heli?180:jet?1000:800):i===1?phys.pos.y/8000:i===3?.5+phys.vel.y/80:power;
+      const f=i===0?phys.airspeed*3.6/(heli?180:jet?1000:800):i===1?phys.pos.y/8000:i===3?.5+phys.vel.y/80:(phys.enginePower??power)/1.5;
       arm.rotation.z=2.48-4.96*T.MathUtils.clamp(f,0,1);
     }
   }

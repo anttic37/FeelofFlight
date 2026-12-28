@@ -345,11 +345,11 @@ export class SoundFX {
       tone.frequency.setTargetAtTime((31+e.spool*69)*(1+e.s*.007+(e.inner?0:.018)),t,.048);
       gain.gain.setTargetAtTime(Math.sqrt(e.spool)*(.63+.054*Math.sin(e.phase*2)),t,.063);
     }
-    const thr = phys.crashed ? 0 : phys.throttle, spd = phys.speed;
+    const thr = phys.crashed ? 0 : phys.throttle*phys.engineHealth, spd = phys.speed;
 
     // OVERDRIVE lifts the note past where the throttle alone can take it, and opens the
     // filter further than full power does — the engine has to sound like it is being asked
-    // for something it does not normally give, or the extra 40% is invisible to the ear.
+    // for something it does not normally give.
     const od = Math.min(1, Math.max(0, phys.overdrive ?? 0));
     if(this.jetVoices)for(const {side,fan,hum,air,roar,gain,rush,breath,bass,whistle} of this.jetVoices){
       const n=side.spool;
@@ -397,7 +397,7 @@ export class SoundFX {
       this.engFilter.frequency.setTargetAtTime(300 + thr * 950 + spd * 4 + od * 1100, t, 0.08);
       this.motorPhase=((this.motorPhase||0)+dt*engFreq)%(2*Math.PI);
       const engine=this.isHeli ? (.084+thr*.095)*phys.surfaces.propeller:this.isFlyer ? (.068+thr*.19)*(.84+.16*Math.sin(this.motorPhase))*phys.surfaces.propeller : .045 + thr*.16 + od*.06;
-      this.engGain.gain.setTargetAtTime(this.muted || phys.crashed ? 0 : engine, t, phys.crashed ? .25 : .08);
+      this.engGain.gain.setTargetAtTime(this.muted || phys.crashed ? 0 : engine*Math.sqrt(phys.engineHealth), t, phys.crashed ? .25 : .08);
     }
 
     // Wind gain and filter keep rising with overspeed so the

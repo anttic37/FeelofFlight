@@ -219,7 +219,6 @@ if (new URLSearchParams(location.search).get('physics') !== 'builtin') {
 const input = new Input(document.documentElement.dataset.plane);
 input.isHeli=isHeli;
 input.isHarrier=isHarrier;
-input.allowOverdrive=!isHarrier&&!isU2&&!isHeli;
 // The physics root and chase camera remain steady. Secondary movement affects
 // only the child visual root. ?motion=off disables it without changing physics.
 input.flightMotion = new URLSearchParams(location.search).get('motion') === 'off' ? 0 : 1;
@@ -244,8 +243,6 @@ function strikeTree(hit,velocity){
 const wreckage = createWreckage(scene, surfaceAt, heightAt,collisionWorld,fx.groundFire.slide,strikeTree);
 if(aircraftStatus)aircraftStatus.textContent='Preparing aircraft breakup';
 await prepareAirframe(plane);
-try{await wreckage.prepare(plane,renderer,camera);}
-finally{for(const [object,visible] of effectWarmup)object.visible=visible;}
 let flightProbes, intactProbes;
 const sound = new SoundFX();
 if(isHeavy)sound.engines=plane.engines;
@@ -258,6 +255,22 @@ const pulses=isJet&&!isU2&&!isHarrier ? createPulseFX(scene,fx,sound,surfaceAt,p
 const drops=isHeavy?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera):null;
 const abandoned=new Unpiloted();
 const jump=createBailout(scene,camera,plane,phys,input,sound,surfaceAt,collisionWorld,fx,chase,()=>abandoned.release(phys,input));
+// Warm the loose pilot too. Hidden cockpit legs and the airborne suit
+// otherwise compile for the first time on the impact frame.
+scene.add(plane.pilot);
+plane.pilot.traverse(o=>{
+  effectWarmup.push([o,o.visible,o.frustumCulled,o.castShadow]);
+  if(o.isMesh)o.castShadow=true;
+  o.visible=true;o.frustumCulled=false;
+});
+try{await wreckage.prepare(plane,renderer,camera);}
+finally{
+  for(const [object,visible,cull,cast] of effectWarmup){
+    object.visible=visible;if(cull!==undefined)object.frustumCulled=cull;
+    if(cast!==undefined)object.castShadow=cast;
+  }
+  jump.occupant.reset();
+}
 chase.jumpView=jump;
 chase.pilotEye=jump.occupant.eye;
 // Keep the full flight model up to first contact. After bailout, distant
@@ -468,6 +481,7 @@ input.onJump=()=>{
   jump.exit();
 };
 input.onDeploy=()=>{if(!paused)jump.deploy();};
+input.onCutaway=()=>{if(!paused)jump.cutaway();};
 input.onPrimary=()=>{
   if(isHarrier&&inFlight()&&!phys.crashed){
     if(input.brake&&!phys.grounded)return hud.msg('RELEASE SHIFT OR PAD A BEFORE TRANSITION',1600);
@@ -620,10 +634,9 @@ let tweak = null;   // live tuning panel (P), built once the clouds land
 // PREP SCREEN dismissal. The overlay in index.html covers the ~2 s synchronous world bake
 // (JS is blocked, so it can only animate via CSS) and the async tail after it — the takram
 // atmosphere LUTs and the first cloud raymarch, which is what actually made "game starts"
-// feel laggy. We hide it once the clouds are up AND two frames have drawn with them (the
-// first cloud frame compiles a heavy shader and hitches), or on any fallback path so it can
-// never get stuck on screen.
+// feel laggy. Wait for steady frame times after the first live materials compile.
 let cloudsUp = false, readyFired = false, readyFrames = 0;
+let stableFrames=0,lastPrograms=-1,prepOverdue=false;
 const prepStatus = (t) => { const el = document.getElementById('prep-status'); if (el) el.textContent = t; };
 const markReady = () => {
   if (readyFired) return; readyFired = true;
@@ -637,7 +650,8 @@ const markReady = () => {
   setTimeout(() => el.remove(), 800);
 };
 // hard backstop: never let the curtain hang, whatever happens to the async loads
-setTimeout(markReady, 9000);
+setTimeout(()=>{prepOverdue=true;},9000);
+setTimeout(markReady,12000);
 
 if (new URLSearchParams(location.search).get('vclouds') !== '0') {
   import('./volclouds.js')
@@ -662,7 +676,7 @@ if (new URLSearchParams(location.search).get('vclouds') !== '0') {
       dayNight.attachClouds(v);
       dayNight.update(0);
       console.log('[flighfeel] volumetric clouds active');
-      cloudsUp = true;   // the frame loop draws two frames then lifts the prep curtain
+      cloudsUp = true;
       // The tuning panel (P) shares its shell with the HUD panel in panel.js. The game's own
       // resize path is passed in so the panel never computes sizes itself.
       const applyResize = () => v.setSize(window.innerWidth, window.innerHeight);
@@ -729,6 +743,10 @@ const collisionPrevious=new THREE.Vector3(),collisionRotation=new THREE.Quaterni
 const sweepEnd=new THREE.Vector3(),sweepQ=new THREE.Quaternion();
 const probeStart=new THREE.Vector3(),probeEnd=new THREE.Vector3(),terrainProbe=new THREE.Vector3();
 const probeRotation=new THREE.Quaternion();
+// Adjacent sweeps share endpoints. Only skip the first sample when the
+// entire previous sweep cleared the same hull at this exact pose.
+const clearPos=new THREE.Vector3(),clearQuat=new THREE.Quaternion();
+let clearHull=null;
 function collisionStep(dt,controls,wreck=false){
  collisionWorld.refresh(dt,phys.pos,jump.active?jump.pos:null);collisionPrevious.copy(phys.pos);collisionRotation.copy(phys.quat);
  const previousHeight=aircraftSurface(collisionPrevious.x,collisionPrevious.z).h;
@@ -785,11 +803,13 @@ function collisionStep(dt,controls,wreck=false){
  }
  if(!wreck&&!phys.crashed&&nearTerrain&&!phys.grounded){
   let firstFraction=Infinity,firstType='grass';
+  const firstSample=clearHull===probes&&clearPos.equals(collisionPrevious)&&clearQuat.equals(collisionRotation)?1:0;
+  clearHull=null;
   for(const c of probes){
    probeStart.fromArray(c).applyQuaternion(collisionRotation).add(collisionPrevious);
    probeEnd.fromArray(c).applyQuaternion(phys.quat).add(phys.pos);
    const steps=Math.max(1,Math.ceil(probeStart.distanceTo(probeEnd)/.6));
-   for(let i=0;i<=steps;i++){
+   for(let i=firstSample;i<=steps;i++){
     const fraction=i/steps;if(fraction>firstFraction)break;
     const p=terrainProbe.copy(probeStart).lerp(probeEnd,fraction),surface=surfaceAt(p.x,p.z),ground=Math.max(0,surface.h);
     if(p.y<ground-.025){
@@ -799,7 +819,9 @@ function collisionStep(dt,controls,wreck=false){
     }
    }
   }
-  if(firstFraction<Infinity){
+  if(firstFraction===Infinity){
+   clearPos.copy(phys.pos);clearQuat.copy(phys.quat);clearHull=probes;
+  }else{
    sweepEnd.copy(phys.pos);sweepQ.copy(phys.quat);
    phys.pos.copy(collisionPrevious).lerp(sweepEnd,Math.max(0,firstFraction-.001));
    phys.quat.copy(collisionRotation).slerp(sweepQ,firstFraction);
@@ -1039,7 +1061,6 @@ if(layout==='minimal'||layout==='cinema')setDisplay(layout==='minimal'?1:2);
 
 const clock = new THREE.Clock();
 let simTime = 0;
-let odWasOn = false;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
   input.update(dt);
@@ -1067,12 +1088,6 @@ renderer.setAnimationLoop(() => {
   if (!frozen) airDamage();
   if(!jump.active&&(isHeli&&phys.hoverAssist||isHarrier&&input.brake))input.throttle=phys.grounded?0:phys.throttle;
 
-  // OVERDRIVE announce, on the input's latch rather than the spooled value, so the message
-  // lands the instant the engine takes it instead of part way up the ramp.
-  if (!isFlyer && input._odOn !== odWasOn) {
-    odWasOn = input._odOn;
-    if (!frozen) hud.msg(odWasOn ? 'OVERDRIVE' : 'OVERDRIVE OFF', odWasOn ? 1400 : 900);
-  }
   if (phys.justGearMoved) {
     phys.justGearMoved = false;
     sound.gearMove();
@@ -1127,6 +1142,16 @@ renderer.setAnimationLoop(() => {
   // island stops loading under you
   if(paused&&jump.active)jump.frame(dt);
   world.update(jump.active ? jump.pos : chase.free ? chase.camera.position : phys.pos, simTime,phys.wind);
+  if(!readyFired){
+    // Prime the collision cache and draw live exhaust/trail materials behind
+    // the curtain. Keep the aircraft and gameplay clock at the spawn point.
+    collisionWorld.refresh(dt,phys.pos);
+    if(cloudsUp&&readyFrames<6){
+      updatePlaneVisual(plane,input,phys,1/60);
+      if(!isHeli)trails.update(1/60,phys);
+      fx.update(1/60,phys);
+    }
+  }
   updatePlaneShadowCulling();
   if(plane.wreckCore)planeBlob.mesh.visible=false;
   else planeBlob.update(phys.pos, _maxVisAGL, phys.quat, phys.surfaces);
@@ -1137,14 +1162,13 @@ renderer.setAnimationLoop(() => {
 
   draw();
 
-  // Lift the prep curtain once the clouds are up and we've actually drawn two frames with
-  // them — the first cloud frame compiles the raymarch shader and stalls, so waiting one
-  // extra frame means the world the player sees the instant it fades is already smooth.
-  if (cloudsUp && !readyFired && ++readyFrames >= 2) {
-    // The owned renderer is covered from its first frame, but its nearby detail
-    // streams in. Avoid revealing the coarse startup shape while that resolves.
-    // The existing nine-second backstop still releases on unavailable workers.
-    if (!world.terrain.ownsCoast || world.terrain.stats().nearReady) markReady();
+  if (cloudsUp && !readyFired) {
+    const programs=renderer.info.programs.length;
+    stableFrames=dt<.04&&programs===lastPrograms?stableFrames+1:0;
+    lastPrograms=programs;
+    const terrain=world.terrain.ownsCoast&&world.terrain.stats();
+    const warm=++readyFrames>=6&&(stableFrames>=3||readyFrames>=16);
+    if(warm&&(!terrain||terrain.nearReady||prepOverdue))markReady();
     else prepStatus('Refining nearby terrain');
   }
 });

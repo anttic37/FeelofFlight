@@ -56,7 +56,15 @@
   #help .extra { border-top:1px solid #b6dafe38; margin-top:8px; padding-top:8px; }
   #camera-tools { transition:opacity .55s; }
   #ui.quiet:not(.guide) #camera-tools:not(:hover):not(:focus-within) { opacity:0; }
-  #ui.clean :is(#stall,#gearwarn,#overspd) { display:none !important; }
+  #ui.clean :is(#stall,#gearwarn,#overspd,#boost) { display:none !important; }
+  #boost { position:absolute; left:50%; transform:translateX(-50%); bottom:207px;
+    white-space:nowrap; padding:6px 12px; border-radius:5px; background:#0a1a29df; color:#ffda8b;
+    font-size:clamp(11px,1vw,14px); letter-spacing:1px; font-variant-numeric:tabular-nums; }
+  #boost.danger { background:#521b13e8; color:#fff1d2; border:1px solid #ff8863; }
+  @media(max-width:1120px) { #boost { bottom:181px; } }
+  @media(max-width:900px) { #boost { bottom:146px; } }
+  @media(max-width:700px) { #boost { bottom:119px; } }
+  #ui.minimal #boost { bottom:90px; }
   #compact { display:none; }
   #ui.minimal #panel,#ui.minimal #brand,#ui.minimal:not(.guide) :is(#help,#camera-tools) { display:none; }
   #ui.minimal #minimap { top:16px; }
@@ -187,6 +195,7 @@
   <div id="stall">STALL</div>
   <div id="gearwarn">GEAR!</div>
   <div id="overspd">OVERSPEED</div>
+  <div id="boost" hidden></div>
   <div id="msg"></div>
   <div id="help" class="panel" role="group" aria-label="Flight controls">
     <div class="keys actions flight-keys">
@@ -198,7 +207,7 @@
       <span><kbd>Shift</kbd> Fast</span><span><kbd>Z</kbd> Slow</span><span><kbd>B</kbd> Exit camera</span>
     </div>
     <div class="keys jump-keys">
-      <span><kbd>Space</kbd> Open parachute</span><span><kbd>Shift</kbd> Brake / flare</span>
+      <span><kbd>Space</kbd> Open main / reserve</span><span><kbd>Y</kbd> Cut away main</span><span><kbd>Shift</kbd> Brake / flare</span>
       <span><kbd>A</kbd><kbd>D</kbd> Turn</span><span><kbd>W</kbd> Dive</span><span><kbd>S</kbd> Brake</span>
     </div>
     <div class="keys">
@@ -213,6 +222,7 @@
         <span><kbd>T</kbd> Next runway</span><span><kbd>L</kbd> Landing practice</span>
         <span><kbd>N</kbd> Aircraft</span>
         <span class="flight-keys"><kbd>Space</kbd> Open after exit</span>
+        <span class="flight-keys"><kbd>X</kbd> Hold for 125%, keep holding for 150% · 5s before damage</span>
       </div>
       <div class="keys">
         <span><kbd>V</kbd> Camera</span><span><kbd>C</kbd> Chase feel</span><span class="flight-keys"><kbd>B</kbd> Free cam</span>
@@ -232,7 +242,7 @@
         <span>Gamepad · X primary · A secondary · B exit</span><span class="retractable">Y gear</span>
       </div>
       <div class="keys jump-keys">
-        <span>Gamepad · X open · A brake · Left stick to steer</span>
+        <span>Gamepad · X open · B cut away · A brake · Left stick to steer</span>
       </div>
     </div>
   </div>

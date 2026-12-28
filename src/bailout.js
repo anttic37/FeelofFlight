@@ -14,7 +14,8 @@ const UP=new T.Vector3(0,1,0);
 export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obstacles,fx,chase,onExit){
   const pos=new T.Vector3(),vel=new T.Vector3(),rel=new T.Vector3(),fwd=new T.Vector3(),wind=new T.Vector3();
   const eye=new T.Vector3(),aim=new T.Vector3(),initial=new T.Vector3(),from=new T.Quaternion();
-  const previous=new T.Vector3(),foot=new T.Vector3();
+  const previous=new T.Vector3(),foot=new T.Vector3(),limb=new T.Vector3(),firstContact=new T.Vector3();
+  const jumpCandidates=[];
   // The scene shadow bias is scaled for a whole aircraft. Add the much
   // smaller contact shadow under the boots only when resting on a slope.
   const shadowGeo=new T.CircleGeometry(.52,20);
@@ -99,6 +100,18 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   const carrier=new T.Vector3(),swingVelocity=new T.Vector3();
   const spin=new T.Vector3(),strike=new T.Vector3(),surfaceNormal=new T.Vector3();
   let queued=false;
+  let cutAt=-1,cutPitch=0,cutRoll=0;
+  const releasePose={};
+  function poseState(){
+    if(cutAt<0||g.clock-cutAt>=.52)return g;
+    const k=1-smoothstep(g.clock-cutAt,0,.52);
+    Object.assign(releasePose,g);
+    releasePose.fill=Math.max(g.fill,k);
+    releasePose.deployTime=Math.max(g.deployTime,1.72*k);
+    releasePose.lean+=cutPitch*k;
+    releasePose.torso+=cutRoll*k;
+    return releasePose;
+  }
   const leftTip=new T.Vector3(),rightTip=new T.Vector3();
   const swingOffset=new T.Vector3(),lastOffset=new T.Vector3();
   let span=0;
@@ -110,6 +123,23 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   const helmet=pilot.head;
   plane.cabin=createCockpit(plane,phys);
   const occupant=createOccupant(scene,plane,pilot,phys,input,surfaceAt,obstacles);
+  // During extraction, leg position changes much faster than cell pressure.
+  // Match the collision spheres that will take over from this exact pose.
+  const probes=[[pilot.body,.166],[pilot.body,.19,.37],[pilot.head,.163,.04,-.024]];
+  for(const s of pilot.sides)probes.push([s.arm,.096],[s.fore,.077],[s.hand,.062],
+    [s.thigh,.11],[s.shin,.095],[s.shoe,.118]);
+  function bodyGap(){
+    rig.position.copy(pos);
+    escape.pose(rig,g,false);
+    pilot.update(poseState(),0,false,Math.max(0,height),null);
+    let min=Infinity;
+    for(const [joint,radius,yOffset=0,zOffset=0] of probes){
+      limb.set(0,yOffset,zOffset).applyMatrix4(joint.matrixWorld);
+      const y=terrain(limb.x,limb.z),gap=limb.y-radius-y;
+      if(gap<min){min=gap;firstContact.copy(limb);firstContact.y=y;}
+    }
+    return min;
+  }
   const terrain=(x,z)=>Math.max(0,surfaceAt(x,z).h);
   let view=0,shot=-1,filmTime=0;
   function setView(next){
@@ -136,7 +166,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   }
   const floor=()=>Math.max(0,surfaceAt(pos.x,pos.z).h);
   function reset(){
-    escape.reset();queued=false;
+    escape.reset();queued=false;cutAt=-1;wing.reset();
     contact.visible=rig.visible=false;bar.hidden=true;state=end=display='';input.jumping=false;
     document.getElementById('ui').classList.remove('jumping');
     occupant.reset();
@@ -172,33 +202,41 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     if(!state||g.opening>=0||end)return;
     if(!escape.clear){queued=true;return;}
     queued=false;
-    g.open();state='OPENING';
+    g.open();state=cutAt<0?'OPENING':'OPENING RESERVE';
+  }
+  function cutaway(){
+    if(!state||end||cutAt>=0||g.fill<.9)return;
+    wing.release(scene,pilot,carrier);
+    cutAt=g.clock;cutPitch=g.lean;cutRoll=g.torso;
+    const spin=g.turn,bank=g.bank;
+    // The jumper keeps the full velocity at release, including pendulum
+    // motion. There is no longer a suspension offset to differentiate.
+    carrier.copy(vel);lastOffset.setScalar(0);swingVelocity.setScalar(0);
+    g.reset(g.heading);g.clock=cutAt;g.spin=spin;g.fallBank=bank*.65;
+    state='FREEFALL';queued=false;
+    sound.cue('release');
   }
   function tumble(point,n){
     // Capture the last flying pose before any landing animation or velocity reset.
     rig.position.copy(pos);
     escape.pose(rig,g,false);
-    pilot.update(g,0,false,Math.max(0,height),null);
+    pilot.update(poseState(),0,false,Math.max(0,height),null);
     spin.set(g.leanRate,g.spin+g.turn,-g.fallRoll-g.torsoRate);
     occupant.land(rig,{point,normal:n,normalSpeed:Math.max(0,-vel.dot(n))},vel,spin);
     escape.dropSeat(vel);
     for(const side of pilot.sides)side.tape.visible=side.toggle.visible=false;
-    // Leave the fabric at the impact location, tracking the hips independently.
+    // Keep the yaw frame for the cloth solver even while the body rolls.
     rig.quaternion.setFromAxisAngle(UP,g.heading);
     if(view===3)setView(0);
     // A very low exit can hit before the aircraft-to-jumper camera blend finishes.
     blendTime=Math.max(blendTime,1.08);
     pos.copy(pilot.harness.position);
-    onSoil=false;
+    onSoil=false;queued=false;
   }
   function advance(h,remaining){
     if(end){
       escape.advance(h,g,pos,carrier,wind,true,remaining);
       settle+=h;
-      if(occupant.loose){
-        occupant.update(h,wind);
-        pos.copy(pilot.harness.position);
-      }
       return;
     }
     phys.sampleWind(height,wind,exitTime+g.clock);
@@ -206,7 +244,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     height=pos.y-floor();
     if(escape.attached){vel.copy(carrier);g.clock+=h;return;}
     if(escape.clear&&state===escape.label)state='FREEFALL';
-    if(g.opening<0&&(queued||height<65+Math.max(0,-carrier.y)*2.7))deploy();
+    if(cutAt<0&&g.opening<0&&(queued||height<65+Math.max(0,-carrier.y)*2.7))deploy();
     rel.copy(carrier).sub(wind);
     const before=g.deployTime,priorSlider=g.slider;
     g.step(h,rel,input.rollSm,input.pitchSm,wind.x*Math.cos(g.heading)-wind.z*Math.sin(g.heading));
@@ -215,7 +253,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     if(before<.65&&g.deployTime>=.65)sound.cue('silk',0,.45+.5*g.ram);
     if(priorSlider<.3&&g.slider>=.3)sound.cue('canopy',0,.42+.54*g.ram);
     const fill=g.fill;
-    if(fill===1)state='UNDER CANOPY';
+    if(fill===1)state=cutAt<0?'UNDER CANOPY':'UNDER RESERVE';
     previous.copy(pos);
     // Integrate flight and pendulum separately. The harness velocity
     // includes the rotating suspension; don't feed it into drag a second time.
@@ -228,7 +266,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     vel.copy(carrier).add(swingVelocity);
     pos.addScaledVector(vel,h);
     // Sweep the harness and feet through the same scenery as the aircraft.
-    const nearby=obstacles.near(previous,pos,1.3);
+    const nearby=obstacles.near(previous,pos,1.3,jumpCandidates);
     if(nearby.length){
       const offset=.68*fill;
       previous.y-=offset;foot.copy(pos);foot.y-=offset;
@@ -248,18 +286,23 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     }
     const ground=surfaceAt(pos.x,pos.z),y=Math.max(0,ground.h),type=ground.type;
     // A prone jumper meets the ground chest first, well below standing hip height.
-    const clearance=.26+(HIP_HEIGHT-.26)*Math.max(smoothstep(fill,.08,.8),g.seated*.63,g.hatch*.57);
-    height=pos.y-y-clearance;
+    const hard=fill<.9||-vel.y>7||Math.abs(g.bank)>.55;
+    const checkBody=hard&&pos.y-y<1.6;
+    height=checkBody?bodyGap():pos.y-y-(hard?.26:HIP_HEIGHT);
     if(height<=0){
+      // Resolve penetration as a pose correction. Feeding it into the
+      // first Verlet step would launch limbs out of the ground.
+      pos.y-=height;
       touchdown.velocity.copy(carrier);touchdown.wet=type==='water';
       landingSpeed=-vel.y;
-      end=type==='water'?'SPLASHDOWN':fill<.9||landingSpeed>7||Math.abs(g.bank)>.55?'HARD LANDING':'LANDED';
-      height=0;pos.y=y+(type==='water' ? .23:clearance);
+      end=type==='water'?'SPLASHDOWN':hard?'HARD LANDING':'LANDED';
+      height=0;if(!hard&&type==='water')pos.y=y+.23;
       if(type==='water')strikeWater(pos,vel,.18);
       onSoil=type==='grass';
-      strike.copy(pos);strike.y=y;
+      if(checkBody)strike.copy(firstContact);
+      else {strike.copy(pos);strike.y=y;}
       fx.touchdown(strike,type,-vel.y,.33,true,true);
-      if(end==='HARD LANDING'||type==='water'&&(fill<.9||landingSpeed>7)){
+      if(hard){
         surfaceNormal.copy(UP);
         if(type!=='water')surfaceNormal.set(
           terrain(pos.x-.5,pos.z)-terrain(pos.x+.5,pos.z),1,
@@ -272,32 +315,45 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   }
   function update(dt){
     if(!state)return;
-    for(let left=Math.min(dt,.1);left>1e-9;){
-      const h=Math.min(left,1/120);advance(h,left);left-=h;
+    const duration=Math.min(dt,.1),steps=Math.ceil(duration*120);
+    let looseTime=0;
+    for(let i=0;i<steps;i++){
+      const h=duration/steps;
+      if(occupant.loose)looseTime+=h;
+      advance(h,(steps-i)*h);
     }
-
-    if(!occupant.loose){
+    if(end)queued=false;
+    if(occupant.loose){
+      if(looseTime>0)occupant.update(looseTime,wind);
+      pos.copy(pilot.harness.position);
+    }else{
       if(!onSoil)rig.position.copy(pos);
       else if(settle>=groundCheck){
         rig.position.copy(pos);groundBoots();groundCheck=settle+(settle<3 ? .33 : 1.5);
       }
       escape.pose(rig,g,!!end);
-      pilot.update(g,settle,!!end,height,onSoil?slope:null);
+      pilot.update(poseState(),settle,!!end,height,onSoil?slope:null);
     }
     if(end&&g.lines>0){
       phys.sampleWind(2,touchdown.wind,exitTime+g.clock+settle);
       upright.copy(rig.quaternion).invert();
       touchdown.wind.applyQuaternion(upright);
-      if(occupant.loose)pilot.followShoulders();
+      if(occupant.loose){
+        // Rebase in short increments to keep the terrain cache local.
+        if(rig.position.distanceToSquared(pos)>1){rig.position.copy(pos);version++;}
+        pilot.followShoulders();
+      }
     }
     const wasDown=wing.touched;
     wing.update(g,pilot,settle,clothFloor,!!end,smoothstep(SUN_DIR.y,-.12,.34),version,touchdown,wind);
+    if(cutAt>=0)wing.driftAway(dt,wind,terrain,pos);
     if(!wasDown&&wing.touched&&!touchdown.wet)sound.cue('silk',0,.23+.17*g.fill);
     frame(dt);
     sound.jumpSpeed=end?0:vel.distanceTo(wind);
     const text=end ? end+'   ·   R  RESTART    N  HANGAR'
       : state+'   ·   '+Math.round(Math.max(0,height))+' M AGL   ·   '+Math.abs(vel.y).toFixed(1)+' M/S '+(vel.y>0?'↑':'↓')+'   ·   '+
-        (g.opening<0?(queued?'OPEN QUEUED':'SPACE OPEN'): Math.round(g.airspeed*3.6)+' KM/H   ·   A/D TURN    W DIVE    S / SHIFT BRAKE');
+        (g.opening<0?(cutAt>=0?'SPACE OPEN RESERVE':queued?'OPEN QUEUED':'SPACE OPEN'):
+          Math.round(g.airspeed*3.6)+' KM/H   ·   A/D TURN    W DIVE    S / SHIFT BRAKE'+(g.fill>=.9&&cutAt<0?'    Y CUT AWAY':''));
     const label=text+'\nV '+shots[view]+'   ·   K GROUND   ·   J CINEMA   ·   C '+chase.feelName+'   ·   / HELP';
     if(label!==display){bar.textContent=label;display=label;}
   }
@@ -313,7 +369,8 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     const a=g.deployTime;
     const impulse=g.shock*(1-smoothstep(settle,0,.4));
     const focusBody=occupant.loose?smoothstep(settle,0,.42):0;
-    const hanging=(.72*smoothstep(a,.09,.89)+.28*g.fill)*(1-smoothstep(settle,.1,2.4))*(1-focusBody);
+    const departing=cutAt<0?0:1-smoothstep(g.clock-cutAt,0,.78);
+    const hanging=Math.max(departing,.72*smoothstep(a,.09,.89)+.28*g.fill)*(1-smoothstep(settle,.1,2.4))*(1-focusBody);
     const stretch=smoothstep(a,.12,.77)*(1-smoothstep(a,1.04,2.71))*(1-focusBody);
     yaw=damp(yaw,azimuth,17,dt);tilt=damp(tilt,elevation,17,dt);range=damp(range,zoomLog,10,dt);
     const mode=chase.mode;
@@ -427,10 +484,10 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     const target=view===5?clamp(19+range*10,8,36):53+4*(1-hanging)+2.4*impulse*wide;
     lens(camera,view===5||camera.fov<38?target:damp(camera.fov,target,5,dt));
   }
-  return {exit,deploy,reset,update,occupant,pos,vel,orbit,zoom,recenter,frame,get active(){return !!state;},
+  return {exit,deploy,cutaway,reset,update,occupant,pos,vel,orbit,zoom,recenter,frame,get active(){return !!state;},
     setView,get view(){return view;},get focus(){return aim;},
     get radius(){return 1.4+5.4*Math.max(g.lines,g.fill);},
-    stats:()=>({state,end,height,span,queued,seat:escape.seatAttached,fallBank:g.fallBank,spin:g.spin,
+    stats:()=>({state,end,height,span,queued,cut:cutAt>=0,seat:escape.seatAttached,fallBank:g.fallBank,spin:g.spin,
       swingRate:g.swingRate,sideG:g.sideG,swingSpeed:swingVelocity.length(),fill:g.fill,turn:g.turn,bank:g.bank,speed:g.speed,swing:g.swing,torso:g.torso,pitch:g.pitch,
       pitchRate:g.pitchRate,stroke:g.stroke,airspeed:g.airspeed,front:g.front,foilPitch:g.foilPitch,sink:g.sink,heading:g.heading,landingSpeed,range,yaw,tilt,
       left:g.left,right:g.right,slider:g.slider,lines:g.lines,flare:g.flare})};

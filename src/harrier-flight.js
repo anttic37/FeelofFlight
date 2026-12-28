@@ -102,8 +102,9 @@ export class HarrierFlight extends FlightModel {
       demand=Math.sqrt(clamp(need/Math.max(1,available*Math.max(.35,thrustAxis.y)),0,1));
     }
     this.throttle=damp(this.throttle,demand,this.throttle>.68?3.85:1.75,dt);
+    this.updateBoost(dt,c.brake?0:c.overdrive);
     this.surge=Math.abs(demand-this.throttle);
-    this.thrust=available*this.throttle**2;
+    this.thrust=available*this.throttle**2*this.powerFactor;
     this.wash=ground*up*this.thrust/this.maxThrust;
     const force=t.force.set(0,-weight,0).addScaledVector(thrustAxis,this.thrust).addScaledVector(liftAxis,lift);
     const drag=.024+.073*cl*cl+.022*this.gearTransit+.049*flap+.19*stall+
@@ -118,7 +119,7 @@ export class HarrierFlight extends FlightModel {
     // Blend reaction-jet attitude moments into aerodynamic pitch stability,
     // sideslip damping and roll response as dynamic pressure builds.
     const blend=smoothstep(forward,20,78);
-    const bleed=smoothstep(this.nozzle,0,45)*this.throttle*s.propeller;
+    const bleed=smoothstep(this.nozzle,0,45)*this.throttle*s.propeller*this.engineHealth;
     const jet=(1-blend)*bleed;
     const targetPitch=this.hoverAssist?clamp(track*.029,-.19,.25):0;
     // Lean into steady lateral drag as the hover brake settles.

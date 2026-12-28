@@ -14,11 +14,23 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
   input.isHarrier=id==='harrier';
   const step=()=>input.update(1/60);
   let taps=0,opens=0,exits=0,guides=0;
+  let cuts=0;
+  input.onCutaway=()=>cuts++;
   input.onPrimary=()=>taps++;
   input.onDeploy=()=>opens++;
   input.onHelp=()=>guides++;
   input.onJump=()=>{exits++;input.jumping=true;input.resetFlight(0);};
   const special=['a10','b17','harrier'].includes(id);
+  const hold=n=>{for(let i=0;i<n;i++)step();};
+  input.resetFlight(1);
+  down('KeyX');hold(70);assert.equal(input.overdrive,.5);
+  hold(90);assert.equal(input.overdrive,1);
+  up('KeyX');step();assert.equal(input.overdrive,.5);
+  down('KeyZ');step();up('KeyZ');assert.equal(input.overdrive,0);
+  input.resetFlight(1);
+  pad.buttons[7].value=1;hold(163);assert.equal(input.overdrive,1);
+  pad.buttons[7].value=0;step();assert.equal(input.overdrive,.5);
+  input.resetFlight();assert.equal(input.overdrive,0);
   const edge=id==='b17'||id==='harrier';
   assert.equal(flightActions(id).primary==='assist',!special);
   down('KeyU');step();assert.equal(input.primary,false);up('KeyU');
@@ -38,6 +50,8 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
   down('Space',{repeat:true});assert.equal(opens,0);
   up('Space');down('Space');up('Space');step();
   assert.equal(opens,1);assert.equal(taps,3*edge);
+  up('KeyY');down('KeyY');down('KeyY',{repeat:true});up('KeyY');
+  assert.equal(cuts,1);
   down('Slash');assert.equal(guides,1);
   down('ShiftLeft');down('Digit7',{shiftKey:true,key:'/'});step();
   assert.equal(guides,2);assert.equal(input.secondary,false);
@@ -58,6 +72,8 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
   pad.buttons[2].pressed=false;step();
   pad.buttons[1].pressed=true;step();step();assert.equal(exits,2);
   pad.buttons[2].pressed=true;step();step();assert.equal(opens,2);
+  pad.buttons[1].pressed=false;step();pad.buttons[1].pressed=true;step();step();
+  assert.equal(cuts,2);
   pad.buttons[0].pressed=true;step();assert.equal(input.pitch,1);
   for(const b of pad.buttons)b.pressed=false;
 }

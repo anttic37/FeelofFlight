@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { heightAt } from './world.js';
 import { RUNWAYS } from './runways.js';
-import { OD_GAIN } from './physics.js';
+import { BOOST_GRACE } from './physics.js';
 import { Gauges } from './gauges.js';
 
 // Minimap projection: north (-Z) is map up, east (+X) is map right — matching
@@ -71,6 +71,7 @@ export class HUD {
     this.msgEl = document.getElementById('msg');
     this.flapChip = document.getElementById('flap-chip');
     this.overspd = document.getElementById('overspd');
+    this.boost = document.getElementById('boost');
     this.gvign = document.getElementById('gvign');
     this.gvignRed = document.getElementById('gvign-red');
     this.map = document.getElementById('minimap');
@@ -142,7 +143,7 @@ export class HUD {
     att.bank = Math.atan2(_right.y, _up.y);
     att.hdg = hdgRad;
     if(this.minimal&&!this.clean&&this._pt>=(this.nextReading??0)){
-      const power=phys.crashed?0:phys.throttle*(1+OD_GAIN*(phys.overdrive||0));
+      const power=phys.enginePower;
       const values=[phys.airspeed*3.6,phys.clearance??Math.max(0,phys.altitude),power*100];
       this.readout.forEach((element,i)=>{
         const value=String(Math.round(values[i]));
@@ -151,6 +152,20 @@ export class HUD {
       this.nextReading=this._pt+70;
     }
     if (!this.clean&&!this.minimal) this.gauges.update(phys, input, att, sky);
+    // Keep engine overload distinct from airspeed and structural warnings.
+    const remaining=Math.ceil((BOOST_GRACE-phys.boostTime)*10)/10;
+    const health=phys.engineHealth>0?Math.max(1,Math.floor(phys.engineHealth*100)):0;
+    const hot=phys.boostTime>0;
+    const status=phys.crashed?'':!health?'ENGINE OUT':
+      (hot?(remaining>0?'EMERGENCY · '+remaining.toFixed(1)+' S':'OVERHEAT · REDUCE POWER'):
+       phys.overdrive>=.5?'OVERDRIVE · '+Math.round(phys.enginePower*100)+'%':'')+
+      (health<100?(hot||phys.overdrive>=.5?'  /  ':'')+'ENGINE '+health+'%':'');
+    if(status!==this._boostStatus){
+      this._boostStatus=status;
+      this.boost.textContent=status;
+      this.boost.hidden=!status;
+      this.boost.classList.toggle('danger',hot||health<100);
+    }
 
     const gt = phys.gearTransit;
     const gs = (gt > 0.02 && gt < 0.98) ? 'transit' : (phys.gearDown ? 'down' : 'up');

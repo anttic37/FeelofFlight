@@ -58,9 +58,9 @@ export function createPilotFall(surfaceAt,world){
     }
   }
   const candidates=[];
-  let age=0,quiet=0,sleeping=false;
+  let age=0,quiet=0,sleeping=false,remainder=0;
   function launch(centre,velocity,omega,hit,scale){
-    age=quiet=0;sleeping=false;
+    age=quiet=remainder=0;sleeping=false;
     for(let i=braceStart;i<braceStart+base.length*(base.length-1)/2;i++){
       const c=links[i];c.min=c.max=c.a.p.distanceTo(c.b.p);
     }
@@ -103,7 +103,11 @@ export function createPilotFall(surfaceAt,world){
       p.addScaledVector(v,h);
       if(list?.length){
         const hit=world.sweep(prev,p,radius,list);
-        if(hit)p.copy(hit.point).addScaledVector(hit.normal,Math.min(.4,hit.penetration)+.001);
+        if(hit){
+          const correction=Math.min(.4,hit.penetration)+.001;
+          p.copy(hit.point).addScaledVector(hit.normal,correction);
+          prev.addScaledVector(hit.normal,correction);
+        }
       }
     }
     let grounded=false;
@@ -146,8 +150,13 @@ export function createPilotFall(surfaceAt,world){
     if(quiet>.42||age>14&&grounded&&peak<1)sleeping=true;
   }
   function advance(dt,wind){
-    const count=Math.ceil(Math.min(dt,.1)*120);
-    for(let i=0;i<count&&!sleeping;i++)step(Math.min(dt,.1)/count,wind);
+    // Constraint corrections are divided by h to recover velocity. Never
+    // integrate a tiny remainder as its own step after an impact.
+    remainder+=Math.min(dt,.1);
+    const h=1/120;
+    while(remainder>=h-1e-10&&!sleeping){
+      step(h,wind);remainder-=h;
+    }
   }
   return {hip,chest,head,sides,nodes,launch,advance,get asleep(){return sleeping;}};
 }

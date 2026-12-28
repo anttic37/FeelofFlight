@@ -14,7 +14,7 @@ assert.ok(Math.abs(densityRatio(10999)-densityRatio(11000))<.001);
 assert.ok(densityRatio(21360)>.055 && densityRatio(21360)<.06);
 
 function fly(seconds,throttle,runway=false){
-  const c={throttle,pitch:0,yaw:0,roll:0,overdrive:runway?1:0};
+  const c={throttle,pitch:0,yaw:0,roll:0,overdrive:runway?.5:0};
   for(let i=0;i<120*seconds;i++){
     if(runway){
       c.pitch=p.grounded && p.speed>40 ? .68 : 0;
@@ -44,5 +44,5 @@ for(const [mach,equivalentSpeed] of [[.85,50],[.53,180]]){
 p.resetTo({x:0,z:0,y:0,speed:0,grounded:true,gearDown:true});
 assert.ok(p.grounded && p.gearDown && p.mach<.03);
 fly(60,1,true);
-assert.ok(!p.grounded && !p.gearDown && !p.overdrive && p.pos.y>100);
+assert.ok(!p.grounded && !p.gearDown && p.overdrive===.5 && p.engineHealth===1 && p.pos.y>100);
 console.log('U-2S climb, overspeed, reset and takeoff passed');

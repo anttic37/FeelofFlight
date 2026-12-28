@@ -137,7 +137,7 @@ export async function loadPlane(){
 export function updatePlaneVisual(plane,input={},p={},dt=0){
   updateSkin(plane.sheetLoad,input,p,dt);
   const jet=plane.sides[0],active=!p.crashed&&jet.engine.parent===plane.group;
-  const power=active?.11+.76*(p.throttle||0)+.13*(p.overdrive||0):0;
+  const power=active?(.11+.76*(p.throttle||0)+.13*(p.overdrive||0))*Math.sqrt(p.engineHealth??1):0;
   jet.spool=dt?T.MathUtils.damp(jet.spool,power,1.45,dt):power;
   jet.surge=Math.abs(power-jet.spool);
   jet.phase+=dt*(22+jet.spool*12);

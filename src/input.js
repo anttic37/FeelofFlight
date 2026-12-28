@@ -1,10 +1,9 @@
 // Keyboard + gamepad. Raw targets are smoothed here (the surfaces follow these),
 // and the airframe's angular inertia adds the rest of the weight.
 
-// How long you have to keep pushing the throttle past its stop before the engine gives you
-// the last 40%, and how fast that intent bleeds away when you stop asking.
+// The first detent latches. Emergency power needs continuous pressure.
 const OD_ARM_SECONDS = 1.0;
-const OD_DROP_SECONDS = 0.45;
+const EMERGENCY_HOLD = 1.5;
 const isControl = target => target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target?.tagName || '');
 
 // Shared by the input router and the flight guide. Aircraft without a
@@ -42,9 +41,8 @@ export class Input {
     this.pitchSm = 0; this.rollSm = 0; this.yawSm = 0;     // smoothed (drives surfaces + physics)
     this.wingFlexSm = 0;                                   // G-load wing bend, written by main from physics
     this.throttle = 0.65;
-    this.overdrive = 0;   // spooled 0..1, what the engine and the airframe actually feel
-    this.odCharge = 0;    // 0..1 build-up while forcing the lever, for the HUD
-    this._odOn = false;
+    this.overdrive = 0;   // requested boost, .5 = 125%, 1 = 150%
+    this.odCharge = 0;
     this.invertY = false;
     this.brake = false;
     this.onReset = null;
@@ -73,7 +71,7 @@ export class Input {
       if(e.code==='Space'||e.code==='KeyY'){
         if(this.paused||this.freeCam||!this._focused)return;
         if(e.code==='KeyY'){
-          if(!this.jumping)this.onJump?.();
+          if(this.jumping)this.onCutaway?.();else this.onJump?.();
         }else if(!this.keys.has('Space')){
           this.keys.add('Space');
           this.pressPrimary();
@@ -126,7 +124,6 @@ export class Input {
     this.pitchSm = this.rollSm = this.yawSm = this.wingFlexSm = 0;
     this.throttle = throttle;
     this.overdrive = this.odCharge = 0;
-    this._odOn = false;
     this.brake = false;
   }
 
@@ -155,7 +152,7 @@ export class Input {
     this._padHeld=held;
     this._padBlocked=fc?held:this._padBlocked&held;
     if(!fc){
-      if(!this.jumping && (pressed&2))this.onJump?.();
+      if(pressed&2){if(this.jumping)this.onCutaway?.();else this.onJump?.();}
       else if((pressed&4)&&!this.keys.has('Space'))this.pressPrimary();
       if(!this.jumping && (pressed&8))this.onGear?.();
     }
@@ -207,31 +204,15 @@ export class Input {
     this.yaw = Math.max(-1, Math.min(1, yaw));
     this.throttle = Math.max(0, Math.min(1, this.jumping ? 0 : this.throttle + thrRate * dt));
 
-    // OVERDRIVE: keep asking for more once the lever is already against the stop.
-    //
-    // There is no spare axis for it and no new key to learn — the gesture IS the throttle
-    // input, held past the point where it stops doing anything. That reads as forcing the
-    // engine rather than switching a mode on: full power is still full power, and this is
-    // the bit beyond it you have to lean on to get.
-    //
-    // IT LATCHES. Once lit it stays lit on its own, and the only thing that puts it out is
-    // pulling the power back off the gate. Requiring the key to stay held would make it a
-    // "hold to boost" button, and then the throttle no longer means what it says — you would
-    // be at 100% with the engine quietly dropping to 100% behind your back. Off the gate and
-    // back on costs the full second again, so there is a real price to touching the throttle.
-    const atMax = this.throttle >= 0.999;
-    // charge only accumulates while ACTIVELY pushing, so it cannot arm by parking at 100%
-    const pushing = this.allowOverdrive!==false && !fc && thrRate > 0.01 && atMax;
-    this.odCharge = pushing
-      ? Math.min(1, this.odCharge + dt / OD_ARM_SECONDS)
-      : Math.max(0, this.odCharge - dt / OD_DROP_SECONDS);
-    if (this.odCharge >= 1) this._odOn = true;
-    if (!atMax) { this._odOn = false; this.odCharge = 0; }
-    // hold the arming bar full while it is lit, so the HUD reads "in" rather than draining
-    if (this._odOn) this.odCharge = 1;
-    const want = this._odOn ? 1 : 0;
-    // spools in slower than it drops, so backing off is immediate and winding up is not
-    this.overdrive += (want - this.overdrive) * Math.min(1, dt * (want ? 1.8 : 4.5));
+    if(this.throttle<.999||thrRate<0||((rotor||vectorJet)&&this.brake)){
+      this.odCharge=0;
+    }else if(!fc&&thrRate>.01){
+      this.odCharge=Math.min(OD_ARM_SECONDS+EMERGENCY_HOLD,this.odCharge+dt);
+    }else{
+      this.odCharge=this.odCharge>=OD_ARM_SECONDS?OD_ARM_SECONDS:0;
+    }
+    this.overdrive=this.odCharge>=OD_ARM_SECONDS+EMERGENCY_HOLD?1:
+      this.odCharge>=OD_ARM_SECONDS?.5:0;
 
     if(rotor||vectorJet){
       const follow=(v,target)=>v+(target-v)*(1-Math.exp(-dt*(target===0?(rotor?17:8.6):target*v<0?16:13)));

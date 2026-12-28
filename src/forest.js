@@ -255,14 +255,50 @@ export function createForest(scene,renderer){
  }
  // Extra silhouettes share the same matrices, including falling trees.
  // Keep them outside the collision hierarchy and only draw in the overlap.
- function silhouettes(group){
-  const layer=new THREE.Group();layer.name='Forest silhouettes';
+ // Keep stable source indices for collision and damage. Pack a second,
+ // near-only buffer in nested ranges for shadows, leaves and detailed trees.
+ function shadowStart(){this.count=this.userData.shadows;}
+ function shadowEnd(){this.count=this.userData.detailed;}
+ function detailedTrees(group){
+  const layer=new THREE.Group();layer.name='Near woodland';
   for(const src of group.children){
-   const mesh=new THREE.InstancedMesh(distant[src.userData.species],light,src.count);
-   mesh.visible=false;mesh.instanceMatrix=src.instanceMatrix;mesh.instanceColor=src.instanceColor;
-   mesh.receiveShadow=true;mesh.matrixAutoUpdate=false;mesh.computeBoundingSphere();layer.add(mesh);
+   const species=src.userData.species;
+   const mesh=new THREE.InstancedMesh(geometries[species],material,src.count);
+   mesh.instanceColor=src.instanceColor.clone();
+   mesh.customDepthMaterial=shadow;
+   mesh.onBeforeShadow=shadowStart;mesh.onAfterShadow=shadowEnd;
+   mesh.userData={species,band:new Uint8Array(src.count).fill(255),slot:new Int32Array(src.count).fill(-1)};
+   src.userData.detailMesh=mesh;
+   mesh.receiveShadow=true;mesh.matrixAutoUpdate=false;
+   mesh.boundingSphere=src.boundingSphere.clone();layer.add(mesh);
   }
   scene.add(layer);return layer;
+ }
+ function compact(src,mesh){
+  const d=mesh.userData,{band,slot}=d,a=src.instanceMatrix.array;
+  let changed=false,shadows=0,leaves=0,count=0;
+  for(let i=0,k=12;i<src.count;i++,k+=16){
+   const x=a[k]-focus.x,y=a[k+1]-focus.y,z=a[k+2]-focus.z;
+   const horizontal=x*x+z*z,total=horizontal+y*y;
+   const range=Math.max(horizontal,.84*.84*total);
+   const b=range<302*302?0:total<426*426?1:range<(FAR+46)**2?2:3;
+   if(b!==band[i]){band[i]=b;changed=true;}
+   if(b===0)shadows++;
+   if(b<2)leaves++;
+   if(b<3)count++;
+  }
+  if(!changed)return;
+  d.shadows=shadows;d.leaves=leaves;d.detailed=mesh.count=count;
+  mesh.castShadow=shadows>0;
+  const next=[0,shadows,leaves],mat=mesh.instanceMatrix.array;
+  const c=src.instanceColor.array,out=mesh.instanceColor.array;
+  for(let i=0;i<src.count;i++){
+   if(band[i]===3){slot[i]=-1;continue;}
+   const j=slot[i]=next[band[i]]++;
+   for(let k=0;k<16;k++)mat[j*16+k]=a[i*16+k];
+   for(let k=0;k<3;k++)out[j*3+k]=c[i*3+k];
+  }
+  mesh.instanceColor.needsUpdate=mesh.instanceMatrix.needsUpdate=true;
  }
  function detail(group,range){
   const data=group.userData;
@@ -272,7 +308,8 @@ export function createForest(scene,renderer){
   const gap=Math.hypot(dx,dz,dy);
   // Test actual root bounds per species. Only submit both models where
   // the band intersects a stand, even if a large tile spans both LODs.
-  let overlap=false;
+  if(!data.fine&&gap*.84<FAR+47&&group.children.length)data.fine=detailedTrees(group);
+  if(gap<430&&data.fine&&!data.leaves){data.leaves=crowns.attach(data.fine);scene.add(data.leaves);}
   for(let i=0;i<group.children.length;i++){
    const m=group.children[i],{min,max}=m.userData.roots;
    const x=Math.max(0,min.x-focus.x,focus.x-max.x);
@@ -281,12 +318,11 @@ export function createForest(scene,renderer){
    const closest=Math.max(Math.hypot(x,z),.84*Math.hypot(x,y,z));
    // Margin covers the 34 m phase offset and the scheduling interval.
    const far=closest>FAR+46;
-   m.visible=closest<1505;
-   m.castShadow=closest<302;
-   if(m.userData.far!==far){
-    m.geometry=(far?distant:geometries)[m.userData.species];
-    m.material=far?light:material;
-    m.userData.far=far;
+   const fine=data.fine?.children[i];
+   if(fine){
+    if(!far)compact(m,fine);
+    fine.visible=!far&&fine.count>0;
+    if(data.leaves)data.leaves.children[i].count=far?0:fine.userData.leaves;
    }
    let both=false;
    if(!far){
@@ -295,11 +331,8 @@ export function createForest(scene,renderer){
     const w=Math.max(max.z-focus.z,focus.z-min.z);
     both=Math.max(Math.hypot(u,w),.84*Math.hypot(u,v,w))>NEAR-46;
    }
-   if(both&&!data.blend)data.blend=silhouettes(group);
-   if(data.blend)data.blend.children[i].visible=both;
-   overlap ||= both;
+   m.visible=closest<1505&&(far||both);
   }
-  if(data.blend)data.blend.visible=overlap;
   const near=gap<430;
   const addMid=!data.mid&&data.ground.length&&gap<850;
   if(addMid)data.mid=makeGround(data.ground,true);
@@ -307,7 +340,6 @@ export function createForest(scene,renderer){
    data.mid.visible=gap<820;
    for(const m of data.mid.children)m.castShadow=range<340;
   }
-  if(near&&group.children.length&&!data.leaves){data.leaves=crowns.attach(group);scene.add(data.leaves);}
   if(data.leaves)data.leaves.visible=near;
   const addNear=!data.cover&&data.ground.length&&near;
   if(addNear)data.cover=makeGround(data.ground);
@@ -334,14 +366,19 @@ export function createForest(scene,renderer){
   (mesh.userData.felled??=new Map()).set(index,tree);
   poseTree(tree);
  }
+ function writeTree(t,q){
+  t.mesh.setMatrixAt(t.index,matrix.compose(t.root,q,t.scale));
+  t.mesh.instanceMatrix.needsUpdate=true;
+  const fine=t.mesh.userData.detailMesh,j=fine?.userData.slot[t.index];
+  if(j>=0){fine.setMatrixAt(j,matrix);fine.instanceMatrix.needsUpdate=true;}
+ }
  function poseTree(t){
   const u=Math.min(1,t.age/t.duration);
   const bounce=Math.max(0,t.age-t.duration);
   const angle=t.angle*(.32*u+.68*u*u)-.12*Math.sin(bounce*10)*Math.exp(-bounce*5);
   tilt.setFromAxisAngle(t.axis,angle).multiply(t.rotation);
   if(!t.mesh)return;
-  t.mesh.setMatrixAt(t.index,matrix.compose(t.root,tilt,t.scale));
-  t.mesh.instanceMatrix.needsUpdate=true;
+  writeTree(t,tilt);
  }
  function fell(hit,velocity){
   const e=hit.tree;
@@ -366,8 +403,7 @@ export function createForest(scene,renderer){
  function resetDamage(){
   for(const t of fallen.values()){
    if(!t.mesh)continue;
-   t.mesh.setMatrixAt(t.index,matrix.compose(t.root,t.rotation,t.scale));
-   t.mesh.instanceMatrix.needsUpdate=true;
+   writeTree(t,t.rotation);
    t.mesh.userData.felled.delete(t.index);
   }
   falling.clear();fallen.clear();
@@ -398,7 +434,7 @@ export function createForest(scene,renderer){
    if(!count)continue;
    const mesh=new THREE.InstancedMesh(geometries[species],material,count);let n=0;
    mesh.userData.species=species;
-   mesh.customDepthMaterial=shadow;
+   mesh.userData.far=true;
    mesh.userData.roots=new THREE.Box3();
    for(let i=0;i<trees.length;i+=7){if(trees[i+6]!==species)continue;
     position.fromArray(trees,i);mesh.userData.roots.expandByPoint(position);rotation.setFromAxisAngle(THREE.Object3D.DEFAULT_UP,trees[i+4]);
@@ -414,6 +450,7 @@ export function createForest(scene,renderer){
     mesh.setColorAt(n++,color);
    }
    mesh.matrixAutoUpdate=false;mesh.computeBoundingSphere();mesh.receiveShadow=true;group.add(mesh);
+   mesh.geometry=distant[species];mesh.material=light;
   }
   group.userData.ground=ground;
   group.userData.cx=(x+.5)*SIZE;group.userData.cz=(z+.5)*SIZE;
@@ -433,7 +470,7 @@ export function createForest(scene,renderer){
    for(const t of mesh.userData.felled.values())if(t.mesh===mesh)t.mesh=null;
    mesh.userData.felled.clear();
   }
-  for(const g of [group,group.userData.cover,group.userData.mid,group.userData.leaves,group.userData.blend])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
+  for(const g of [group,group.userData.cover,group.userData.mid,group.userData.leaves,group.userData.fine])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
  }
  function update(pos,time=0,wind){
   crowns.update(time,wind);updateUnderstory(crowns.wind.value);

@@ -290,7 +290,7 @@ export async function loadPlane(){
   const heat={left:new T.Vector4(),right:new T.Vector4(),params:new T.Vector4()};
   const a=new T.Vector3(),b=new T.Vector3();
   plane.projectHeat=(camera,p)=>{
-    if(p.throttle<.13)return null;
+    if((p.enginePower??p.throttle)<.13)return null;
     let nearest=Infinity;
     for(const {mouth,s,rear} of plane.ducts){
       if(!rear)continue;
@@ -304,7 +304,7 @@ export async function loadPlane(){
       b.applyMatrix4(camera.projectionMatrix);
       (s<0?heat.left:heat.right).set(.5+a.x*.5,.5+a.y*.5,(b.x-a.x)*.5,(b.y-a.y)*.5);
     }
-    heat.params.set(.34*camera.projectionMatrix.elements[5]/nearest,p.throttle**2,p.time,nearest-.04);
+    heat.params.set(.34*camera.projectionMatrix.elements[5]/nearest,p.throttle**2*(p.powerFactor??1),p.time,nearest-.04);
     return heat;
   };
   finish();
@@ -315,7 +315,7 @@ export async function loadPlane(){
 export function updatePlaneVisual(plane,input={},p={},dt=0){
   updateSkin(plane.sheetLoad,input,p,dt);
   const jet=plane.sides[0];
-  jet.spool=p.crashed?0:.13+.87*(p.throttle||0);
+  jet.spool=p.crashed?0:(.13+.87*(p.throttle||0)+.14*(p.overdrive||0))*Math.sqrt(p.engineHealth??1);
   jet.surge=p.surge||0;
   jet.phase+=dt*(22+32*jet.spool);
   plane.beacon.color.setHex(!p.crashed&&p.time%1.2<.102?0xff3432:0x721916);

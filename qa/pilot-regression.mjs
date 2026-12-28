@@ -67,7 +67,17 @@ for(const model of ['flyer','mustang','a10','b17']){
   assert.equal(plane.pilot.parent,scene);
   assert.ok(o.loose&&plane.pilot.position.distanceTo(before)<.001);
   rig.position.setScalar(1000);
-  for(let i=0;i<360;i++)o.update(1/60);
+  // An impact can split a frame just before its end. Never turn pose
+  // corrections into huge velocities by dividing by the tiny remainder.
+  o.update(.00001);
+  assert.ok(o.contacts.every(n=>n.v.length()<75));
+  for(let i=0;i<360;i++){
+    o.update(i%2?1/40:1/120);
+    for(const n of o.contacts){
+      assert.ok(n.p.y>=surface(n.p.x).h+n.radius-.002);
+      assert.ok(n.v.length()<85);
+    }
+  }
   assert.ok(o.asleep&&plane.pilot.position.distanceTo(before)>1);
   assert.ok(plane.pilot.position.z<before.z);
   o.reset();

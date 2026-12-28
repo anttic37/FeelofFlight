@@ -3,6 +3,7 @@ import {speedCandidates} from './overspeed.js';
 import { fbm1 } from './noise.js';
 import { fracture } from './fracture.js';
 import { internalCrashParts } from './crashparts.js';
+import { debrisBatches } from './debris-batches.js';
 
 const PART_DEFS = [
   { name: 'Propeller assembly', strength: 7 },
@@ -28,6 +29,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
   const MAX_PARTS=160,SECONDARY_LIMIT=132,MAX_GENERATION=2;
   let nextId=0,secondaryBreaks=0,scatterSeed=0;
   const prepared=new WeakMap(),sharedGeometry=new WeakSet();
+  const batches=debrisBatches(scene);
   let preparedCount=0,liveCuts=0;
   const dispose=geometry=>{if(!sharedGeometry.has(geometry))geometry.dispose();};
   function templates(fragments,frame,generation,wingPanel){
@@ -81,9 +83,10 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     if(renderer&&camera){
       // Upload shared buffers and compile the non-morph debris shader while the
       // loading curtain is up, rather than on the first rendered crash frame.
+      batches.prepare(warm,renderer);
       scene.add(warm);const target=new THREE.WebGLRenderTarget(4,4),previous=renderer.getRenderTarget();
       try{await renderer.compileAsync(scene,camera);renderer.setRenderTarget(target);renderer.render(scene,camera);}
-      finally{renderer.setRenderTarget(previous);target.dispose();scene.remove(warm);}
+      finally{renderer.setRenderTarget(previous);target.dispose();scene.remove(warm);batches.hideAll();}
     }
     warm.clear();
   }
@@ -146,6 +149,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       for(const side of [-1,1])for(let i=0;i<16;i++){const v=new THREE.Vector3(),angle=i*Math.PI/8;v[axis]=h[axis]*side;v[axes[0]]=Math.cos(angle)*h[axes[0]];v[axes[1]]=Math.sin(angle)*h[axes[1]];corners.push(v);}
     }else for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])corners.push(new THREE.Vector3(h.x*x,h.y*y,h.z*z));
     mesh.castShadow=h.lengthSq()>1.45;
+    batches.sync(mesh);
     scene.add(mesh);
     return {id,pivot:mesh,half:h,corners,vel,angVel:spin,generation,density,kind:fragment.kind||'panel',next:fragment.next,age:0,impactSpeed:0,impactNormal:new THREE.Vector3(0,1,0),
       mass:Math.max(.15,(area||4*(h.x*h.y+h.y*h.z+h.z*h.x))*density*(.8+random(id,7)*.4)),
@@ -379,6 +383,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       for(const child of children){child.source=p.source;child.wingPanel=p.wingPanel;child.hitCd=.65;}
       transferTips(tipOriginals.map(t=>t.marker).filter(marker=>marker.crashBody===p),children);
       const mass=children.reduce((sum,c)=>sum+c.mass,0);for(const c of children)c.mass*=p.mass/mass;
+      batches.remove(p.pivot);
       scene.remove(p.pivot);dispose(p.pivot.geometry);parts.splice(i,1,...children);secondaryBreaks++;
     }
   }
@@ -567,18 +572,20 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       const d2=eye?p.pivot.position.distanceToSquared(eye):0;
       const size2=p.half.lengthSq();
       if(d2>190*190 || (p.kind!=='wheel'&&!p.next&&(size2<.38||d2>36*36&&size2<.74))){
-        simpleStep(p,elapsed);continue;
+        simpleStep(p,elapsed);batches.sync(p.pivot);continue;
       }
       // Spend the full 120 Hz budget on large, fast panels and rolling wheels.
       const fine=p.kind==='wheel'||size2>1.3||p.next&&p.vel.lengthSq()>2500;
       const count=fine?steps:Math.max(1,Math.ceil(elapsed*60));
       for(let i=0;i<count&&!p.asleep;i++)step(p,elapsed/count);
+      batches.sync(p.pivot);
     }
     splitImpacted();
     sleeping=parts.every(p=>p.asleep);
   }
   function restore(plane){
     pilotNodes=null;
+    if(parts.length)batches.hideAll();
     if(parts.length)keys.fill(NaN);
     sleeping=false;
     for(const p of parts){scene.remove(p.pivot);dispose(p.pivot.geometry);}

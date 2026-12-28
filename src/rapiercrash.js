@@ -131,6 +131,14 @@ export function createRapierCrash(plane) {
   let hitCooldown = 0, ground = null, groundX = 0, groundZ = 0;
   let groundJob=null,groundCells=CELLS;
   const gridStep=SPAN/CELLS;
+  // Successive ground patches overlap and snap to the same world grid.
+  // Cache exact samples, including the emergency patch on a surprise hit.
+  const keys=new Float64Array(128*128).fill(NaN),samples=new Float32Array(keys.length);
+  function gridHeight(x,z){
+    const i=x/gridStep,j=z/gridStep,k=(i&127)+128*(j&127),key=i+j*1048576;
+    if(keys[k]!==key){samples[k]=heightAt(x,z);keys[k]=key;}
+    return samples[k];
+  }
   const needsGround=phys=>!ground||Math.max(Math.abs(phys.pos.x-groundX),
     Math.abs(phys.pos.z-groundZ))>gridStep*groundCells*.42;
   const indices=new Map();
@@ -212,7 +220,7 @@ export function createRapierCrash(plane) {
       const x = cx + (i-groundCells/2)*cell;
       for (let j = 0; j < n; j++, o += 3) {
         const z = cz + (j-groundCells/2)*cell;
-        verts[o] = x; verts[o + 1] = heightAt(x, z); verts[o + 2] = z;
+        verts[o] = x; verts[o + 1] = gridHeight(x,z); verts[o + 2] = z;
       }
     }
     const idx=gridIndices(groundCells);
@@ -231,16 +239,17 @@ export function createRapierCrash(plane) {
     if(!world)world=new RAPIER.World({x:0,y:-9.81,z:0});
     const cell=SPAN/CELLS,n=CELLS+1;
     if(groundJob&&Math.max(Math.abs(phys.pos.x-groundJob.x),Math.abs(phys.pos.z-groundJob.z))>SPAN*.4)groundJob=null;
-    if(!groundJob&&(!ground||groundCells<CELLS||Math.max(Math.abs(phys.pos.x-groundX),Math.abs(phys.pos.z-groundZ))>SPAN*.16)){
-      const lead=Math.min(.35,45/Math.max(1,phys.vel.length()));
-      groundJob={x:Math.round((phys.pos.x+phys.vel.x*lead)/cell)*cell,z:Math.round((phys.pos.z+phys.vel.z*lead)/cell)*cell,index:0,verts:new Float32Array(n*n*3)};
+    const speed=phys.vel.length(),lead=Math.min(.35,45/Math.max(1,speed));
+    const aheadX=phys.pos.x+phys.vel.x*lead,aheadZ=phys.pos.z+phys.vel.z*lead;
+    if(!groundJob&&(!ground||groundCells<CELLS||needsGround(phys)||Math.max(Math.abs(aheadX-groundX),Math.abs(aheadZ-groundZ))>SPAN*.28)){
+      groundJob={x:Math.round(aheadX/cell)*cell,z:Math.round(aheadZ/cell)*cell,index:0,verts:new Float32Array(n*n*3)};
     }
     if(!groundJob)return;
-    const budget=Math.max(128,Math.min(512,Math.ceil(phys.vel.length()*2)));
+    const budget=Math.max(128,Math.min(512,Math.ceil(speed*2)));
     const job=groundJob,end=Math.min(n*n,job.index+budget);
     for(;job.index<end;job.index++){
       const i=Math.floor(job.index/n),j=job.index%n,x=job.x-SPAN/2+i*cell,z=job.z-SPAN/2+j*cell,o=job.index*3;
-      job.verts[o]=x;job.verts[o+1]=heightAt(x,z);job.verts[o+2]=z;
+      job.verts[o]=x;job.verts[o+1]=gridHeight(x,z);job.verts[o+2]=z;
     }
     if(job.index===n*n){updateGround(phys,job);groundJob=null;}
   };
@@ -359,6 +368,11 @@ export function createRapierCrash(plane) {
       const correctedV=body.linvel(),correctedW=body.angvel();
       phys.vel.set(correctedV.x,correctedV.y,correctedV.z);
       phys.angVel.set(correctedW.x,correctedW.y,correctedW.z).applyQuaternion(inverse.copy(phys.quat).invert());
+      // Vertical correction leaves the same support point over the same
+      // terrain. Retain the corrected gap for the next substep only.
+      savedPos.copy(phys.pos);
+      const velocity=new THREE.Vector3().crossVectors(correctedW,support.lever).add(phys.vel);
+      savedContact={...support,gap:.01,velocity,normalSpeed:Math.max(0,-velocity.dot(support.normal))};
     }
     // a sharp loss of speed in one step IS the impact, which is what the dust and the thump
     // are keyed off — read it from the solver rather than guessing at contacts
@@ -405,6 +419,7 @@ export function createRapierCrash(plane) {
   const end = () => {
     if (world) world.free();
     world = null; ground = null; body = null; ready = false; pending = false;groundJob=null;
+    keys.fill(NaN);
     hitCooldown = 0;
   };
 
