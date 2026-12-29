@@ -34,6 +34,28 @@ for(const [throttle,target] of [[0,.4],[.65,.65],[1,1]]){
   for(let i=0;i<240;i++)x.update(1/120,{throttle});
   assert.ok(Math.abs(x.throttle-target)<.001);
 }
+// The rocket shares the two fleet detents. Burn more propellant as
+// thrust rises and allow exactly five seconds above 125% before wear.
+const run=(frames,overdrive)=>{for(let i=0;i<frames;i++)x.update(1/120,{throttle:1,overdrive});};
+run(960,.5);
+assert.ok(Math.abs(x.enginePower-1.25)<1e-6&&x.engineHealth===1&&x.boostTime===0);
+const fuel=x.fuel;
+run(600,1);
+assert.ok(Math.abs(x.enginePower-1.5)<1e-6&&x.engineHealth===1);
+assert.ok(fuel-x.fuel>7*9050/86);
+run(1,1);
+assert.ok(x.engineHealth<1);
+run(1,.5);
+assert.equal(x.boostTime,0);
+x.primary();run(1,1);
+assert.equal(x.enginePower,0);
+assert.equal(x.overdrive,0);
+x.reset();run(150,1);
+assert.equal(x.enginePower,0);
+assert.equal(x.engineHealth,1);
+x.primary();run(1800,1);
+assert.equal(x.engineHealth,0);
+assert.ok(!x.lit&&!x.primary());
 for(const hz of [30,60,120]){
   function deployment(speed,height){
     const g=new Glide(),v={x:0,y:-4,z:-speed};

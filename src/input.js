@@ -10,7 +10,7 @@ const isControl = target => target?.isContentEditable || /^(INPUT|TEXTAREA|SELEC
 // special action also accept Space for the normal brake / hover control.
 export function flightActions(id) {
   const primary = ({a10:'fire', b17:'drop', b52:'drop', harrier:'vector',x15:'launch'})[id] || 'assist';
-  const assist = id==='x15'?'Speed brake':id==='xe285' ? 'Hover assist' : id==='harrier' ? 'Hover / brake' : 'Brake';
+  const assist = id==='b52'?'Spoilers / brake':id==='x15'?'Speed brake':id==='xe285' ? 'Hover assist' : id==='harrier' ? 'Hover / brake' : 'Brake';
   const exit = ({xe285:'Side exit',flyer:'Roll out',b17:'Belly exit'})[id] || 'Eject';
   return {primary, assist, exit, label:({launch:'Release / engine',fire:'Fire',drop:'Drop bombs',vector:'Hover / flight',assist})[primary]};
 }
@@ -206,7 +206,7 @@ export class Input {
     const rocket=this.action==='launch';
     this.throttle = Math.max(rocket&&!this.jumping?.4:0, Math.min(1, this.jumping ? 0 : this.throttle + thrRate * dt));
 
-    if(rocket||this.throttle<.999||thrRate<0||((rotor||vectorJet)&&this.brake)){
+    if(this.throttle<.999||thrRate<0||((rotor||vectorJet)&&this.brake)){
       this.odCharge=0;
     }else if(!fc&&thrRate>.01){
       this.odCharge=Math.min(OD_ARM_SECONDS+EMERGENCY_HOLD,this.odCharge+dt);

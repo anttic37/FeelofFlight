@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { heightAt } from './world.js';
 import { RUNWAYS } from './runways.js';
-import { BOOST_GRACE } from './physics.js';
+import { BOOST_GRACE, OD_GAIN } from './physics.js';
 import { Gauges } from './gauges.js';
 
 // Minimap projection: north (-Z) is map up, east (+X) is map right — matching
@@ -117,7 +117,7 @@ export class HUD {
     if(this.vector&&this._pt>=(this.nextVector??0)){
       if(phys.isX15){
         const mode=phys.phase+(phys.rcs>.5?' · RCS':'');
-        const power=phys.lit?'THR '+Math.round(100*phys.throttle)+'%':phys.fuel?'SET '+Math.round(100*input.throttle)+'%':'OFF';
+        const power=phys.lit?'THR '+Math.round(100*phys.enginePower)+'%':phys.fuel&&phys.engineHealth?'SET '+Math.round(100*input.throttle*(1+OD_GAIN*input.overdrive))+'%':'OFF';
         const mach='M '+phys.mach.toFixed(2)+' · '+power;
         this.vector.textContent=mode+'  ·  '+mach+'  ·  '+(phys.pos.y*.001).toFixed(2)+' KM  ·  '+Math.round(phys.vel.y)+' M/S';
         this.miniVector.textContent=mode+' · '+mach+' · '+Math.ceil(phys.fuelFraction*100)+'% FUEL';

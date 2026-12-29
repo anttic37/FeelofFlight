@@ -61,12 +61,13 @@ export class X15Flight extends FlightModel {
     if(this.attached)return 'B-52  ·  SPACE RELEASE';
     if(this.releaseTime<.85)return 'SEPARATION';
     if(this.lit)return this.assist?'BOOST AUTO':'BOOST';
+    if(!this.engineHealth||!this.surfaces.propeller)return 'ENGINE OUT';
     if(this.fuel>0)return 'COAST  ·  SPACE IGNITE';
     const stage=this.pos.y>35000?(this.vel.y>0?'COAST':'ENTRY'):'GLIDE';
     return stage+(this.assist?' AUTO':'')+(this.canWarp?' · U '+this.warp+'×':'');
   }
   primary(){
-    if(this.crashed||this.grounded||!this.fuel||!this.surfaces.propeller)return false;
+    if(this.crashed||this.grounded||!this.fuel||!this.engineHealth||!this.surfaces.propeller)return false;
     if(this.attached){
       this.attached=false;
       this.releaseTime=0;
@@ -119,11 +120,19 @@ export class X15Flight extends FlightModel {
       return;
     }
 
-    const active=this.ignition&&this.releaseTime>=.85&&this.fuel>0&&s.propeller;
+    const active=this.ignition&&this.releaseTime>=.85&&this.fuel>0&&s.propeller&&this.engineHealth>0;
     if(active&&!this.lit)this.justLit=true;
     this.lit=!!active;
-    this.throttle=active?Math.min(this.fuel*BURN/(LOAD*dt),damp(this.throttle,clamp(c.throttle??1,.4,1),10,dt)):0;
-    this.fuel=Math.max(0,this.fuel-this.throttle*dt*LOAD/BURN);
+    this.throttle=active?damp(this.throttle,clamp(c.throttle??1,.4,1),10,dt):0;
+    this.updateBoost(dt,active?c.overdrive:0);
+    if(!this.engineHealth||!s.propeller){
+      this.lit=this.ignition=this.assist=false;
+      this.throttle=0;
+    }
+    // Burner flow and thrust use the same delivered power, including the
+    // last fractional simulation step before propellant exhaustion.
+    if(this.enginePower*dt*LOAD/BURN>this.fuel)this.throttle=this.fuel*BURN/(LOAD*dt*this.powerFactor);
+    this.fuel=Math.max(0,this.fuel-this.enginePower*dt*LOAD/BURN);
     if(this.fuel<.001)this.fuel=0;
     this.mass=DRY+this.fuel;
     const g=gravity(h),sigma=densityRatio(h);
@@ -140,7 +149,7 @@ export class X15Flight extends FlightModel {
     this.peakMach=Math.max(this.peakMach,this.mach);
     this.peak=Math.max(this.peak,h);
     const q=.6125*sigma*speed*speed,load=q*this.wingArea/this.mass;
-    const thrust=this.throttle*this.maxThrust/this.mass;
+    const thrust=this.enginePower*this.maxThrust/this.mass;
     const f=t.v.set(0,0,-1).applyQuaternion(this.quat);
     const up=t.v2.set(0,1,0).applyQuaternion(this.quat);
     const right=t.v3.crossVectors(f,up);
@@ -226,6 +235,7 @@ export class X15Flight extends FlightModel {
       this.grounded=true;
       this.ignition=this.lit=this.stalled=false;
       this.throttle=this.stallMargin=0;
+      this.updateBoost(dt,0);
       this.justTouchedDown=Math.max(0,sink);
       this._gYaw=Math.atan2(-this.vel.x,-this.vel.z);
       this._gPitch=flightPath+alpha;this.brakes=1;

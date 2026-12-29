@@ -1,6 +1,5 @@
 import * as T from 'three';
-import {assembly,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
-import {openDeck} from './cockpit.js';
+import {rings,assembly,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
 
 
 function lettering(text,color='#e7e4d7'){
@@ -24,45 +23,68 @@ export function buildCarrier(flyable=false){
   if(flyable)bind(airframe,91,3,null,null,{retainCore:true,density:19,hitPoints:155});
   const skinAlloy=skin();
   plane.sheetLoad=skinAlloy.userData.load;
-  const aluminium=paint(flyable?0x606e7b:0xbdc3c6,.49,.43,skinAlloy),grey=paint(flyable?0x475462:0x858d95,.45,.48,skinAlloy);
+  const aluminium=paint(0xb9c2ca,.49,.43,skinAlloy),grey=paint(0x858d95,.45,.48,skinAlloy);
   const dark=paint(0x141920,.33,.41),orange=paint(0xed501f,.21,.4),yellow=paint(0xffbd25);
   const lip=paint(0xd0d5d9,.74,.29),soot=paint(0x4b4c52,.63,.39);
-  const glass=paint(0x152a3a,.54,.11);
-  const hull=loft(airframe,aluminium,[[-24,.04,.05],[-23,.927,1.14],[-21.45,1.53,1.62],[-19.26,1.74,2.05],
-    [-15,1.82,2.25],[-8,1.82,2.25],[3,1.82,2.25],[11,1.62,1.99,.23],[18,.976,1.23,.86],[24,.061,.14,1.42]],36);
-  loft(airframe,dark,[[-24.12,.03,.05],[-23.82,.464,.564],[-23,.94,1.16],[-22.4,1.25,1.37]]);
-  const crown=loft(airframe,grey,[[-21.75,.12,.19,1.24],[-20.3,1.18,.54,1.54],[-19,1.45,.78,1.9],
-    [-17.2,1.45,.72,2.01],[-16,1.29,.55,2],[-13,.05,.05,2]]);
-  const windows=loft(airframe,glass,[[-20.98,.46,.226,1.78],[-19.63,1.346,.483,2.015],
-    [-18.57,1.464,.43,2.084],[-17.63,1.48,.38,2.095]]);
-  const roof=flyable?bind(part(group,'Canopy'),38,1.3,null,null):airframe;
-  if(flyable){
-    openDeck(hull,36,-21.5,-17,5);
-    openDeck(crown,28,-21,-17,9);
-    openDeck(windows,28,-22,-17,7,true);
-    glass.transparent=true;glass.opacity=.61;glass.depthWrite=false;
-    box(airframe,dark,0,1.25,-18.95,2.52,.11,3.8);
-    box(airframe,grey,0,1.87,-17.65,2.63,1.28,.13);
+  // A continuous pressure shell under a raised flight deck. The solid sill
+  // goes right through the crown so no cut triangle can reveal the sky.
+  const glass=paint(0x243b51,.39,.13);
+  glass.transparent=true;glass.opacity=.68;glass.depthWrite=false;glass.side=T.DoubleSide;
+  const hull=loft(airframe,aluminium,[[-22.45,1.3,1.42],[-21.45,1.56,1.68],[-20,1.72,1.96],
+    [-17.2,1.8,2.18],[-15,1.82,2.25],[-8,1.82,2.25],[3,1.82,2.25],[11,1.62,1.99,.23],
+    [16,1.17,1.48,.65],[20,.84,1.02,1],[22.75,.58,.67,1.18],[23.52,.38,.48,1.24],[23.84,0,0,1.24]],40);
+  const pos=hull.geometry.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const z=pos.getZ(i),sill=1.38+1.1*T.MathUtils.smoothstep(z,-17.2,-14.9);
+    pos.setY(i,Math.min(sill,pos.getY(i)));
   }
-  loft(roof,aluminium,[[-19.77,.57,.07,2.455],[-19.21,1.13,.185,2.49],
-    [-17.6,1.22,.171,2.55],[-16,.84,.13,2.414]]);
-  rod(airframe,grey,[0,1.64,-21.5],[0,2.54,-19.6],.064);
-  // Keel fairings and camera stations on the former bomber.
-  if(!flyable)loft(airframe,grey,[[-14,.14,.08,-2.14],[-11,.8,.24,-2.14],[-6,.78,.26,-2.14],
-    [1,.75,.22,-2.12],[6,.72,.24,-1.92],[9,.04,.034,-1.78]]);
-  for(const z of [-12.5,-8.2,3.8,11])rod(airframe,dark,[0,2.16,z],[0,2.68,z+.26],.039);
-  const fin=flyable?bind(part(group,'Vertical fin'),44,2.4,'fin',1):airframe;
-  foil(fin,aluminium,1,[[1,0,10,20,.46],[4.4,0,13.07,21.13,.4],[9.9,0,18.3,22.17,.17]]).rotation.z=Math.PI/2;
-  foil(fin,grey,1,[[2,0,20.05,21.15,.122],[9.82,0,22.03,22.88,.063]]).rotation.z=Math.PI/2;
-  foil(fin,flyable?dark:orange,1,[[9.1,0,17.55,22.7,.222],[9.96,0,18.29,22.91,.199]]).rotation.z=Math.PI/2;
-  const ink=flyable?'#e4e6df':'#232632';
-  const star=insignia(),label=lettering('U.S. AIR FORCE',ink),tail=lettering(flyable?'0059':'0008',ink);
+  hull.geometry.computeVertexNormals();
+  loft(airframe,dark,[[-24.12,0,0],[-24.06,.389,.39],[-23.83,.765,.8],[-23.26,1.088,1.18],
+    [-22.42,1.311,1.438],[-22.36,1.321,1.44]],40);
+  const roof=bind(part(group,'Canopy'),38,1.3,null,null);
+  // Matching elliptical stations, measured from the cockpit floor upward.
+  const sill=[1.78,1.44,-21.12,-16.53],header=[2.5,1.27,-20.35,-16.89];
+  const surround=aluminium.clone();
+  surround.side=T.DoubleSide;
+  const cabin=(parent,m,rows)=>mesh(parent,rings(rows,32,([y,r,f,b],a)=>
+    [r*Math.cos(a),y,(b+f-(b-f)*Math.sin(a))*.5]),m);
+  cabin(airframe,surround,[[.8,1.47,-21.74,-14.7],[1.39,1.55,-21.6,-15.08],sill]);
+  cabin(airframe,glass,[sill,header]);
+  cabin(roof,surround,[header,[2.65,1.18,-20.18,-16.96],[2.78,.79,-19.94,-17.28],[2.83,0,-18.68,-18.68]]);
+  loft(airframe,aluminium,[[-17.85,1.09,.5,2.18],[-17.3,1.25,.56,2.13],
+    [-16.59,1.23,.52,2.09],[-15.17,.83,.31,2.04],[-13.55,.14,.08,2.14]]);
+  for(const s of [-1,1]){
+    const point=([y,r,f,b],i)=>[s*r*Math.sin(i*Math.PI/16),y,(b+f-(b-f)*Math.cos(i*Math.PI/16))*.5];
+    for(let i=0;i<12;i++){
+      if((i||s>0)&&i%2===0)rod(airframe,grey,point(sill,i),point(header,i),.052);
+      for(const row of [sill,header])rod(airframe,grey,point(row,i),point(row,i+1),.044);
+    }
+    sphere(airframe,dark,s*.53,1.63,-20.02,.47,.147,.31);
+  }
+  box(airframe,dark,0,1.41,-18.95,1.84,.055,2.78);
+  box(airframe,grey,0,1.9,-17.81,2.31,1.14,.11);
+  sphere(airframe,soot,0,1.26,23.53,.39,.45,.48);
+  for(const z of [-12.5,-8.2,3.8,11])rod(airframe,dark,[0,2.1,z],[0,2.6,z+.23],.038);
+
+  // The fixed fin carries the hinge. Only its narrow trailing strip moves.
+  const fin=bind(part(group,'Vertical fin'),44,2.4,'fin',1);
+  const vertical=(o,m,rows)=>{const a=foil(o,m,1,rows);a.rotation.z=Math.PI/2;return a;};
+  vertical(fin,aluminium,[[1,0,8.7,20.36,.48],[3,0,11.7,20.73,.46],
+    [5.4,0,13.63,21.13,.37],[8,0,15.72,21.57,.289],[11.3,0,18.37,22.14,.178]]);
+  vertical(fin,orange,[[11.26,0,18.34,22.97,.182],[11.72,0,18.72,23.02,.155]]);
+  const rudder=plane.rudder=bind(part(fin,'Rudder',0,1.87,20.42),21,1.2,'rudder',0);
+  vertical(rudder,grey,[[0,0,-.074,1.11,.12],[9.42,0,1.51,2.56,.078]]);
+  plane.rudderAxis=new T.Vector3(0,1,.171).normalize();
+  loft(fin,aluminium,[[10,.001,.001,2.1],[12,.42,.49,2.24],[16,.58,.52,1.99],
+    [20,.49,.5,1.84],[21.52,.31,.285,1.76],[22.08,.01,.01,1.74]]);
+  const ink='#212630';
+  const star=insignia(),label=lettering('U.S. AIR FORCE',ink),tail=lettering('008',ink);
   const code=lettering('USAF',ink);
-  const flags=flyable?lettering("LA",ink):decal(g=>{
+  const flags=decal(g=>{
     g.fillStyle='#ffbb16';g.fillRect(0,66,512,330);
     g.fillStyle='#27272b';g.font='bold italic 175px Arial';g.fillText('NASA',256,237,450);
   });
-  const marks=flyable?null:decal(g=>{
+  const marks=decal(g=>{
     g.fillStyle='#252a31';
     for(let i=0;i<55;i++){
       const x=12+i%11*45,y=62+Math.floor(i/11)*94;
@@ -71,87 +93,141 @@ export function buildCarrier(flyable=false){
   });
   for(const s of [-1,1]){
     const name=s<0?'Port':'Starboard';
-    const wing=flyable?bind(part(group,name+' wing'),53,3.75,'wing'+name,1):airframe;
-    const tailplane=flyable?bind(part(group,name+' stabilizer',0,0,17),30,2.55,'stabilizer'+name,1):airframe;
+    const wing=bind(part(group,name+' wing'),53,3.75,'wing'+name,1);
+    const tailplane=bind(part(group,name+' stabilizer'),30,2.55,'stabilizer'+name,1);
     const side=(m,x,y,z,w,h)=>mesh(m===tail||m===flags?fin:airframe,new T.PlaneGeometry(w,h),m,s*x,y,z).rotateY(s*Math.PI/2);
-    // Inboard Fowler flap interrupted on the right for the X-15 dorsal wedge.
-    const rib=x=>[x,1.36-.04*x,-8.85+.75*x,2.42+.32*x,.79-.032*x];
-    foil(wing,aluminium,s,[rib(1),rib(4.44),rib(5.84),rib(10),
-      [18,.31,4.36,9.43,.322],[26,-.46,10.22,13.33,.16],[28.2,-.68,11.93,14.4,.124]]);
-    const flap=x=>[x,1.34-.04*x,2.36+.32*x,4.06+.302*x,.163-.005*x];
-    const highLift=flyable?bind(part(wing,name+' flap',0,1.34,2.36),19,2,'flap'+name,0):wing;
-    // Rotate about the swept hinge line so the outer end stays on the wing.
-    const hinge=new T.Vector3(1,-.04*s,.32*s).normalize();
-    for(const [a,b] of [[1.75,4.44],[4.44,5.84],[5.84,9.96],[10,14],[14.04,17.74]]){
-      if(!flyable&&s>0&&a===4.44)continue;
-      const section=foil(highLift,grey,s,[flap(a),flap(b)]);
-      if(flyable)section.position.set(0,-1.34,-2.36);
-      rod(wing,soot,[s*a,flap(a)[1]-.12,flap(a)[2]-.1],[s*a,flap(a)[1]-.12,flap(a)[3]],.035);
-    }
-    foil(wing,flyable?grey:orange,s,[[26,-.46,10.19,13.36,.18],[28.22,-.68,11.91,14.42,.139]]);
-    foil(tailplane,grey,s,[[.36,1.36,12,19,.35],[9.7,2.27,18.3,21,.109]]).position.z=flyable?-17:0;
-    if(!flyable)foil(airframe,orange,s,[[8.56,2.16,17.51,20.8,.167],[9.71,2.273,18.28,21,.125]]);
-    for(const z of [-19.68,-19.03,-18.34,-17.65]){
-      const x=z<-19.2?1.26:1.438;
-      rod(airframe,aluminium,[s*x,1.72,z-.15],[s*(x-.15),2.454,z],.05);
-    }
-    for(const z of [-16.95,-16.39,-12.1])sphere(airframe,glass,s*1.698,.85,z,.068,.216,.19);
-    rod(airframe,lip,[s*1.32,-.35,-21.96],[s*1.39,-.35,-23.32],.028);
+    for(const z of [-16.95,-16.39,-12.1])sphere(airframe,dark,s*1.698,.85,z,.068,.216,.19);
+    rod(airframe,lip,[s*1.22,-.35,-21.96],[s*1.39,-.35,-23.32],.028);
     side(star,1.83,.08,-9.6,3.35,3.35);
     side(label,1.835,.28,-15,5.52,2.51);
-    if(marks)side(marks,1.819,-.518,-16.19,2.04,.91);
-    side(tail,.39,6.42,18.62,2.79,2.25);
-    side(flags,.299,8.29,19.65,2.55,1.73);
-    mesh(wing,new T.PlaneGeometry(4.45,3.2),s<0?star:code,s*19.73,.491,7.56)
-      .rotation.set(-Math.PI/2,0,-s*.54);
-    if(flyable){
-      const tip=plane[s<0?'tipL':'tipR']=part(wing,name+' tip',s*28.18,-.67,12.4);
-      sphere(tip,new T.MeshBasicMaterial({color:s<0?0xff4433:0x63ff9c}),0,0,0,.088,.08,.23);
-      const spoiler=bind(part(wing,name+' spoiler',s*13,.68,5.51),14,1.83,'aileron'+name,0);
-      foil(spoiler,grey,s,[[0,0,0,.96,.04],[4.4,-.23,1.9,2.8,.032]]);
-      plane.wings.push({s,wing,tailplane,highLift,hinge,spoiler});
-      const door=part(airframe,name+' bay door',s*1.04,-2.16,-.7);
-      box(door,grey,-s*.52,-.126,0,1.03,.15,9.3);
-      plane.doors.push({door,s});
-      for(const z of [-8.6,6.6])gear(s*1.27,-1.62,z,.61,true);
-      gear(s*15.46,.22,6.12,.315,false,wing);
+    side(marks,1.823,-.518,-16.19,2.04,.91);
+    side(tail,.38,7.36,18.55,2.35,2.31);
+    side(flags,.291,9.69,19.37,2.53,1.59);
+
+    // Elevator occupies the aft 10% of the stabilizer chord. Follow both
+    // sweep and dihedral, with the rounded nose recessed into a fixed spar.
+    const stab=x=>[x,1.26+.098*x,11.44+.703*x,18.31+.257*x,.38-.027*x];
+    foil(tailplane,aluminium,s,[stab(.22),stab(4),stab(8.7)]);
+    foil(tailplane,orange,s,[stab(8.7),stab(9.74)]);
+    const elevator=bind(part(tailplane,name+' elevator',0,1.26,18.31),16,1.58,'elevator'+name,0);
+    // Tapered root fillets enclose the stabilizer carry-through.
+    loft(tailplane,aluminium,[[11.77,.01,.01],[13.62,.76,.35],[16.4,.72,.28],[18.91,.54,.127],[19.4,.01,.01]])
+      .position.set(s*.92,1.35,0);
+    const elAxis=new T.Vector3(1,s*.098,s*.257).normalize();
+    const elev=x=>[x,.098*x,.257*x-.052,.257*x+.75-.047*x,.073-.003*x];
+    foil(elevator,grey,s,[elev(.57),elev(9.72)]);
+
+    const skinY=x=>1.35-.055*x;
+    const front=x=>-8.85+.735*x;
+    const trailing=x=>4.04+.305*x+Math.max(0,x-18)*.17;
+    const spar=x=>trailing(x)-Math.max(.25,1.79-.025*x-.127*Math.max(0,x-18));
+    const thickness=x=>.79-.026*x+.009*Math.max(0,x-20);
+    const rib=x=>[x,skinY(x),front(x),spar(x),thickness(x)];
+    const stations=[1,1.8,3,4.44,5.84,7,8.5,10,11.5,13,14.5,16,17,18,19.5,21,22.55,24,25,26.5];
+    foil(wing,aluminium,s,stations.map(rib));
+    foil(wing,orange,s,[rib(26.5),rib(27.5),rib(28.2)]);
+    const flap=x=>[x,skinY(x),spar(x)-.094,trailing(x),.169-.0044*x];
+    const highLift=bind(part(wing,name+' flap'),19,2,'flap'+name,0);
+    for(const [a,b] of [[1.63,4.44],[4.44,5.84],[5.84,10],[10,14],[14,18]]){
+      if(!flyable&&s>0&&a===4.44)continue;
+      foil(highLift,grey,s,[flap(a),flap((a+b)*.5),flap(b)]);
+      rod(wing,soot,[s*a,skinY(a)-.11,spar(a)-.48],[s*a,skinY(a)-.18,spar(a)+.21],.048);
     }
-    for(const x of [10.55,18.5]){
-      const z=x*.72-10.4,y=1.5-x*.094,cy=y-2.37;
-      const key=s*(x>15?2:1);
-      const engine=flyable?bind(part(group,name+(x>15?' outer':' inner')+' engines',s*x,cy,z),31,1.96,null,1):airframe;
-      const hot=flyable?paint(0x191819):dark;
-      if(flyable){
-        hot.emissive.set(0xff5114);
-        plane.sides.push({engine,s:key,hot,spool:0,phase:x*s,surge:0,heat:0,nozzleZ:3.26});
+    const aileron=bind(part(wing,name+' aileron'),16,1.56,'aileron'+name,0);
+    foil(aileron,grey,s,[18,19.5,21,22.55,24,25].map(flap));
+    foil(wing,aluminium,s,[flap(25),flap(26.5)]);
+    foil(wing,orange,s,[flap(26.5),flap(27.5),flap(28.2)]);
+
+    // Drape markings and the seven spoiler plates over the actual 18-edge
+    // foil cross-section. No planar cards floating over the taper.
+    function top(x,z){
+      const u=T.MathUtils.clamp((z-front(x))/(spar(x)-front(x)),0,1);
+      const n=Math.acos(1-2*u)*9/Math.PI,i=Math.min(8,Math.floor(n));
+      const a=i*Math.PI/9,b=(i+1)*Math.PI/9;
+      const t=(Math.cos(a)-1+2*u)/(Math.cos(a)-Math.cos(b));
+      const height=r=>Math.sin(r)*(.76+.5*Math.cos(r));
+      return skinY(x)+thickness(x)*T.MathUtils.lerp(height(a),height(b),t);
+    }
+    const mark=new T.PlaneGeometry(4.1,2.36,16,10),vertices=mark.attributes.position;
+    for(let i=0;i<vertices.count;i++){
+      const x=22.72+s*vertices.getX(i),z=10.03+.637*(x-22.72)-vertices.getY(i);
+      vertices.setXYZ(i,s*x,top(x,z)+.021,z);
+    }
+    mark.computeVertexNormals();mesh(wing,mark,s<0?star:code);
+    const spoiler=part(wing,name+' spoiler bank');
+    for(let i=0;i<7;i++){
+      const a=6.82+i*1.94,b=a+1.894;
+      const plate=x=>{
+        const z=spar(x)-1.21;
+        return [x,top(x,z)+.009,z,z+.91,.027];
+      };
+      const panel=foil(spoiler,grey,s,[plate(a),plate((a+b)*.5),plate(b)]);
+      const p=panel.geometry.attributes.position;
+      for(let j=0;j<p.count;j++){
+        const x=Math.abs(p.getX(j)),z=p.getZ(j);
+        p.setY(j,p.getY(j)+top(x,z)-top(x,spar(x)-1.21));
       }
-      const dx=flyable?0:s*x,dy=flyable?0:cy,dz0=flyable?0:z;
-      // Swept pylons, paired J57 nacelles, inlet lips, guide vanes and tailpipes.
-      const support=foil(engine,grey,1,[[0,0,-1.07,2.92,.183],[1.6,0,.7,4.6,.176],[2.66,0,2.16,5.33,.14]]);
-      support.rotation.z=Math.PI/2;support.position.set(dx,dy,dz0);
-      box(engine,soot,dx,dy,dz0+.46,.41,.72,3.94);
+      panel.geometry.computeVertexNormals();
+    }
+    const tip=plane[s<0?'tipL':'tipR']=part(wing,name+' tip',s*28.18,skinY(28.18),12.4);
+    sphere(tip,new T.MeshBasicMaterial({color:s<0?0xff4433:0x63ff9c}),0,0,0,.088,.08,.23);
+    const outX=22.55;
+    const outrigger=gear(s*outX,skinY(outX)-.18,10,.315,false,wing);
+    loft(wing,grey,[[8.68,.006,.007],[9.54,.212,.196],[10.61,.22,.21],[11.52,.012,.014]])
+      .position.set(s*outX,skinY(outX)-.208,0);
+    plane.wings.push({s,wing,tailplane,highLift,spoiler,aileron,tip,outrigger,elevator,elAxis,
+      fittings:[tip,outrigger],skinY,spar,bend:0,velocity:0,panels:[]});
+    const door=part(airframe,name+' bay door',s*1.04,-2.16,-.7);
+    box(door,grey,-s*.52,-.126,0,1.03,.15,9.3);
+    plane.doors.push({door,s});
+    for(const z of [-8.6,6.6])gear(s*1.27,-1.62,z,.61,true);
+    for(const x of [10.55,18.5]){
+      const z=front(x)-1.78,cy=skinY(x)-2.34;
+      const key=s*(x>15?2:1);
+      const engine=bind(part(group,name+(x>15?' outer':' inner')+' engines',s*x,cy,z),31,1.96,null,1);
+      const hot=paint(0x151619),fans=[];
+      hot.emissive.set(0xff6428);
+      plane.sides.push({engine,s:key,hot,fans,x,cy,spool:0,phase:x*s,surge:0,heat:0,nozzleZ:3.26});
+      vertical(engine,grey,[[.13,0,-1.16,2.88,.201],[1.22,0,-.06,3.8,.188],[2.43,0,2.07,5.43,.134]]);
+      loft(engine,aluminium,[[-1.95,.05,.06],[-1.63,.43,.55],[.23,.52,.67],[1.71,.48,.58],
+        [2.77,.27,.39],[3.02,.08,.11]]);
       for(const d of [-1,1]){
-        const at=dx+d*.805;
-        const pod=(m,rows)=>loft(engine,m,rows,22).position.set(at,dy,dz0);
-        pod(aluminium,[[-2,.694,.69],[-1.82,.762,.76],[-.44,.817,.826],[1.63,.774,.76],[2.34,.66,.65],[2.82,.576,.559]]);
-        pod(lip,[[-1.72,.594,.596],[-2.033,.605,.617],[-2.067,.66,.67],[-1.94,.732,.737],[-1.75,.766,.769]]);
-        pod(soot,[[2.56,.635,.613],[2.86,.573,.57],[3.23,.483,.477],[3.23,.451,.445],[2.66,.416,.412]]);
-        pod(dark,[[-1.3,.807,.804],[-1.244,.81,.805],[ -1.244,.79,.78]]);
-        for(const [dz,r] of [[-1.742,.61],[2.754,.452]])tube(engine,dz>0?hot:dark,r,dz0+dz,.032,dy).position.x=at;
-        for(let i=0;i<16;i++){
-          const a=Math.PI*i/8;
-          box(engine,soot,at+.39*Math.cos(a),dy+.39*Math.sin(a),dz0-1.785,.416,.038,.051).rotation.z=a+.23;
+        const at=d*.805;
+        const pod=(m,rows)=>loft(engine,m,rows,32).position.x=at;
+        // Rolled inlet, deep dark duct, swept compressor vanes and centre bullet.
+        pod(aluminium,[[-1.8,.762,.76],[-.44,.817,.826],[1.63,.774,.76],[2.34,.66,.65],[2.66,.594,.592]]);
+        pod(lip,[[-1.85,.61,.613],[-2.033,.616,.617],[-2.067,.66,.67],[-1.94,.732,.737],[-1.75,.766,.769]]);
+        pod(dark,[[-1.38,.623,.627],[-1.88,.61,.613]]);
+        for(const z0 of [-1.34,.81,1.61]){
+          const r=z0<0?.795:z0>1?.781:.801;
+          pod(soot,[[z0-.022,r,r],[z0+.022,r,r]]);
         }
-        sphere(engine,lip,at,dy,dz0-1.83,.185,.185,.226);
-        sphere(engine,soot,at,dy,dz0+2.852,.188,.188,.296);
-        rod(engine,grey,[at,dy-.813,dz0-.38],[at,dy-.73,dz0+1.61],.07);
+        tube(engine,dark,.647,-1.34,.04).position.x=at;
+        const fan=part(engine,'Compressor',at,0,-1.42);fans.push(fan);
+        for(let i=0;i<22;i++){
+          const a=Math.PI*i/11;
+          box(fan,soot,.389*Math.cos(a),.389*Math.sin(a),0,.454,.066,.059).rotation.set(.4,0,a+.27,'ZXY');
+        }
+        sphere(engine,lip,at,0,-1.57,.196,.196,.329);
+        // Scalloped exhaust ejector, recessed turbine and dark annular throat.
+        pod(soot,[[2.33,.674,.665],[2.75,.609,.61],[3.235,.519,.518],
+          [3.235,.477,.475],[2.66,.437,.431]]);
+        pod(lip,[[3.192,.535,.531],[3.244,.523,.521],[3.244,.48,.48]]);
+        pod(dark,[[3.19,.47,.47],[2.62,.414,.414]]);
+        tube(engine,hot,.442,2.676,.042).position.x=at;
+        sphere(engine,soot,at,0,2.77,.181,.181,.36);
+        for(let j=0;j<12;j++){
+          const a=j*Math.PI/6;
+          box(engine,soot,at+.39*Math.cos(a),.39*Math.sin(a),2.94,.128,.03,.35).rotation.z=a;
+        }
+        rod(engine,grey,[at,-.813,-.38],[at,-.73,1.61],.07);
       }
     }
   }
   function gear(x,y,z,r,dual,parent=airframe){
     const leg=part(parent,'Landing gear',x,y,z);
     plane.legs.push(leg);
-    const low=-4.32+r-y;
+    const low=-4.32+r-y-(dual?0:parked*shape(span(Math.abs(x))));
     rod(leg,grey,[0,0,0],[0,low*.76,0],dual?.159:.09);
     rod(leg,lip,[0,low*.68,0],[0,low,0],dual?.116:.065);
     rod(leg,grey,[0,low*.81,0],[0,0,1.44],.069);
@@ -159,6 +235,7 @@ export function buildCarrier(flyable=false){
       for(const [radius,width,m] of [[r,.64*r,dark],[.52*r,.68*r,lip],[.26*r,.7*r,soot]])
         mesh(leg,new T.CylinderGeometry(radius,radius,width,22),m,at,low,0).rotation.z=Math.PI/2;
     }
+    return leg;
   }
   if(flyable){
     box(airframe,dark,0,-2.23,-.7,1.95,.072,9.18);
@@ -178,14 +255,58 @@ export function buildCarrier(flyable=false){
     }
   }
   finish();
-  return plane;
-}
-
-export function loadPlane(){
-  const plane=buildCarrier(true);
+  // Cache the undeformed skin after batching. All parts use the same local
+  // span coordinate, so both sides of each hinge bend by the same amount.
+  for(const w of plane.wings){
+    for(const node of [w.wing,w.highLift,w.aileron,w.spoiler]){
+      for(const obj of node.children){
+        if(!obj.isMesh)continue;
+        obj.updateMatrix();
+        const g=obj.geometry;
+        g.applyMatrix4(obj.matrix);
+        obj.position.setScalar(0);obj.quaternion.identity();obj.scale.setScalar(1);
+        const {position,normal}=g.attributes;
+        const rest=position.array.slice(),basis=normal.array.slice();
+        const weights=new Float32Array(rest.length);
+        for(let i=0;i<rest.length;i+=3){
+          const x=Math.abs(rest[i]),u=span(x);
+          weights[i]=shape(u);weights[i+1]=w.s*gradient(u);
+          const z=w.spar(x)-(node===w.spoiler?1.21:0);
+          weights[i+2]=node===w.wing?0:Math.max(0,rest[i+2]-z);
+        }
+        position.setUsage(T.DynamicDrawUsage);normal.setUsage(T.DynamicDrawUsage);
+        obj.frustumCulled=false;
+        w.panels.push({node,position,normal,rest,basis,weights});
+        plane.flexMeshes.push(obj);
+      }
+    }
+  }
   updatePlaneVisual(plane);
   return plane;
 }
+
+const span=x=>Math.max(0,(x-1.6)/26.6);
+const shape=u=>u*u*(1.5-.5*u);
+const gradient=u=>(3*u-1.5*u*u)/26.6;
+const parked=-2.51;
+function deform(w,panel,angle){
+  const {position,normal,rest,basis,weights}=panel;
+  if(panel.angle===angle&&Math.abs(panel.bend-w.bend)<.0006)return;
+  panel.angle=angle;panel.bend=w.bend;
+  const c=Math.cos(angle),sn=Math.sin(angle),v=position.array,n=normal.array;
+  for(let i=0;i<rest.length;i+=3){
+    const slope=weights[i+1]*w.bend;
+    v[i+1]=rest[i+1]+weights[i]*w.bend-sn*weights[i+2];
+    v[i+2]=rest[i+2]+(c-1)*weights[i+2];
+    const ny=c*basis[i+1]-sn*basis[i+2];
+    n[i]=basis[i]-slope*ny;
+    n[i+1]=ny;n[i+2]=sn*basis[i+1]+c*basis[i+2];
+  }
+  position.needsUpdate=normal.needsUpdate=true;
+}
+
+export function loadPlane(){return buildCarrier(true);}
+
 export function updatePlaneVisual(plane,input={},p={},dt=0){
   updateSkin(plane.sheetLoad,input,p,dt);
   const down=p.gearTransit||0;
@@ -193,26 +314,54 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     leg.visible=down>.012;
     leg.scale.y=Math.max(.001,down);
   }
-  for(const {s,wing,tailplane,highLift,hinge,spoiler} of plane.wings){
-    const bend=p.grounded?0:T.MathUtils.clamp((p.gLoad??1)*.025,-.03,.076);
-    wing.rotation.z=dt?T.MathUtils.damp(wing.rotation.z,s*bend,3.8,dt):s*bend;
-    highLift.quaternion.setFromAxisAngle(hinge,.64*(p.flapTransit||0));
-    highLift.position.z=2.36+.54*(p.flapTransit||0);
-    tailplane.rotation.x=-.24*(input.pitchSm||0);
-    spoiler.rotation.x=-.69*Math.max(0,s*(input.rollSm||0),p.grounded&&input.brake?1:0);
+  plane.rudder.quaternion.setFromAxisAngle(plane.rudderAxis,.39*(input.yawSm||0));
+  const lift=p.grounded?p.wingLoad||0:p.gLoad??1;
+  const roll=input.rollSm||0;
+  for(const w of plane.wings){
+    if(w.wing.parent!==plane.group)continue;
+    const bank=Math.max(0,w.s*roll);
+    const spoiler=Math.max(p.speedBrake||0,bank*.84);
+    const load=T.MathUtils.clamp(lift,-.5,2.7);
+    // First bending mode, metres of tip travel. Ground reactions constrain
+    // negative travel until the tip wheels unload. Rate persists over liftoff.
+    const tipLoad=3.12*Math.min(1,load)+1.55*Math.max(0,load-1);
+    const target=Math.max(p.grounded?parked:-3.86,parked+tipLoad
+      -Math.min(1,Math.abs(load))*(.44*spoiler+.18*w.s*(p.angVel?.z||0)));
+    if(dt>0){
+      const step=Math.min(.09,dt),count=Math.ceil(step*90),h=step/count;
+      for(let j=0;j<count;j++){
+        w.velocity+=h*(69*(target-w.bend)-6.3*w.velocity);
+        w.bend+=w.velocity*h;
+      }
+      if(p.grounded&&w.bend<parked){w.bend=parked;w.velocity=0;}
+    }else{w.bend=target;w.velocity=0;}
+    w.elevator.quaternion.setFromAxisAngle(w.elAxis,-.44*(input.pitchSm||0));
+    for(const panel of w.panels){
+      if(panel.node!==w.wing&&panel.node.parent!==w.wing)continue;
+      deform(w,panel,panel.node===w.highLift?.62*(p.flapTransit||0):
+        panel.node===w.aileron?-.31*w.s*roll:panel.node===w.spoiler?-spoiler:0);
+    }
+    for(const item of w.fittings){
+      const x=Math.abs(item.position.x);
+      item.position.y=w.skinY(x)+shape(span(x))*w.bend-(item===w.outrigger?.18:0);
+    }
   }
   for(const pair of plane.sides){
-    const {engine,s,hot}=pair;
-    const live=!p.crashed&&engine.parent===plane.group&&s!==p.failedEngine;
-    const target=live?(.12+.88*(p.enginePower||0)):0;
+    const {engine,s,hot,x,cy}=pair;
+    if(engine.parent!==plane.group)continue;
+    const live=!p.crashed&&s!==p.failedEngine&&(p.engineHealth??1)>0;
+    const target=live?(.12+.88*(p.enginePower??.48)):0;
     pair.spool=dt?T.MathUtils.damp(pair.spool,target,2.4+s*.09,dt):target;
     pair.phase+=dt*(22+pair.spool*35+s);
     pair.surge=Math.abs(target-pair.spool);
     pair.heat=live?pair.spool**2*(.9+.08*Math.sin(pair.phase)):0;
-    hot.emissiveIntensity=.75*pair.heat;
-    const wing=plane.wings[s<0?0:1].wing;
-    const x=Math.abs(engine.position.x);
-    if(engine.parent===plane.group)engine.position.y=-.87-.094*x+engine.position.x*wing.rotation.z;
+    for(const fan of pair.fans)fan.rotation.z+=dt*pair.spool*(32+s);
+    hot.emissiveIntensity=.33*pair.heat**2;
+    const w=plane.wings[s<0?0:1],u=span(x);
+    const angle=Math.sign(s)*Math.atan(gradient(u)*w.bend-.055);
+    engine.rotation.z=angle;
+    engine.position.x=Math.sign(s)*x+2.34*Math.sin(angle);
+    engine.position.y=cy+shape(u)*w.bend+2.34*(1-Math.cos(angle));
   }
 }
 export async function preview(canvas){

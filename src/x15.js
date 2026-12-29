@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {buildCarrier} from './b52.js';
+import {buildCarrier,updatePlaneVisual as updateCarrier} from './b52.js';
 import {assembly,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
 import {openDeck} from './cockpit.js';
 
@@ -190,7 +190,7 @@ export async function loadPlane(){
 export function updatePlaneVisual(plane,input={},p={},dt=0){
   updateSkin(plane.sheetLoad,input,p,dt);
   const motor=plane.sides[0],time=p.time||0;
-  const power=!p.crashed&&motor.engine.parent===plane.group?p.throttle||0:0;
+  const power=!p.crashed&&motor.engine.parent===plane.group?p.enginePower||0:0;
   motor.surge=Math.abs(motor.spool-power);
   motor.spool=power;
   motor.heat=power*(.92+.08*Math.sin(73*time));
@@ -212,12 +212,14 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     jet.visible=!p.crashed&&p.rcs>.3&&s*dir*(input.rollSm||0)>.16&&Math.sin(time*28)>-.36;
   }
   plane.rudder.rotation.x=(input.yawSm||0)*.34;
-  plane.mission?.update(p,power);
+  plane.mission?.update(p,power,dt);
 }
 
 // Isolate the carrier and the exhaust from aircraft collision and fracture.
 export function mission(scene,plane){
-  const {group}=buildCarrier();
+  const carrier=buildCarrier(),{group}=carrier;
+  const cruise={enginePower:.74,airspeed:224,time:0,gLoad:1,isJet:true};
+  const neutral={};
   group.traverse(o=>{o.castShadow=false;});
   scene.add(group);
 
@@ -274,7 +276,7 @@ export function mission(scene,plane){
     a.applyMatrix4(camera.projectionMatrix);b.applyMatrix4(camera.projectionMatrix);
     heat.left.set(.5+.5*a.x,.5+.5*a.y,.5*(b.x-a.x),.5*(b.y-a.y));
     heat.right.copy(heat.left);
-    heat.params.set(.8*camera.projectionMatrix.elements[5]/depth,1.48*p.throttle,p.time,depth-.03);
+    heat.params.set(.8*camera.projectionMatrix.elements[5]/depth,1.48*p.enginePower,p.time,depth-.03);
     return heat;
   };
   // The condensation collar exists only near Mach 1. Thermal wakes follow
@@ -316,7 +318,7 @@ export function mission(scene,plane){
 
 
   const initial=new T.Vector3(),rot=new T.Quaternion(),offset=new T.Vector3();
-  return {group,update(p,power){
+  return {group,carrier,update(p,power,dt){
     if(p.attached){
       initial.copy(p.pos);
       rot.copy(p.quat);
@@ -325,6 +327,9 @@ export function mission(scene,plane){
     // Let the aircraft recede to a few pixels before culling.
     group.visible=t<50;
     if(group.visible){
+      cruise.time=p.time;
+      cruise.gLoad=1+.08*Math.exp(-t*1.25)*Math.sin(t*5);
+      updateCarrier(carrier,neutral,cruise,dt);
       group.position.copy(initial).add(offset.set(-5.14-1.1*t*t,1.87+.22*t*t,-224*t+.74).applyQuaternion(rot));
       group.quaternion.copy(rot);
       group.rotateY(Math.min(.48,t*.0098));
@@ -335,7 +340,7 @@ export function mission(scene,plane){
     const warm=p.attached&&p.time<.12;
     jet.visible=halo.visible=power>.002||warm;
     halo.scale.setScalar(4.3+flash*6.6+.21*Math.sin(p.time*71));
-    halo.material.opacity=power*(.93+flash);
+    halo.material.opacity=Math.min(1,power*(.93+flash));
     mat.uniforms.start.value=flash;
     const vapor=Math.max(0,1-Math.abs(p.mach-1)/.115)*(1-p.rcs);
     flow.uniforms.clock.value=p.time;

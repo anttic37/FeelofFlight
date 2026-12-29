@@ -102,12 +102,13 @@ function puffBatch(group,tex,size,additive,exhaust=false){
 }
 
 // Exhaust has its own budget so a low pass never evicts the ground spray.
-function engineWake(group){
-  const count=152,batch=puffBatch(group,makePuffTexture(true),count,false,true);
+function engineWake(group,bomber){
+  const nullFlow=new THREE.Vector3();
+  const count=bomber?576:152,batch=puffBatch(group,makePuffTexture(true),count,false,true);
   batch.mesh.name='Engine wake';
   addNear(group,batch.mesh);
   const velocity=new Float32Array(count*3);
-  const radial=new THREE.Color(0x363739),turbine=new THREE.Color(0x47515b);
+  const radial=new THREE.Color(0x363739),turbine=new THREE.Color(bomber?0x27272b:0x47515b);
   let next=0,active=false;
   const vapour=new THREE.Color(0xdce9fc),oil=new THREE.Color(0x8999af);
   function emit(p,v,lag,load,jet,scale=1,cold=0,rotor=false){
@@ -128,6 +129,12 @@ function engineWake(group){
     if(cold){
       s.life+=cold*.92;
       s.growth+=cold*9;
+    }
+    if(bomber){
+      s.life=1.27+.54*cold;
+      s.initial=1.67;
+      s.growth=(7.1+4*cold)*(.84+.32*Math.random());
+      s.opacity=load;
     }
     s.material.rotation=Math.random()*6.28;
     v.toArray(velocity,i*3);
@@ -160,7 +167,7 @@ function engineWake(group){
       s.material.rotation+=dt*(i%2?.91:-.86);
       s.material.opacity=s.opacity*(1-u)**1.24;
     }
-    batch.upload(velocity,null,phys.vel);
+    batch.upload(velocity,null,phys.attached?nullFlow:phys.vel);
     active=batch.mesh.visible;
   }
   function reset(){
@@ -266,7 +273,9 @@ export function createFX(scene,plane) {
     }
     ember.count=n;ember.visible=n>0;ember.instanceMatrix.needsUpdate=true;
   }
-  const wake=engineWake(group);
+  const bomber=plane.isB52?plane:plane.mission?.carrier;
+  const wake=engineWake(group,bomber);
+  const carrierVelocity=new THREE.Vector3();
   const singleJet=!plane.ducts&&plane.sides?.length===1?plane.sides[0]:null;
   let jetGlow;
   if(singleJet){
@@ -578,7 +587,7 @@ export function createFX(scene,plane) {
           fireAcc+=dt*76;
           while(fireAcc>=1){
             const lag=--fireAcc/76;
-            side.engine.localToWorld(p.set((Math.random()-.5)*.8,Math.random()*.6,5));
+            side.engine.localToWorld(p.set((Math.random()-.5)*.8,Math.random()*.6,side.nozzleZ??5));
             p.addScaledVector(phys.vel,-lag);
             jet.set(Math.random()*4-2,2+Math.random()*5,19+Math.random()*18)
               .applyQuaternion(phys.quat).addScaledVector(phys.vel,.91);
@@ -593,30 +602,55 @@ export function createFX(scene,plane) {
           }
         }
       }
-      // Alternate outlets in each pair within the existing wake pool.
-      const rate=phys.isB52?44:singleJet?86:54;
-      const cold=phys.isB52?THREE.MathUtils.smoothstep(phys.pos.y,6700,10200):singleJet?THREE.MathUtils.smoothstep(phys.pos.y,7600,14200):0;
+      if(!bomber){
+        const rate=singleJet?86:54;
+        const cold=singleJet?THREE.MathUtils.smoothstep(phys.pos.y,7600,14200):0;
+        jetMist+=dt*rate;
+        while(jetMist>=1){
+          jetMist--;
+          for(const side of plane.sides){
+            const strength=side.heat;
+            if(!strength||side.engine.parent!==plane.group)continue;
+            const lag=jetMist/rate;
+            const swirl=(phys.time-lag)*17+side.s;
+            side.engine.localToWorld(p.set(0,0,side.nozzleZ??5.08));
+            if(singleJet){
+              jet.set(1.65*Math.sin(swirl)+Math.random()-.5,1.4*Math.cos(swirl*.78),
+                18+strength*16).applyQuaternion(phys.quat).addScaledVector(phys.vel,.9);
+            }else{
+              jet.set(.86*Math.sin(swirl),.75*Math.cos(swirl),14+strength*14)
+                .applyQuaternion(phys.quat).addScaledVector(phys.vel,.86);
+            }
+            // Keep the newborns spaced along the wake on slow frames.
+            p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
+            const load=Math.sqrt(strength)*(singleJet?1.22+side.surge:.78+.46*side.surge);
+            wake.emit(p,jet,lag-dt,load,true,singleJet?.84:1,cold);
+          }
+        }
+      }
+    }
+    if(bomber&&bomber.group.visible&&(phys.isX15?phys.attached||phys.releaseTime<4:!phys.crashed)){
+      // Eight independent hot cores merge downstream. The captive launch
+      // starts in a stationary frame, so scroll the air past the nozzles.
+      const moving=phys.isX15?carrierVelocity.set(0,0,phys.attached?0:-224).applyQuaternion(bomber.group.quaternion):phys.vel;
+      const cold=THREE.MathUtils.smoothstep(bomber.group.position.y,6700,10200);
+      const wet=phys.isX15?0:1-THREE.MathUtils.smoothstep(phys.altitude,40,360);
+      const rate=38;
       jetMist+=dt*rate;
       while(jetMist>=1){
-        jetMist--;
-        for(const side of plane.sides){
-          const strength=side.heat;
-          if(!strength||side.engine.parent!==plane.group)continue;
-          const lag=jetMist/rate;
-          const swirl=(phys.time-lag)*17+side.s;
-          if(phys.isB52)side.outlet=-(side.outlet||.805);
-          side.engine.localToWorld(p.set(side.outlet||0,0,side.nozzleZ??5.08));
-          if(singleJet){
-            jet.set(1.65*Math.sin(swirl)+Math.random()-.5,1.4*Math.cos(swirl*.78),
-              18+strength*16).applyQuaternion(phys.quat).addScaledVector(phys.vel,.9);
-          }else{
-            jet.set(.86*Math.sin(swirl),.75*Math.cos(swirl),14+strength*14)
-              .applyQuaternion(phys.quat).addScaledVector(phys.vel,.86);
+        const lag=--jetMist/rate;
+        for(const side of bomber.sides){
+          if(!side.heat||side.engine.parent!==bomber.group)continue;
+          const n=Math.min(1.35,side.spool);
+          const smoke=.025+.39*n*n+.16*wet*THREE.MathUtils.smoothstep(n,.72,1)+.16*side.surge+.12*cold;
+          for(let d=-1;d<=1;d+=2){
+            const phase=side.phase+d*1.7-lag*45;
+            side.engine.localToWorld(p.set(d*.805,0,side.nozzleZ));
+            jet.set(1.35*Math.sin(phase)+Math.random()-.5,1.3*Math.cos(.74*phase),
+              (phys.attached?219:28)+n*25).applyQuaternion(bomber.group.quaternion).addScaledVector(moving,phys.attached?0:.83);
+            p.addScaledVector(moving,-lag).addScaledVector(jet,lag-dt);
+            wake.emit(p,jet,lag-dt,smoke*(.89+.16*Math.sin(phase)),true,1,cold);
           }
-          // Keep the newborns spaced along the wake on slow frames.
-          p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
-          const load=Math.sqrt(strength)*(singleJet?1.22+side.surge:.78+.46*side.surge);
-          wake.emit(p,jet,lag-dt,load*(phys.isB52?1.54:1),true,phys.isB52?1.17:singleJet?.84:1,cold);
         }
       }
     }

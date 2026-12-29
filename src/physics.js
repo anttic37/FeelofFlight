@@ -424,6 +424,7 @@ export class FlightModel {
   resetAeroSurfaces() {
     resetSpeedDamage(this);
     this.engineHealth=1;
+    this.wingLoad=this.speedBrake=0;
     this.boostTime=this.overdrive=0;
     this.surfaces = {wingPort:1,wingStarboard:1,stabilizerPort:1,stabilizerStarboard:1,
       fin:1,aileronPort:1,aileronStarboard:1,elevatorPort:1,elevatorStarboard:1,
@@ -621,6 +622,11 @@ export class FlightModel {
       const sa = Math.sin(this.aoa);
       cd += 0.05 + 0.9 * sa * sa; // flat-plate drag when the wing lets go
     }
+    if(this.isB52){
+      this.speedBrake+=((controls.brake?1:0)-this.speedBrake)*(1-Math.exp(-dt*5));
+      cd+=.056*this.speedBrake;
+      cl*=1-.32*this.speedBrake;
+    }
     cd += 0.022 * this.gearTransit; // gear hanging in the wind
 
     // flap blowback buffet past 62 m/s (shake flag only — no auto-retract)
@@ -735,6 +741,8 @@ export class FlightModel {
     }
 
     this.pos.addScaledVector(this.vel, dt);
+    // Ground reactions mask aerodynamic lift in the cockpit G reading.
+    if(this.isB52)this.wingLoad=liftN/(this.mass*G);
 
     const surf = this.surfaceAt(this.pos.x, this.pos.z);
     const contact = Math.max(0, surf.h);

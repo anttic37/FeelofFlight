@@ -19,7 +19,7 @@ function fly(id){
   if(id==='harrier')special.innerHTML='<kbd>,</kbd><kbd>.</kbd> Nozzles';
   if(id==='x15'){
     special.hidden=false;
-    special.innerHTML='<kbd>X</kbd><kbd>Z</kbd> Thrust 40–100%  ·  <kbd>U</kbd> Auto coast 1/4/12×';
+    special.innerHTML='<kbd>X</kbd><kbd>Z</kbd> Thrust 40–100% · Hold X 125/150%  ·  <kbd>U</kbd> Auto coast 1/4/12×';
     for(const key of document.querySelectorAll('#help kbd')){
       if(key.textContent==='T')key.parentElement.lastChild.textContent=' Next final';
       if(key.textContent==='L')key.parentElement.lastChild.textContent=' Main final';
