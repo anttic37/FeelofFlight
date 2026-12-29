@@ -1225,10 +1225,12 @@ renderer.setAnimationLoop(() => {
   // the panel needs no per-frame tick: every control writes into the params object the
   // cloud pass already re-reads each frame
 
-  const warmWing=cloudsUp&&!readyFired&&readyFrames<3;
-  if(warmWing)jump.prime(readyFrames);
-  draw();
-  if(warmWing&&readyFrames===2)jump.endPrime();
+  if(cloudsUp&&!readyFired&&readyFrames<3){
+    // The loading timeout can fire between any two frames. Never leave
+    // the preview canopy in the scene while waiting for the next one.
+    try{jump.prime(readyFrames);draw();}
+    finally{jump.endPrime();}
+  }else draw();
 
   if (cloudsUp && !readyFired) {
     const programs=renderer.info.programs.length;

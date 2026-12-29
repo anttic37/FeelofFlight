@@ -167,7 +167,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   }
   const floor=()=>Math.max(0,surfaceAt(pos.x,pos.z).h);
   function reset(){
-    escape.reset();spent=queued=false;cutAt=-1;wing.reset();
+    escape.reset();spent=queued=false;cutAt=-1;wing.reset();g.reset();
     contact.visible=rig.visible=false;bar.hidden=true;state=end=display='';input.jumping=false;
     document.getElementById('ui').classList.remove('jumping');
     occupant.reset();
@@ -518,7 +518,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   // composited after clouds. Keep the pilot in the cockpit throughout.
   const preflight=[];
   function prime(frame){
-    if(!frame)rig.traverse(o=>{
+    rig.traverse(o=>{
       if(!o.isMesh)return;
       preflight.push([o,o.frustumCulled]);
       o.frustumCulled=false;
