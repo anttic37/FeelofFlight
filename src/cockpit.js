@@ -120,8 +120,8 @@ export function createCockpit(plane,phys){
   const deck=part(plane.group,'Flight deck');
   const black=paint(0x171e22,.15,.73),metal=paint(heli?0x677583:jet?0x47535d:0x565c43,.28,.59);
   const ivory=paint(0xfaf2d8),amber=paint(0xd58335);
-  const half=heavy?.985:jet?.49:.348,offset=heavy?.45:0;
-  const sill=heavy?.286:jet?.309:.273;
+  const half=heavy?.985:phys.isX15?.39:jet?.49:.348,offset=heavy?.45:0;
+  const sill=heavy?.286:phys.isX15?.225:jet?.309:.273;
   const pedals=[],controls=[],needles=[],horizons=[],hands=[new T.Vector3(),new T.Vector3()];
   const chair=makeSeat(deck,jet,heavy,heli);
   const panel=faces(jet,heli);
@@ -136,7 +136,7 @@ export function createCockpit(plane,phys){
   globe.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   const horizon=new T.MeshBasicMaterial({vertexColors:true});
   const axis=new T.Vector3(),up=new T.Vector3(0,1,0),inverse=new T.Quaternion();
-  const width=heli?.397:heavy?.744:jet?.73:.637;
+  const width=heli?.397:heavy?.744:phys.isX15?.648:jet?.73:.637;
   // Local origin is the pilot's hip, forward along -Z.
   if(heli){
     // A compact pedestal leaves space under the panel for both boots.
@@ -159,10 +159,15 @@ export function createCockpit(plane,phys){
   box(deck,black,offset,-.615,-.19,2*half,.045,1.42);
   box(deck,metal,offset,-.051,.514,2*half,.98,.074);
   box(deck,black,offset,.318,.483,2*half,.235,.04);
-  box(deck,black,offset,-.115,-.849,2*half,1.02,.19);
+  if(phys.isX15)box(deck,black,offset,-.18,-.849,.69,.87,.19);
+  else box(deck,black,offset,-.115,-.849,2*half,1.02,.19);
   // Close off the space between the instrument hood and nose, and the
   // shelf aft of the seat. The side trim stays below the window frames.
-  if(heavy||jet){
+  // The X-15 carries its own curved nose deck and rear pressure shell.
+  if(phys.isX15){
+    box(deck,black,0,.222,-.915,.69,.083,.32);
+    box(deck,black,0,.287,.628,.77,.13,.244);
+  }else if(heavy||jet){
     box(deck,metal,offset,.292,-1.055,2*half-.14,.091,jet?.73:.41);
     box(deck,metal,offset,.35,.711,2*half,.176,.43);
   }
@@ -248,7 +253,14 @@ export function createCockpit(plane,phys){
         rod(deck,metal,[s*.208,y,-.66],[s*.208,y,-.648],.005);
     }else{
       box(deck,black,x,.219,-.717,width+.044,.328,.13);
-      box(deck,black,x,.39,-.725,width+.05,.041,.218);
+      if(phys.isX15){
+        // Taper the glare shield into the round forward pressure bulkhead.
+        const shade=new T.Shape();
+        shade.moveTo(-.352,-.622);shade.lineTo(.352,-.622);
+        shade.lineTo(.20,-.892);shade.lineTo(-.20,-.892);shade.closePath();
+        mesh(deck,new T.ExtrudeGeometry(shade,{depth:.027,bevelEnabled:false}),
+          black,0,.416,0).rotateX(Math.PI/2);
+      }else box(deck,black,x,.39,-.725,width+.05,.041,.218);
     }
     if(!heli)rod(deck,metal,[x-width*.5,.373,-.615],[x+width*.5,.373,-.615],.011);
     for(let j=0;j<5;j++){
