@@ -25,7 +25,7 @@ import { SUN_DIR } from './atmosphere.js';
 const SPAN = 11.3;      // P-51D wingspan, m
 const LENGTH = 9.8;     // nose to tail, m
 
-function silhouetteTexture(mask = 15, jet = false,flyer=false,heavy=false,u2=false,heli=false,harrier=false,x15=false) {
+function silhouetteTexture(mask = 15, jet = false,flyer=false,heavy=false,u2=false,heli=false,harrier=false,x15=false,b52=false) {
   const S = 256;
   const cv = document.createElement('canvas');
   cv.width = cv.height = S;
@@ -37,7 +37,17 @@ function silhouetteTexture(mask = 15, jet = false,flyer=false,heavy=false,u2=fal
   ctx.scale(px, px);
   ctx.fillStyle = 'rgba(0,0,0,1)';
   const poly = (pts) => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill(); };
-  if(x15){
+  if(b52){
+    ctx.scale(.2,.2);
+    for(const s of [-1,1]){
+      poly([[0,-24],[s*1.82,-20],[s*1.74,11],[s*.52,23],[0,24]]);
+      if(mask&(s<0?1:2)){
+        poly([[0,-9],[s*28.2,12],[s*28.2,14.4],[s*17,9.5],[0,4]]);
+        for(const x of [10.55,18.5])ctx.fillRect(s*x-1.6,x*.72-12.4,3.2,5.25);
+      }
+      if(mask&(s<0?4:8))poly([[0,12],[s*9.7,18.3],[s*9.7,21],[0,19]]);
+    }
+  }else if(x15){
     ctx.scale(1/1.54,1/1.54);
     for(const s of [-1,1]){
       poly([[0,-7.55],[s*.73,-4.32],[s*.89,3.5],[s*.52,7.53],[0,7.53]]);
@@ -144,10 +154,10 @@ export function groundHitAlongSun(pos, heightAt, out) {
   return t;
 }
 
-export function createPlaneBlob(scene, heightAt, jet=false,flyer=false,heavy=false,u2=false,heli=false,harrier=false,x15=false) {
-  const size=x15?1.54:harrier?1.29:u2?2.83:heavy ? 2.8 : jet ? 1.56 : flyer?1.09:1;
+export function createPlaneBlob(scene, heightAt, jet=false,flyer=false,heavy=false,u2=false,heli=false,harrier=false,x15=false,b52=false) {
+  const size=b52?5:x15?1.54:harrier?1.29:u2?2.83:heavy ? 2.8 : jet ? 1.56 : flyer?1.09:1;
   const mat = new THREE.MeshBasicMaterial({
-    map: silhouetteTexture(15,jet,flyer,heavy,u2,heli,harrier,x15), color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
+    map: silhouetteTexture(15,jet,flyer,heavy,u2,heli,harrier,x15,b52), color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
   });
   // unit quad in XZ: local +x = canvas right, local +z = canvas DOWN (tail); nose is -z
@@ -182,7 +192,7 @@ export function createPlaneBlob(scene, heightAt, jet=false,flyer=false,heavy=fal
     const mask = surfaces ? surfaces.wingPort | surfaces.wingStarboard<<1 |
       (flyer?surfaces.elevatorPort:surfaces.stabilizerPort)<<2 |
       (flyer?surfaces.elevatorStarboard:surfaces.stabilizerStarboard)<<3 : 15;
-    if (!silhouettes.has(mask)) silhouettes.set(mask, silhouetteTexture(mask,jet,flyer,heavy,u2,heli,harrier,x15));
+    if (!silhouettes.has(mask)) silhouettes.set(mask, silhouetteTexture(mask,jet,flyer,heavy,u2,heli,harrier,x15,b52));
     mat.map = silhouettes.get(mask);
     mesh.visible = true;
     mat.opacity = 0.6 * k;

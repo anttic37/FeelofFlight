@@ -117,7 +117,8 @@ export class HUD {
     if(this.vector&&this._pt>=(this.nextVector??0)){
       if(phys.isX15){
         const mode=phys.phase+(phys.rcs>.5?' · RCS':'');
-        const mach='M '+phys.mach.toFixed(2);
+        const power=phys.lit?'THR '+Math.round(100*phys.throttle)+'%':phys.fuel?'SET '+Math.round(100*input.throttle)+'%':'OFF';
+        const mach='M '+phys.mach.toFixed(2)+' · '+power;
         this.vector.textContent=mode+'  ·  '+mach+'  ·  '+(phys.pos.y*.001).toFixed(2)+' KM  ·  '+Math.round(phys.vel.y)+' M/S';
         this.miniVector.textContent=mode+' · '+mach+' · '+Math.ceil(phys.fuelFraction*100)+'% FUEL';
         this.nextVector=this._pt+90;

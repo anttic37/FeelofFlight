@@ -122,7 +122,7 @@ export class X15Flight extends FlightModel {
     const active=this.ignition&&this.releaseTime>=.85&&this.fuel>0&&s.propeller;
     if(active&&!this.lit)this.justLit=true;
     this.lit=!!active;
-    this.throttle=active?Math.min(this.fuel*BURN/(LOAD*dt),damp(this.throttle,clamp(c.throttle??1,.5,1),10,dt)):0;
+    this.throttle=active?Math.min(this.fuel*BURN/(LOAD*dt),damp(this.throttle,clamp(c.throttle??1,.4,1),10,dt)):0;
     this.fuel=Math.max(0,this.fuel-this.throttle*dt*LOAD/BURN);
     if(this.fuel<.001)this.fuel=0;
     this.mass=DRY+this.fuel;

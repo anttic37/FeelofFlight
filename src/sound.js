@@ -28,7 +28,7 @@ export class SoundFX {
 
     this.master = ctx.createGain();
     this.master.gain.value = 0.35;
-    if(this.isHarrier||this.isX15){
+    if(this.isB52||this.isHarrier||this.isX15){
       // Catch overlapping reflected wash, nozzle transients and impacts.
       const limiter=ctx.createDynamicsCompressor();
       limiter.threshold.value=-7;limiter.knee.value=6;limiter.ratio.value=12;
@@ -106,7 +106,7 @@ export class SoundFX {
         const air=ctx.createBufferSource(),roar=ctx.createBiquadFilter();
         air.buffer=buf;air.loop=true;
         roar.type='lowpass';roar.Q.value=1.6;
-        air.connect(roar).connect(gain);air.start(0,side.s<0 ? .21 : 1.04);
+        air.connect(roar).connect(gain);air.start(0,this.isB52?.39*(side.s+2):side.s<0 ? .21 : 1.04);
         const fan=ctx.createOscillator(),hum=ctx.createOscillator();
         const whistle=ctx.createGain(),bass=ctx.createGain();
         whistle.gain.value=.052;bass.gain.value=.074;
@@ -117,7 +117,12 @@ export class SoundFX {
         const rush=ctx.createBiquadFilter(),breath=ctx.createGain();
         rush.type='bandpass';rush.Q.value=.72;breath.gain.value=0;
         air.connect(rush).connect(breath).connect(gain);
-        return {side,fan,hum,air,roar,gain,rush,breath,bass,whistle};
+        // Two slightly different compressor tones per B-52 pylon.
+        let twin;
+        if(this.isB52){
+          twin=ctx.createOscillator();twin.connect(whistle);twin.start();
+        }
+        return {side,fan,twin,hum,air,roar,gain,rush,breath,bass,whistle};
       });
       if(this.isHarrier){
         // One Pegasus core. Spread the bypass rush left/right, with a
@@ -303,7 +308,7 @@ export class SoundFX {
       booster:[.39,76,2750,.64,.26],rail:[.18,205,4700,.48,.29],
       squib:[.14,270,9200,.71,.18],charge:[.74,93,3900,1.06,.61],
       exit:[.39,186,3100,.41,.13],silk:[.29,186,5700,.54,.12],
-      pilotChute:[.31,243,7600,.27,.03],canopy:[1.05,87,2850,.85,.27],
+      rip:[.48,370,8500,.99,.24],pilotChute:[.31,243,7600,.27,.03],canopy:[1.05,87,2850,.85,.27],
       land:[.34,97,830,.47,.29],splash:[1.21,76,2900,.74,.18],
       drop:[.26,237,1350,.29,.12],boom:[1.72,119,1200,1.27,.62]
     }[kind];
@@ -353,7 +358,7 @@ export class SoundFX {
     // filter further than full power does — the engine has to sound like it is being asked
     // for something it does not normally give.
     const od = Math.min(1, Math.max(0, phys.overdrive ?? 0));
-    if(this.jetVoices)for(const {side,fan,hum,air,roar,gain,rush,breath,bass,whistle} of this.jetVoices){
+    if(this.jetVoices)for(const {side,fan,twin,hum,air,roar,gain,rush,breath,bass,whistle} of this.jetVoices){
       if(this.isX15){
         // XLR-99 combustion roar with a low pulse and broadband crackle.
         const n=side.spool,carrier=phys.attached;
@@ -373,6 +378,20 @@ export class SoundFX {
       const beat=1+side.s*.011+.004*Math.sin(this.time*2.7+side.s)+.002*Math.sin(this.time*13);
       const surge=side.surge;
       const flutter=.93+.045*Math.sin(this.time*(5.2+side.s))+.025*Math.sin(side.phase);
+      if(this.isB52){
+        const core=(230+675*n**1.7)*beat;
+        twin.frequency.setTargetAtTime(core*1.006+side.s*.41,t,.103);
+        fan.frequency.setTargetAtTime(core,t,.085);
+        whistle.gain.setTargetAtTime(.026+.017*n+.065*surge,t,.068);
+        hum.frequency.setTargetAtTime((31+48*n)*beat,t,.09);
+        bass.gain.setTargetAtTime(.136+.12*n,t,.08);
+        roar.frequency.setTargetAtTime(116+663*n*n+420*surge,t,.08);
+        rush.frequency.setTargetAtTime(744+1460*n+905*surge,t,.062);
+        breath.gain.setTargetAtTime((.112+.28*n+.68*surge)*flutter,t,.044);
+        air.playbackRate.setTargetAtTime((.6+.57*n)*beat,t,.1);
+        gain.gain.setTargetAtTime(this.muted?0:Math.sqrt(n)*(.198+.139*n+.16*surge)*flutter,t,.088);
+        continue;
+      }
       if(this.pegasus){
         const reflection=phys.wash||0;
         const vector=Math.sin(phys.nozzle*Math.PI/180);

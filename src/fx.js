@@ -593,8 +593,9 @@ export function createFX(scene,plane) {
           }
         }
       }
-      const rate=singleJet?86:54;
-      const cold=singleJet?THREE.MathUtils.smoothstep(phys.pos.y,7600,14200):0;
+      // Alternate outlets in each pair within the existing wake pool.
+      const rate=phys.isB52?44:singleJet?86:54;
+      const cold=phys.isB52?THREE.MathUtils.smoothstep(phys.pos.y,6700,10200):singleJet?THREE.MathUtils.smoothstep(phys.pos.y,7600,14200):0;
       jetMist+=dt*rate;
       while(jetMist>=1){
         jetMist--;
@@ -603,7 +604,8 @@ export function createFX(scene,plane) {
           if(!strength||side.engine.parent!==plane.group)continue;
           const lag=jetMist/rate;
           const swirl=(phys.time-lag)*17+side.s;
-          side.engine.localToWorld(p.set(0,0,side.nozzleZ??5.08));
+          if(phys.isB52)side.outlet=-(side.outlet||.805);
+          side.engine.localToWorld(p.set(side.outlet||0,0,side.nozzleZ??5.08));
           if(singleJet){
             jet.set(1.65*Math.sin(swirl)+Math.random()-.5,1.4*Math.cos(swirl*.78),
               18+strength*16).applyQuaternion(phys.quat).addScaledVector(phys.vel,.9);
@@ -614,7 +616,7 @@ export function createFX(scene,plane) {
           // Keep the newborns spaced along the wake on slow frames.
           p.addScaledVector(phys.vel,-lag).addScaledVector(jet,lag-dt);
           const load=Math.sqrt(strength)*(singleJet?1.22+side.surge:.78+.46*side.surge);
-          wake.emit(p,jet,lag-dt,load,true,singleJet?.84:1,cold);
+          wake.emit(p,jet,lag-dt,load*(phys.isB52?1.54:1),true,phys.isB52?1.17:singleJet?.84:1,cold);
         }
       }
     }

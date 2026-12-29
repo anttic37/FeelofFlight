@@ -509,5 +509,18 @@ export function createForest(scene,renderer){
  }
  function stats(){return {coverage:woodlandStats(),off,ready:streaming?.ready??false,fading:streaming?.fading??0,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
  function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();streaming?.dispose();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();light.dispose();shadow.dispose();groundMat.dispose();for(const m of plants)m?.dispose();granite.dispose();beds.dispose();crowns.dispose();}
- return {update,stats,dispose,fell,resetDamage,advanceDamage,get felled(){return fallen.size;}};
+ // A high-altitude start may not stream any trees until the camera tilts
+ // down on bailout. Compile both instanced variants with the aircraft.
+ function prime(){
+  const samples=[];
+  if(!off)for(const fine of [false,true]){
+   const mesh=new THREE.InstancedMesh(fine?geometries[0]:distant[0],fine?material:light,1);
+   mesh.setColorAt(0,new THREE.Color());
+   mesh.frustumCulled=false;mesh.receiveShadow=true;
+   if(fine){mesh.castShadow=true;mesh.customDepthMaterial=shadow;}
+   samples.push(mesh);scene.add(mesh);
+  }
+  return ()=>{for(const mesh of samples){scene.remove(mesh);mesh.dispose();}};
+ }
+ return {prime,update,stats,dispose,fell,resetDamage,advanceDamage,get felled(){return fallen.size;}};
 }

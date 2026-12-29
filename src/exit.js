@@ -7,6 +7,7 @@ const up=new T.Vector3(0,1,0);
 // Game timings (seconds) and velocity increments (m/s). The Mustang
 // keeps its fictional retrofit. The others use a powered second stage.
 const seats={
+  b52:     {delay:.19,kick:15,boost:14,burn:.25,tilt:.05,split:1.04,glass:-1},
   a10:     {delay:.135,kick:13,boost:16,burn:.21,tilt:.09,split:.83,glass: 1},
   harrier: {delay:.085,kick:16,boost:15,burn:.16,tilt:.04,split:.65,glass:-1},
   x15:     {delay:.12, kick:15,boost:12,burn:.19,tilt:.08,split:.86,glass:1},
@@ -17,7 +18,7 @@ const seats={
 // The exit and loose props use the same substeps as the jumper. Outward
 // motion always starts in aircraft axes, even during a rolling manoeuvre.
 export function makeExit(scene,plane,phys,kind,sound,fx,surfaceAt){
-  const flyer=kind==='flyer',belly=kind==='b17',jet=kind==='harrier'||kind==='a10'||kind==='u2'||kind==='x15';
+  const flyer=kind==='flyer',belly=kind==='b17',jet=kind==='b52'||kind==='harrier'||kind==='a10'||kind==='u2'||kind==='x15';
   const heli=kind==='xe285',eject=seats[kind];
   const seat=eject?makeSeat(scene,jet):null;
   // A short, tapered exhaust core stays on the bucket even at high

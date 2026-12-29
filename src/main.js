@@ -22,16 +22,18 @@ import { createPulseFX } from './pulse.js';
 import {createBailout} from './bailout.js';
 import {syncNear} from './near-air.js';
 import {Unpiloted} from './unpiloted.js';
+const isB52=document.documentElement.dataset.plane==='b52';
 const isHeavy=document.documentElement.dataset.plane==='b17';
 const isHeli=document.documentElement.dataset.plane==='xe285';
 const isU2=document.documentElement.dataset.plane==='u2';
 const isHarrier=document.documentElement.dataset.plane==='harrier';
 const isX15=document.documentElement.dataset.plane==='x15';
 const rocket=isX15?await import('./x15.js'):null;
-const isJet=isX15||isHarrier||isU2||document.documentElement.dataset.plane==='a10';
+const isJet=isB52||isX15||isHarrier||isU2||document.documentElement.dataset.plane==='a10';
 const isFlyer=document.documentElement.dataset.plane==='flyer';
-const {loadPlane,updatePlaneVisual}=await (rocket??(isHarrier?import('./harrier.js'):isHeli?import('./mosquito.js'):isU2?import('./dragon-lady.js'):isHeavy?import('./fortress.js'):isFlyer?import('./flyer.js'):isJet?import('./warthog.js'):import('./mustang-game.js')));
+const {loadPlane,updatePlaneVisual}=await (rocket??(isB52?import('./b52.js'):isHarrier?import('./harrier.js'):isHeli?import('./mosquito.js'):isU2?import('./dragon-lady.js'):isHeavy?import('./fortress.js'):isFlyer?import('./flyer.js'):isJet?import('./warthog.js'):import('./mustang-game.js')));
 import { FlightModel, configureU2, startU2 } from './physics.js';
+import {configureB52} from './physics.js';
 import { measureContacts, measureParts, prepareAirframe } from './airframe.js';
 import { crashContact } from './crash-contact.js';
 import { createPlaneBlob } from './planeblob.js';
@@ -103,7 +105,7 @@ dayNight.update(0);   // so frame one is already at the right time rather than a
 window.__dn = dayNight;
 // ?tod=0..1 pins the time of day (0 = dawn, 0.33 = noon, 0.67 = dusk, 0.85 = deep night)
 const aircraftStatus = document.getElementById('prep-status');
-if (aircraftStatus) aircraftStatus.textContent = isX15?'Preparing X-15 and NB-52':isHarrier?'Preparing Harrier II':isHeli?'Preparing Mosquito XE285':isHeavy?'Preparing Flying Fortress':isFlyer?'Preparing Wright Flyer':isU2?'Preparing Dragon Lady':isJet ? 'Preparing Warthog' : 'Loading Mustang';
+if (aircraftStatus) aircraftStatus.textContent = isB52?'Preparing Stratofortress':isX15?'Preparing X-15 and NB-52':isHarrier?'Preparing Harrier II':isHeli?'Preparing Mosquito XE285':isHeavy?'Preparing Flying Fortress':isFlyer?'Preparing Wright Flyer':isU2?'Preparing Dragon Lady':isJet ? 'Preparing Warthog' : 'Loading Mustang';
 let plane;
 try {
   plane = await loadPlane(undefined, (event) => {
@@ -147,7 +149,7 @@ const planeShadowCasters = [];
 scene.add(plane.group);
 if(isX15)plane.mission=rocket.mission(scene,plane);
 // the soft ground shadow that takes over above the shadow box — see planeblob.js
-const planeBlob = createPlaneBlob(scene, heightAt,isJet,isFlyer,isHeavy,isU2,isHeli,isHarrier,isX15);
+const planeBlob = createPlaneBlob(scene, heightAt,isJet,isFlyer,isHeavy,isU2,isHeli,isHarrier,isX15,isB52);
 
 // ...AND SKIP THE PLANE'S SHADOW PASS WHEN IT CANNOT LAND ON THE GROUND. The shadow camera's
 // far plane follows the shadow's landing point up to SHADOW_FAR_CAP (world.js); past that the
@@ -199,7 +201,8 @@ if(isHeavy){
     rollDamp:10800,pitchDamp:14900,yawDamp:16800,ailPower:5400,engineBias:0});
   phys.inertia.set(7800,11200,6900);
 }
-if(isU2)configureU2(phys);
+if(isB52)configureB52(phys);
+else if(isU2)configureU2(phys);
 else if(isJet&&!isX15&&!isHarrier){
   phys.inertia.set(4320,6240,2420);
   phys.rollDamp*=1.17;
@@ -252,12 +255,13 @@ const sound = new SoundFX();
 if(isHeavy)sound.engines=plane.engines;
 sound.isJet=isJet;
 sound.isX15=isX15;
+sound.isB52=isB52;
 sound.isHarrier=isHarrier;
 sound.isFlyer=isFlyer;
 sound.isHeli=isHeli;
 if(isJet)sound.turbines=plane.sides;
-const pulses=isJet&&!isX15&&!isU2&&!isHarrier ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
-const drops=isHeavy?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera):null;
+const pulses=!isB52&&isJet&&!isX15&&!isU2&&!isHarrier ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
+const drops=isHeavy||isB52?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera):null;
 const abandoned=new Unpiloted();
 const jump=createBailout(scene,camera,plane,phys,input,sound,surfaceAt,collisionWorld,fx,chase,()=>abandoned.release(phys,input));
 // Warm the loose pilot too. Hidden cockpit legs and the airborne suit
@@ -268,8 +272,10 @@ plane.pilot.traverse(o=>{
   if(o.isMesh)o.castShadow=true;
   o.visible=true;o.frustumCulled=false;
 });
+const clearForestSamples=world.forest.prime();
 try{await wreckage.prepare(plane,renderer,camera);}
 finally{
+  clearForestSamples();
   for(const [object,visible,cull,cast] of effectWarmup){
     object.visible=visible;if(cull!==undefined)object.frustumCulled=cull;
     if(cast!==undefined)object.castShadow=cast;
@@ -372,6 +378,11 @@ function reset(message) {
   wreckage.restore(plane); // reattach any sheared-off parts before flying again
   phys.reset();
   if(isX15)phys.align(RUNWAYS[0]);
+  else if(isB52&&!portStart&&!damStart){
+    const {x,z}=phys.pos;
+    phys.resetTo({x,z,y:Math.max(1450,phys.pos.y+450),yaw:Math.atan2(x,z),speed:162,gearDown:false});
+    phys.throttle=.41;
+  }
   else if((isHeli||isHarrier)&&!portStart&&!damStart){
     const r=RUNWAYS[0];
     const yaw=r?.heading||0, back=(r?.length||0)*.32;
@@ -385,7 +396,7 @@ function reset(message) {
       const q=localPoint(portStart,-55+(610-v)*.09,v);
       y=Math.max(y,heightAt(q.x,q.z)+(v<0?48:76));
     }
-    phys.resetTo({...p,y,yaw,speed:isHeli?0:isFlyer?13.8:98,grounded:false,gearDown:isHeli});
+    phys.resetTo({...p,y,yaw,speed:isHeli?0:isFlyer?13.8:isB52?148:98,grounded:false,gearDown:isHeli});
   }else if(damStart&&BASIN){
     const p=localPoint(BASIN,0,840);
     let y=Math.max(BASIN.h+102,heightAt(p.x,p.z)+92);
@@ -393,7 +404,7 @@ function reset(message) {
       const q=localPoint(BASIN,0,v);
       y=Math.max(y,heightAt(q.x,q.z)+72);
     }
-    phys.resetTo({...p,y,yaw:Math.atan2(BASIN.s,BASIN.c),speed:isHeli?0:isFlyer?13.8:98,grounded:false,gearDown:isHeli});
+    phys.resetTo({...p,y,yaw:Math.atan2(BASIN.s,BASIN.c),speed:isHeli?0:isFlyer?13.8:isB52?148:98,grounded:false,gearDown:isHeli});
   }
   input.resetFlight(phys.attached?1:phys.throttle);
   updatePlaneVisual(plane, input, phys, 0);
@@ -570,9 +581,9 @@ function runwayStart(approach) {
     phys.trimAlpha=.115;
     phys.quat.setFromEuler(new THREE.Euler(-.01,r.heading,0,'YXZ'));
   }
-  if(isHeavy&&!approach){
-    phys.flapSetting=1;
-    phys.flapTransit=.5;
+  if((isHeavy||isB52)&&!approach){
+    phys.flapSetting=isB52?2:1;
+    phys.flapTransit=phys.flapSetting*.5;
   }
   if (approach&&!isX15&&!isHeli&&!isHarrier) {
     // Repeat the same gust sequence on every practice attempt.
@@ -582,15 +593,15 @@ function runwayStart(approach) {
     // Crab into the crosswind while tracking the extended centerline.
     const along = phys.wind.x * fx0 + phys.wind.z * fz0;
     const cross = phys.wind.x * r._c - phys.wind.z * r._s;
-    const finalSpeed=isFlyer?13.8:isHeavy?55:isU2?46:49;
+    const finalSpeed=isB52?79:isFlyer?13.8:isHeavy?55:isU2?46:49;
     const trackSpeed = along + Math.sqrt(finalSpeed * finalSpeed - cross * cross);
     phys.vel.set(fx0 * trackSpeed, -.068 * trackSpeed, fz0 * trackSpeed);
     const yaw = Math.atan2(phys.wind.x - phys.vel.x, phys.wind.z - phys.vel.z);
-    const angle=isU2 ? .076 : isFlyer?phys.cruisePitch(finalSpeed):.035;
+    const angle=isB52?.045:isU2 ? .076 : isFlyer?phys.cruisePitch(finalSpeed):.035;
     phys.quat.setFromEuler(new THREE.Euler(angle + Math.atan2(phys.vel.y, finalSpeed), yaw, 0, 'YXZ'));
     phys.flapSetting = isFlyer?0:1;
     phys.flapTransit = isFlyer?0:.5;
-    phys.throttle = isU2 ? .058 : .47;
+    phys.throttle = isB52?.23:isU2 ? .058 : .47;
     phys.speed = phys.vel.length();
     phys.airspeed = phys.vel.distanceTo(phys.wind);
   }
@@ -604,7 +615,7 @@ function runwayStart(approach) {
   if(isHarrier)return hud.msg(name+(approach?' · HOLD SHIFT + Z TO LAND':' · HOLD X FOR VERTICAL TAKEOFF'),3500);
   if(isHeli)return hud.msg(name+(approach?' · Z LOWER COLLECTIVE · SPACE HOVER':' · HOLD X TO LIFT OFF'),3800);
   hud.msg(name + (isFlyer ? (approach ? ' · 1.1 KM FINAL · SKIDS' : ' · FULL POWER · GENTLY PULL AT 43 KM/H')
-    : approach ? ' · 1.1 KM FINAL · GEAR DOWN' : isHeavy ? ' · HOLD X · PULL S AT 120 KM/H' : isU2 ? ' · FULL POWER · GENTLY PULL AT 145 KM/H' : ' — FULL THROTTLE, S TO ROTATE'), 3800);
+    : approach ? ' · 1.1 KM FINAL · GEAR DOWN' : isB52 ? ' · HOLD X · PULL S AT 185 KM/H' : isHeavy ? ' · HOLD X · PULL S AT 120 KM/H' : isU2 ? ' · FULL POWER · GENTLY PULL AT 145 KM/H' : ' — FULL THROTTLE, S TO ROTATE'), 3800);
 }
 input.onRunwaySpawn = () => runwayStart(isX15);
 input.onApproach = () => {if(isX15)runwayCycle=-1;runwayStart(true);};
@@ -676,7 +687,7 @@ const markReady = () => {
   input.clearActions();
   // Only the camera controls fade. Keep the primary flight keys in Simulator.
   setTimeout(()=>ui.classList.add('quiet'),8800);
-  if(!hud.clean)hud.msg(isX15?'X-15  ·  SPACE TO RELEASE  ·  L FOR FINAL':isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
+  if(!hud.clean)hud.msg(isB52?'B-52 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA':isX15?'X-15  ·  SPACE TO RELEASE  ·  L FOR FINAL':isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');
@@ -729,7 +740,7 @@ const draw = () => {
   const capture=camera.userData;
   const view=jump.active?jump.view:chase.view;
   capture.focus=jump.active?jump.focus:phys.pos;
-  capture.radius=jump.active?jump.radius:isHeli?3.7:phys.isHeavy||isU2?17:phys.isJet?9.8:6.5;
+  capture.radius=jump.active?jump.radius:isB52?32:isHeli?3.7:phys.isHeavy||isU2?17:phys.isJet?9.8:6.5;
   capture.helmet=view===3&&chase.director==='off'&&!chase.free;
   const inside=capture.helmet&&!jump.active&&!phys.crashed;
   // At 21 km the normal 50 cm near plane can quantize sea and bed
@@ -800,7 +811,7 @@ function collisionStep(dt,controls,wreck=false){
  // Ground obstacles are local. Traffic also occupies three high-altitude lanes.
  const currentHeight=aircraftSurface(phys.pos.x,phys.pos.z).h;
  const nearGround=Math.min(collisionPrevious.y-previousHeight,phys.pos.y-currentHeight)<170;
- const candidates=nearGround||(phys.pos.y>1290&&phys.pos.y<1640)?collisionWorld.near(collisionPrevious,phys.pos,isHeavy||isU2?19:12):[];
+ const candidates=nearGround||(phys.pos.y>1290&&phys.pos.y<1640)?collisionWorld.near(collisionPrevious,phys.pos,isB52?32:isHeavy||isU2?19:12):[];
  if(candidates.length)for(const c of probes){
   probeStart.fromArray(c).applyQuaternion(collisionRotation).add(collisionPrevious);
   probeEnd.fromArray(c).applyQuaternion(phys.quat).add(phys.pos);
@@ -812,7 +823,7 @@ function collisionStep(dt,controls,wreck=false){
    const reach=first.tree.bounds,top=reach.max.y;
    const brush=(top-first.point.y)/Math.max(1,top-reach.min.y);
    const side=probeStart.copy(first.point).sub(phys.pos).applyQuaternion(probeRotation.copy(phys.quat).invert()).x;
-   const outer=Math.abs(side)>(isHeavy||isU2?8:isJet&&!isX15&&!isHarrier?4.8:3.1);
+   const outer=Math.abs(side)>(isB52?14:isHeavy||isU2?8:isJet&&!isX15&&!isHarrier?4.8:3.1);
    if(!isHeli&&!isFlyer&&(brush<.22||outer&&brush<.49)){
     // Let the wing comb through a crown. Keep the integrated motion so a
     // glance cannot pin the aircraft against a disappearing collider.
@@ -839,7 +850,8 @@ function collisionStep(dt,controls,wreck=false){
   // The generated terrain has broad features. Probe a neighbourhood larger than
   // the aircraft and retain a 25m guard before doing the detailed swept checks.
   let ceiling=Math.max(previousHeight,currentHeight,0);
-  for(const dx of [-16,16])for(const dz of [-16,16])ceiling=Math.max(ceiling,surfaceAt(phys.pos.x+dx,phys.pos.z+dz).h);
+  const reach=isB52?30:16;
+  for(const dx of [-reach,reach])for(const dz of [-reach,reach])ceiling=Math.max(ceiling,surfaceAt(phys.pos.x+dx,phys.pos.z+dz).h);
   nearTerrain=Math.min(collisionPrevious.y,phys.pos.y)<ceiling+25;
  }
  if(!wreck&&!phys.crashed&&nearTerrain&&!phys.grounded){
@@ -919,7 +931,7 @@ function airDamage(){
   phys.speedStress=0;phys.speedFailures++;
   phys.damageCooldown=1.6;
   sound.debrisImpacts([{pos:phys.pos,type:'metal',mag:4,mass:16}],camera);
-  hud.msg('THRUST REDUCED · 50%',2900);
+  hud.msg('THRUST REDUCED · '+Math.round(100*phys.jetThrust)+'%',2900);
   return;
  }
  const label=wreckage.shedPart(plane,phys,speed);
@@ -985,7 +997,7 @@ function beginWreck() {
       phys.vel.add(slip);
       // Bound the lever of the remaining wing root as the outer panel folds.
       arm.clampLength(0,4.7).cross(slip.applyQuaternion(phys.quat.clone().invert()));
-      phys.angVel.addScaledVector(arm,isHeavy?.105:.23).clampLength(0,isHeavy?4.8:8);
+      phys.angVel.addScaledVector(arm,isB52?.06:isHeavy?.105:.23).clampLength(0,isHeavy?4.8:8);
     }
   }
   if(plane.wreckCore&&!jump.active)jump.occupant.release(hit,incoming,spin);
@@ -1213,7 +1225,10 @@ renderer.setAnimationLoop(() => {
   // the panel needs no per-frame tick: every control writes into the params object the
   // cloud pass already re-reads each frame
 
+  const warmWing=cloudsUp&&!readyFired&&readyFrames<3;
+  if(warmWing)jump.prime(readyFrames);
   draw();
+  if(warmWing&&readyFrames===2)jump.endPrime();
 
   if (cloudsUp && !readyFired) {
     const programs=renderer.info.programs.length;

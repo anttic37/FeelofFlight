@@ -4,7 +4,8 @@ import {makeJumper,HIP_HEIGHT} from './jumper.js';
 import {createOccupant} from './occupant.js';
 import {createCockpit} from './cockpit.js';
 import {makeExit} from './exit.js';
-import {Glide} from './glide.js';
+import {densityRatio} from './physics.js';
+import {Glide,CANOPY_LIMIT_PA} from './glide.js';
 import {CameraMotion,clearSight,lens,shots} from './flight-camera.js';
 import {SUN_DIR} from './atmosphere.js';
 import {strikeWater} from './water-disturbance.js';
@@ -99,7 +100,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   const upright=new T.Quaternion();
   const carrier=new T.Vector3(),swingVelocity=new T.Vector3();
   const spin=new T.Vector3(),strike=new T.Vector3(),surfaceNormal=new T.Vector3();
-  let queued=false;
+  let queued=false,spent=false;
   let cutAt=-1,cutPitch=0,cutRoll=0;
   const releasePose={};
   function poseState(){
@@ -166,7 +167,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   }
   const floor=()=>Math.max(0,surfaceAt(pos.x,pos.z).h);
   function reset(){
-    escape.reset();queued=false;cutAt=-1;wing.reset();
+    escape.reset();spent=queued=false;cutAt=-1;wing.reset();
     contact.visible=rig.visible=false;bar.hidden=true;state=end=display='';input.jumping=false;
     document.getElementById('ui').classList.remove('jumping');
     occupant.reset();
@@ -201,22 +202,26 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     input.resetFlight(0);
   }
   function deploy(){
-    if(!state||g.opening>=0||end)return;
+    if(!state||spent||g.opening>=0||end)return;
     if(!escape.clear){queued=true;return;}
     queued=false;
     g.open();state=cutAt<0?'OPENING':'OPENING RESERVE';
   }
   function cutaway(){
     if(!state||end||cutAt>=0||g.fill<.9)return;
-    wing.release(scene,pilot,carrier);
+    detach(false);
+  }
+  function detach(torn){
+    wing.release(scene,pilot,carrier,torn);
+    spent=cutAt>=0;
     cutAt=g.clock;cutPitch=g.lean;cutRoll=g.torso;
     const spin=g.turn,bank=g.bank;
     // The jumper keeps the full velocity at release, including pendulum
     // motion. There is no longer a suspension offset to differentiate.
     carrier.copy(vel);lastOffset.setScalar(0);swingVelocity.setScalar(0);
     g.reset(g.heading);g.clock=cutAt;g.spin=spin;g.fallBank=bank*.65;
-    state='FREEFALL';queued=false;
-    sound.cue('release');
+    state=torn?(spent?'RESERVE TORN':'MAIN TORN'):'FREEFALL';queued=false;
+    sound.cue(torn?'rip':'release');
   }
   function tumble(point,n){
     // Capture the last flying pose before any landing animation or velocity reset.
@@ -249,11 +254,22 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     if(cutAt<0&&g.opening<0&&(queued||height<65+Math.max(0,-carrier.y)*2.7))deploy();
     rel.copy(carrier).sub(wind);
     const before=g.deployTime,priorSlider=g.slider;
-    g.step(h,rel,input.rollSm,input.pitchSm,wind.x*Math.cos(g.heading)-wind.z*Math.sin(g.heading));
+    g.step(h,rel,input.rollSm,input.pitchSm,wind.x*Math.cos(g.heading)-wind.z*Math.sin(g.heading),densityRatio(pos.y));
     // Trigger once per threshold, even if a frame spans several substeps.
     if(before<.19&&g.deployTime>=.19)sound.cue('pilotChute');
     if(before<.65&&g.deployTime>=.65)sound.cue('silk',0,.45+.5*g.ram);
     if(priorSlider<.3&&g.slider>=.3)sound.cue('canopy',0,.42+.54*g.ram);
+    if(g.torn){
+      // Capture the streaming cloth before clearing the harness. Preserve
+      // the jumper's momentum, including any pre-existing swing.
+      rig.position.copy(pos);
+      escape.pose(rig,g,false);
+      wing.update(g,pilot,0,clothFloor,false,1,version,touchdown,wind);
+      carrier.copy(rel).add(wind);
+      vel.copy(carrier).add(swingVelocity);
+      detach(true);
+      rel.copy(carrier).sub(wind);
+    }
     const fill=g.fill;
     if(fill===1)state=cutAt<0?'UNDER CANOPY':'UNDER RESERVE';
     previous.copy(pos);
@@ -354,7 +370,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     sound.jumpSpeed=end?0:vel.distanceTo(wind);
     const text=end ? end+'   ·   R  RESTART    N  HANGAR'
       : state+'   ·   '+Math.round(Math.max(0,height))+' M AGL   ·   '+Math.abs(vel.y).toFixed(1)+' M/S '+(vel.y>0?'↑':'↓')+'   ·   '+
-        (g.opening<0?(cutAt>=0?'SPACE OPEN RESERVE':queued?'OPEN QUEUED':'SPACE OPEN'):
+        (g.opening<0?Math.round(g.airspeed*3.6)+' KM/H  ·  '+(spent?'NO CANOPY':(g.pressure>CANOPY_LIMIT_PA?'HIGH LOAD  ·  ':'')+(cutAt>=0?'SPACE OPEN RESERVE':queued?'OPEN QUEUED':'SPACE OPEN')):
           Math.round(g.airspeed*3.6)+' KM/H   ·   A/D TURN    W DIVE    S / SHIFT BRAKE'+(g.fill>=.9&&cutAt<0?'    Y CUT AWAY':''));
     const label=text+'\nV '+shots[view]+'   ·   K GROUND   ·   J CINEMA   ·   C '+chase.feelName+'   ·   / HELP';
     if(label!==display){bar.textContent=label;display=label;}
@@ -498,10 +514,31 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     const target=view===5?clamp(19+range*10,8,36):53+4*(1-hanging)+2.4*impulse*wide;
     lens(camera,view===5||camera.fov<38?target:damp(camera.fov,target,5,dt));
   }
-  return {exit,deploy,cutaway,reset,update,occupant,pos,vel,orbit,zoom,recenter,frame,get active(){return !!state;},
+  // Exercise the real render passes during loading, including the lines
+  // composited after clouds. Keep the pilot in the cockpit throughout.
+  const preflight=[];
+  function prime(frame){
+    if(!frame)rig.traverse(o=>{
+      if(!o.isMesh)return;
+      preflight.push([o,o.frustumCulled]);
+      o.frustumCulled=false;
+    });
+    const full=frame>0;
+    rig.visible=true;
+    rig.position.set(0,-2,-11).applyQuaternion(camera.quaternion).add(camera.position);
+    Object.assign(g,{clock:full?3+frame/24:1,lines:1,extraction:1,unfurl:full?1:.7,
+      slider:full?1:.1,fill:full?1:.12,bank:.6,airspeed:22});
+    wing.update(g,pilot,0,clothFloor,false,1,version,touchdown,wind);
+  }
+  function endPrime(){
+    for(const [mesh,cull] of preflight)mesh.frustumCulled=cull;
+    preflight.length=0;
+    rig.visible=false;wing.reset();g.reset();
+  }
+  return {prime,endPrime,exit,deploy,cutaway,reset,update,occupant,pos,vel,orbit,zoom,recenter,frame,get active(){return !!state;},
     setView,get view(){return view;},get focus(){return aim;},
     get radius(){return 1.4+5.4*Math.max(g.lines,g.fill);},
-    stats:()=>({state,end,height,span,queued,cut:cutAt>=0,seat:escape.seatAttached,exitPhase:state?escape.phase:'',fallBank:g.fallBank,spin:g.spin,
+    stats:()=>({state,end,height,spent,pressure:g.pressure,span,queued,cut:cutAt>=0,seat:escape.seatAttached,exitPhase:state?escape.phase:'',fallBank:g.fallBank,spin:g.spin,
       swingRate:g.swingRate,sideG:g.sideG,swingSpeed:swingVelocity.length(),fill:g.fill,turn:g.turn,bank:g.bank,speed:g.speed,swing:g.swing,torso:g.torso,pitch:g.pitch,
       pitchRate:g.pitchRate,stroke:g.stroke,airspeed:g.airspeed,front:g.front,foilPitch:g.foilPitch,sink:g.sink,heading:g.heading,landingSpeed,range,yaw,tilt,
       left:g.left,right:g.right,slider:g.slider,lines:g.lines,flare:g.flare})};

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {buildCarrier} from './b52.js';
 import {assembly,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
 import {openDeck} from './cockpit.js';
 
@@ -216,113 +217,8 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
 
 // Isolate the carrier and the exhaust from aircraft collision and fracture.
 export function mission(scene,plane){
-  const group=new T.Group();
-  const {part,mesh,box,loft,foil,tube,rod,sphere,finish}=assembly({group});
-  const airframe=part(group,'NB-52 launch aircraft');
-const skinAlloy=skin();
-  const aluminium=paint(0xbdc3c6,.49,.43,skinAlloy),grey=paint(0x858d95,.45,.48,skinAlloy);
-  const dark=paint(0x141920,.33,.41),orange=paint(0xed501f,.21,.4),yellow=paint(0xffbd25);
-  const lip=paint(0xd0d5d9,.74,.29),soot=paint(0x4b4c52,.63,.39);
-  const glass=paint(0x152a3a,.54,.11);
-  loft(airframe,aluminium,[[-24,.04,.05],[-23,.927,1.14],[-21.45,1.53,1.62],[-19.26,1.74,2.05],
-    [-15,1.82,2.25],[-8,1.82,2.25],[3,1.82,2.25],[11,1.62,1.99,.23],[18,.976,1.23,.86],[24,.061,.14,1.42]],36);
-  loft(airframe,dark,[[-24.12,.03,.05],[-23.82,.464,.564],[-23,.94,1.16],[-22.4,1.25,1.37]]);
-  loft(airframe,grey,[[-21.75,.12,.19,1.24],[-20.3,1.18,.54,1.54],[-19,1.45,.78,1.9],
-    [-17.2,1.45,.72,2.01],[-16,1.29,.55,2],[-13,.05,.05,2]]);
-  loft(airframe,glass,[[-20.98,.46,.226,1.78],[-19.63,1.346,.483,2.015],
-    [-18.57,1.464,.43,2.084],[-17.63,1.48,.38,2.095]]);
-  loft(airframe,aluminium,[[-19.77,.57,.07,2.455],[-19.21,1.13,.185,2.49],
-    [-17.6,1.22,.171,2.55],[-16,.84,.13,2.414]]);
-  rod(airframe,grey,[0,1.64,-21.5],[0,2.54,-19.6],.064);
-  // Keel fairings and camera stations on the former bomber.
-  loft(airframe,grey,[[-14,.14,.08,-2.14],[-11,.8,.24,-2.14],[-6,.78,.26,-2.14],
-    [1,.75,.22,-2.12],[6,.72,.24,-1.92],[9,.04,.034,-1.78]]);
-  for(const z of [-12.5,-8.2,3.8,11])rod(airframe,dark,[0,2.16,z],[0,2.68,z+.26],.039);
-  foil(airframe,aluminium,1,[[1,0,10,20,.46],[4.4,0,13.07,21.13,.4],[9.9,0,18.3,22.17,.17]]).rotation.z=Math.PI/2;
-  foil(airframe,grey,1,[[2,0,20.05,21.15,.122],[9.82,0,22.03,22.88,.063]]).rotation.z=Math.PI/2;
-  foil(airframe,orange,1,[[9.1,0,17.55,22.7,.222],[9.96,0,18.29,22.91,.199]]).rotation.z=Math.PI/2;
-  const star=insignia(),label=lettering('U.S. AIR FORCE','#232632'),tail=lettering('0008','#15191d');
-  const code=lettering('USAF','#212630');
-  const flags=decal(g=>{
-    g.fillStyle='#ffbb16';g.fillRect(0,66,512,330);
-    g.fillStyle='#27272b';g.font='bold italic 175px Arial';g.fillText('NASA',256,237,450);
-  });
-  const marks=decal(g=>{
-    g.fillStyle='#252a31';
-    for(let i=0;i<55;i++){
-      const x=12+i%11*45,y=62+Math.floor(i/11)*94;
-      g.fillRect(x,y,34,10);g.fillRect(x+14,y-15,9,40);g.fillRect(x,y-8,6,26);
-    }
-  });
-  for(const s of [-1,1]){
-    const side=(m,x,y,z,w,h)=>mesh(airframe,new T.PlaneGeometry(w,h),m,s*x,y,z).rotateY(s*Math.PI/2);
-    // Inboard Fowler flap interrupted on the right for the X-15 dorsal wedge.
-    const rib=x=>[x,1.36-.04*x,-8.85+.75*x,2.42+.32*x,.79-.032*x];
-    foil(airframe,aluminium,s,[rib(1),rib(4.44),rib(5.84),rib(10),
-      [18,.31,4.36,9.43,.322],[26,-.46,10.22,13.33,.16],[28.2,-.68,11.93,14.4,.124]]);
-    const flap=x=>[x,1.34-.04*x,2.36+.32*x,4.06+.302*x,.163-.005*x];
-    for(const [a,b] of [[1.75,4.44],[4.44,5.84],[5.84,9.96],[10,14],[14.04,17.74]]){
-      if(s>0&&a===4.44)continue;
-      foil(airframe,grey,s,[flap(a),flap(b)]);
-      rod(airframe,soot,[s*a,flap(a)[1]-.12,flap(a)[2]-.1],[s*a,flap(a)[1]-.12,flap(a)[3]],.035);
-    }
-    foil(airframe,orange,s,[[26,-.46,10.19,13.36,.18],[28.22,-.68,11.91,14.42,.139]]);
-    foil(airframe,grey,s,[[.36,1.36,12,19,.35],[9.7,2.27,18.3,21,.109]]);
-    foil(airframe,orange,s,[[8.56,2.16,17.51,20.8,.167],[9.71,2.273,18.28,21,.125]]);
-    for(const z of [-19.68,-19.03,-18.34,-17.65]){
-      const x=z<-19.2?1.26:1.438;
-      rod(airframe,aluminium,[s*x,1.72,z-.15],[s*(x-.15),2.454,z],.05);
-    }
-    for(const z of [-16.95,-16.39,-12.1])sphere(airframe,glass,s*1.698,.85,z,.068,.216,.19);
-    rod(airframe,lip,[s*1.32,-.35,-21.96],[s*1.39,-.35,-23.32],.028);
-    side(star,1.83,.08,-9.6,3.35,3.35);
-    side(label,1.835,.28,-15,5.52,2.51);
-    side(marks,1.819,-.518,-16.19,2.04,.91);
-    side(tail,.39,6.42,18.62,2.79,2.25);
-    side(flags,.299,8.29,19.65,2.55,1.73);
-    mesh(airframe,new T.PlaneGeometry(4.45,3.2),s<0?star:code,s*19.73,.491,7.56)
-      .rotation.set(-Math.PI/2,0,-s*.54);
-    for(const x of [10.55,18.5]){
-      const z=x*.72-10.4,y=1.5-x*.094,cy=y-2.37;
-      // Swept pylons, paired J57 nacelles, inlet lips, guide vanes and tailpipes.
-      const support=foil(airframe,grey,1,[[0,0,-1.07,2.92,.183],[1.6,0,.7,4.6,.176],[2.66,0,2.16,5.33,.14]]);
-      support.rotation.z=Math.PI/2;support.position.set(s*x,cy,z);
-      box(airframe,soot,s*x,cy,z+.46,.41,.72,3.94);
-      for(const d of [-1,1]){
-        const at=s*x+d*.805;
-        const pod=(m,rows)=>loft(airframe,m,rows,22).position.set(at,cy,z);
-        pod(aluminium,[[-2,.694,.69],[-1.82,.762,.76],[-.44,.817,.826],[1.63,.774,.76],[2.34,.66,.65],[2.82,.576,.559]]);
-        pod(lip,[[-1.72,.594,.596],[-2.033,.605,.617],[-2.067,.66,.67],[-1.94,.732,.737],[-1.75,.766,.769]]);
-        pod(soot,[[2.56,.635,.613],[2.86,.573,.57],[3.23,.483,.477],[3.23,.451,.445],[2.66,.416,.412]]);
-        pod(dark,[[-1.3,.807,.804],[-1.244,.81,.805],[ -1.244,.79,.78]]);
-        for(const [dz,r] of [[-1.742,.61],[2.754,.452]])tube(airframe,dark,r,z+dz,.032,cy).position.x=at;
-        for(let i=0;i<16;i++){
-          const a=Math.PI*i/8;
-          box(airframe,soot,at+.39*Math.cos(a),cy+.39*Math.sin(a),z-1.785,.416,.038,.051).rotation.z=a+.23;
-        }
-        sphere(airframe,lip,at,cy,z-1.83,.185,.185,.226);
-        sphere(airframe,soot,at,cy,z+2.852,.188,.188,.296);
-        rod(airframe,grey,[at,cy-.813,z-.38],[at,cy-.73,z+1.61],.07);
-      }
-    }
-  }
-  const rack=foil(airframe,yellow,1,[[0,0,-2.26,1.63,.396],[1.01,0,-2.72,1.96,.513],[2.36,0,-3.39,2.23,.622]]);
-  rack.position.set(5.14,-1.03,-.74);rack.rotation.z=Math.PI/2;
-  for(const z of [-2.49,.56]){
-    box(airframe,soot,5.14,-1.01,z,.97,.18,.38);
-    for(const s of [-1,1]){
-      rod(airframe,dark,[5.14+s*.2,-1,z],[5.14+s*.42,-1.26,z],.067);
-      box(airframe,lip,5.14+s*.428,-1.249,z,.14,.084,.313);
-    }
-  }
-  for(const s of [-1,1]){
-    for(let j=0;j<5;j++)box(airframe,dark,5.14+s*.493,.06,-1.16+j*.156,.036,.34,.072);
-    rod(airframe,soot,[5.14+s*.37,-.91,-2.46],[5.14+s*.54,.64,-2.88],.055);
-  }
-
-
-  finish();
-  airframe.traverse(o=>{o.castShadow=false;});
+  const {group}=buildCarrier();
+  group.traverse(o=>{o.castShadow=false;});
   scene.add(group);
 
 // A camera-facing section through the jet integrates the bright core and

@@ -22,6 +22,15 @@ function updateU2AirData(p,sigma=densityRatio(p.pos.y)){
   p.mach=p.airspeed/Math.sqrt(401.87*temperature);
   p.equivalentSpeed=p.airspeed*Math.sqrt(sigma);
 }
+// Light game load for the short island strips. Moments use the same
+// reference dynamic pressure as the rest of the fixed-wing fleet.
+export function configureB52(p){
+  Object.assign(p,{isJet:true,isB52:true,mass:109000,wingArea:372,clSlope:5.25,clBias:.21,
+    stallAoA:.244,cd0:.018,inducedK:.049,maxThrust:446000,trim:.073,
+    rollDamp:38200,ailPower:13400,pitchStab:56000,pitchDamp:46200,elevPower:16800,
+    yawDamp:54600,yawStab:57000,rudPower:9900,stallBreak:91500});
+  p.inertia.set(41200,68300,49800);
+}
 export function configureU2(p){
   Object.assign(p,{isJet:true,isU2:true,mass:9400,wingArea:93,clSlope:5.45,clBias:.105,
     stallAoA:.235,cd0:.0155,inducedK:.035,maxThrust:76000,trim:.078,
@@ -358,7 +367,7 @@ export class FlightModel {
     if(!this.engineHealth)this.overdrive=0;
   }
   cruisePitch(speed,y=this.pos.y){
-    if(this.isU2)speed*=Math.sqrt(densityRatio(y));
+    if(this.isU2||this.isB52)speed*=Math.sqrt(densityRatio(y));
     return (this.mass*G/(.5*RHO*speed*speed*this.wingArea)-(this.clBias||0))/this.clSlope;
   }
 
@@ -565,9 +574,11 @@ export class FlightModel {
     const ft = this.flapTransit * (s.wingPort*s.flapPort + s.wingStarboard*s.flapStarboard) / Math.max(1,s.wingPort+s.wingStarboard);
 
     // throttle spool lag
-    this.throttle += (controls.throttle - this.throttle) * Math.min(1, dt * 1.4);
+    this.throttle += (controls.throttle - this.throttle) * Math.min(1, dt * (this.isB52?.64:1.4));
 
-    this.updateBoost(dt,controls.overdrive);
+    // Limit ground runs to the first boost detent. A long takeoff roll
+    // should not destroy the engines before the pilot reaches rotation.
+    this.updateBoost(dt,this.isB52&&this.grounded?Math.min(.5,controls.overdrive||0):controls.overdrive);
 
     const agl = this.altitude;
 
@@ -585,13 +596,13 @@ export class FlightModel {
     const aero = airSpeed > 4 && (!this.grounded || -vBody.z > 2);
     this.aoa = aero ? Math.atan2(-vBody.y, -vBody.z) : 0;
     const beta = aero ? Math.atan2(vBody.x, Math.max(1, -vBody.z)) : 0;
-    const sigma=this.isU2?densityRatio(this.pos.y):1;
+    const sigma=this.isU2||this.isB52?densityRatio(this.pos.y):1;
     const q = 0.5 * RHO * airSpeed * airSpeed * sigma;
     if(this.isU2)updateU2AirData(this,sigma);
 
     // ground effect: within a wingspan of the surface, induced drag fades to 45%
     // and lift firms up +8% — floaty flare
-    const gh = clamp(1 - agl / (this.isU2 ? 32 : this.isHeavy ? 31.65 : WINGSPAN), 0, 1);
+    const gh = clamp(1 - agl / (this.isB52 ? 56.4 : this.isU2 ? 32 : this.isHeavy ? 31.65 : WINGSPAN), 0, 1);
     const ge = gh * gh * (3 - 2 * gh); // 1 at the surface -> 0 by one wingspan up
 
     // lift coefficient with flaps and stall break (flaps lower the stall AoA)
@@ -600,7 +611,7 @@ export class FlightModel {
     const clMax = this.clSlope * stallEff;
     this.stalled = wings > 0 && aero && Math.abs(this.aoa) > stallEff && airSpeed > 8;
     // Distinct drag rise at high speeds without a hard velocity cap.
-    const fast = this.isU2 ? clamp((this.mach-.718)/.054,0,3) : clamp((airSpeed - (this.isJet ? 161 : 166))/30,0,1.8);
+    const fast = this.isU2 ? clamp((this.mach-.718)/.054,0,3) : clamp((airSpeed - (this.isB52 ? 224 : this.isJet ? 161 : 166))/30,0,1.8);
     let cd = this.cd0 + (this.isJet&&!this.isU2 ? .003 : 0) + fast*fast*(this.isJet ? .0068 : .0037)
            + this.inducedK * cl * cl * (1 - 0.55 * ge)
            + (0.035 + 0.06 * ft) * ft; // flap drag
@@ -613,7 +624,7 @@ export class FlightModel {
     cd += 0.022 * this.gearTransit; // gear hanging in the wind
 
     // flap blowback buffet past 62 m/s (shake flag only — no auto-retract)
-    this.flapBuffet = ft > 0.05 ? clamp(((this.isU2?this.equivalentSpeed:airSpeed) - 62) / 8, 0, 1) * ft : 0;
+    this.flapBuffet = ft > 0.05 ? clamp(((this.isU2?this.equivalentSpeed:airSpeed) - (this.isB52?105:62)) / 8, 0, 1) * ft : 0;
     speedLoad(this,dt);
 
     // PRE-STALL MARGIN: how far into the last ~4 deg before the break we are,
@@ -637,9 +648,9 @@ export class FlightModel {
     const force = t.force.set(0, -G * this.mass, 0);
 
     const fwd = t.v2.set(0, 0, -1).applyQuaternion(this.quat);
-    const propEff = this.isU2 ? sigma**.85*(1-.45*clamp((sigma-.12)/.65,0,1)*clamp((airSpeed-45)/65,0,1)) : this.isFlyer ? Math.min(1,8950*.77/(this.maxThrust*Math.max(1,airSpeed))) : this.isJet ? .92 : Math.max(.38, 1 - airSpeed / 586);
-    // Higher static thrust on the four-prop model for the island's short strips.
-    const staticBoost=this.isHeavy ? 1+.57*clamp((72-airSpeed)/36,0,1) : 1;
+    const propEff = this.isB52 ? .94*sigma**.78 : this.isU2 ? sigma**.85*(1-.45*clamp((sigma-.12)/.65,0,1)*clamp((airSpeed-45)/65,0,1)) : this.isFlyer ? Math.min(1,8950*.77/(this.maxThrust*Math.max(1,airSpeed))) : this.isJet ? .92 : Math.max(.38, 1 - airSpeed / 586);
+    // Extra low-speed thrust for the bombers on the short island strips.
+    const staticBoost=this.isB52 ? 1+.43*clamp((89-airSpeed)/41,0,1) : this.isHeavy ? 1+.57*clamp((72-airSpeed)/36,0,1) : 1;
     const powerFraction=this.isJet?Math.min(s.propeller,this.jetThrust):s.propeller;
     force.addScaledVector(fwd, this.maxThrust * staticBoost * this.enginePower * propEff * powerFraction);
 
@@ -745,7 +756,7 @@ export class FlightModel {
       w.y = -controls.yaw * steerRate;
 
       // wind weathervane: nothing parked, mild while rolling (same sign as -beta*yawStab)
-      this._gYaw -= beta * (this.isHeavy ? .008 : .09) * clamp((speed - 2) / 18, 0, 1) * dt;
+      this._gYaw -= beta * (this.isHeavy||this.isB52 ? .008 : .09) * clamp((speed - 2) / 18, 0, 1) * dt;
       // prop P-factor: gentle nose-left bias on the power, only once rolling
       if (!this.isJet&&!this.isHeavy&&!this.isFlyer) this._gYaw += (480 * this.enginePower * Math.max(0, 1 - airSpeed / 45) / this.inertia.y)
                   * Math.min(1, speed / 6) * dt;
@@ -764,7 +775,7 @@ export class FlightModel {
       const slow = Math.max(0, 1 - (this.isFlyer ? airSpeed/12 : speed/18));
       this._gPitch += (this.stancePitch - this._gPitch) * Math.min(1, dt * 4 * slow);
       if (this._gPitch < -0.06) { this._gPitch = -0.06; if (w.x < 0) w.x = 0; } // prop guard
-      const pitchLimit=this.isU2?.162:this.isHeavy ? this.stancePitch : .32;
+      const pitchLimit=this.isB52?.135:this.isU2?.162:this.isHeavy ? this.stancePitch : .32;
       if (this._gPitch > pitchLimit) { this._gPitch = pitchLimit; if (w.x > 0) w.x = 0; }   // tail strike guard
       // yaw-then-pitch: default XYZ order would corrupt pitch into roll on
       // runways whose heading isn't 0
@@ -791,12 +802,14 @@ export class FlightModel {
     const incidence=this.isU2?clamp((trimCL-this.clBias)/this.clSlope
       +.09*clamp((78-this.equivalentSpeed)/38,0,1)*clamp((sigma-.1)/.42,0,1)
       -.00024*this.vel.y,-.03,.168):0;
-    const pitchIn = this.isU2 ? controls.pitch*.48*Math.sqrt(trimFactor)+incidence*this.pitchStab/this.elevPower :
+    const pitchIn = this.isB52 ? controls.pitch*.73+
+      clamp((this.mass*G/(this.wingArea*Math.max(2600,q))-.55*ft-this.clBias)/this.clSlope-.0012*this.vel.y,-.045,.14)*this.pitchStab/this.elevPower :
+      this.isU2 ? controls.pitch*.48*Math.sqrt(trimFactor)+incidence*this.pitchStab/this.elevPower :
       controls.pitch * (this.isFlyer ? .32:1) * Math.pow(trimFactor,.40) + this.trim * trimFactor;
     tq.x = pitchIn * this.elevPower * qn * elevator
          - this.aoa * this.pitchStab * qnS * tail
          - w.x * this.pitchDamp * qnD * (.15+.85*tail)
-         - (this.isHeavy ? 690 : 900) * ft * qn; // flap trim
+         - (this.isB52?0:this.isHeavy ? 690 : 900) * ft * qn; // flap trim
     tq.y = -steer * this.rudPower * qn * rudder
          - beta * this.yawStab * qn * (.1+.9*s.fin) * (.7+.3*s.rudder)
          - w.y * this.yawDamp * qnD * (.2+.8*s.fin)
@@ -852,7 +865,7 @@ export class FlightModel {
     // turbulence: slow noise nudging pitch/roll, a little yaw — orographic factor
     // makes the air bumpier near the terrain (kept below elevator authority on final)
     const oh = clamp((120 - agl) / 105, 0, 1);
-    const turb = (0.4 + Math.min(1.2, q / 3000)) * (1 + this.oroBoost * (oh * oh * (3 - 2 * oh))) * Math.sqrt(trimFactor)*(this.isU2 ? .18 : this.isFlyer ? .38 : this.isHeavy ? .43 : 1);
+    const turb = (0.4 + Math.min(1.2, q / 3000)) * (1 + this.oroBoost * (oh * oh * (3 - 2 * oh))) * Math.sqrt(trimFactor)*(this.isU2 ? .18 : this.isFlyer ? .38 : this.isB52 ? .23 : this.isHeavy ? .43 : 1);
     tq.x += fbm1(this.time * 0.55, 1) * 1500 * turb * Math.sqrt(trimFactor);
     tq.z += fbm1(this.time * 0.62, 2) * 2300 * turb;
     tq.y += fbm1(this.time * 0.4, 3) * 500 * turb;
@@ -890,8 +903,8 @@ export class FlightModel {
       else if (this.gearTransit <= 0.9) this.crashed = 'belly landing';
       else if (!s.wingPort || !s.wingStarboard) this.crashed = 'missing main gear';
       else if (sink >= (this.isFlyer?2.45:6)) this.crashed = 'came in too hard';
-      else if (1-2*(this.quat.x*this.quat.x+this.quat.z*this.quat.z) <= 0 || Math.abs(bankG) >= (this.isU2?.097:0.25)) this.crashed = 'wingtip caught the ground';
-      else if (speed >= 75) this.crashed = 'too fast';
+      else if (1-2*(this.quat.x*this.quat.x+this.quat.z*this.quat.z) <= 0 || Math.abs(bankG) >= (this.isB52?.088:this.isU2?.097:0.25)) this.crashed = 'wingtip caught the ground';
+      else if (speed >= (this.isB52?94:75)) this.crashed = 'too fast';
       else if (pitchG < -0.08 || pitchG > 0.35) this.crashed = 'nosed over';
       else {
         this.grounded = true;

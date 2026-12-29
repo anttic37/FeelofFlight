@@ -3,11 +3,14 @@
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 function smooth(x){x=clamp(x,0,1);return x*x*(3-2*x);}
 const G=9.81;
+export const CANOPY_LIMIT_PA=5200;
 export class Glide {
   constructor(){this.reset(0);}
   reset(heading=0){
     this.heading=heading;
     this.opening=-1;
+    this.torn=false;
+    this.pressure=0;
     this.deployTime=this.stretch=this.bloom=this.shock=this.twist=0;
     this.ram=this.sliderRate=this.snivel=0;
     this.fill=this.lines=this.bank=this.rollRate=this.turn=this.brake=this.dive=0;
@@ -25,25 +28,28 @@ export class Glide {
     this.seated=this.tipOut=this.hatch=0;
   }
   open(){this.opening=0;}
-  step(dt,v,stick,pitch,crossWind=0){
+  step(dt,v,stick,pitch,crossWind=0,density=1){
     this.clock+=dt;
     const ease=k=>1-Math.exp(-dt*k);
     const horizontal=Math.hypot(v.x,v.z),speed=Math.hypot(horizontal,v.y);
+    // Dynamic pressure in Pa. Gameplay strength of the packed sport canopy.
+    const eas=speed*Math.sqrt(density);
+    this.pressure=.6125*eas*eas;
     if(this.opening>=0){
       this.opening+=dt;
       // Faster airflow extracts the bag sooner. Limit the effect for slow
       // aircraft and let the last cells finish even after deceleration.
-      const a=this.deployTime=Math.min(3.4,this.deployTime+dt*clamp(.83+.004*speed,.9,1.14));
+      const a=this.deployTime=Math.min(3.4,this.deployTime+dt*clamp(.83+.004*eas,.9,1.14)*smooth(eas/7));
       this.extraction=smooth((a-.08)/.27);
       this.lines=smooth((a-.24)/.42);
       this.unfurl=smooth((a-.62)/.46);
       // First load the harness. Hold the gathered tips close while air
       // enters the middle cells, then let the slider run down the lines.
-      if(a<.68)this.ram=clamp(speed/52,.34,1.28);
+      if(a<.68)this.ram=clamp(eas/52,.34,1.28);
       // A loaded centre cell spreads the lines against the slider.
       // Let the slider accelerate out of the reefed phase, then slow it
       // at the stops. The outer chambers cannot fill ahead of the lines.
-      const inlet=this.unfurl*clamp(.24+speed/48,.32,1.28);
+      const inlet=this.unfurl*clamp(.24+eas/48,.32,1.28);
       this.snivel=clamp(this.snivel+dt*inlet*(1.9-this.snivel),0,1);
       const release=smooth((this.snivel-.57)/.38)*smooth((a-1.08)/.42);
       const drive=Math.max(release,smooth((a-1.55)/.49));
@@ -59,6 +65,9 @@ export class Glide {
       this.catch=this.shock+.34*this.unfurl*(1-this.slider);
       const aft=clamp(Math.atan2(horizontal,Math.max(1,-v.y)),0,1.29);
       this.sweep=aft*(1-smooth((a-.68)/1.8));
+      // Test the first exposed fabric against the flow before drag can
+      // arrest the fall. A thin atmosphere can delay loading until descent.
+      this.torn=this.unfurl>.62&&this.pressure>CANOPY_LIMIT_PA;
       this.twist=(.13*Math.sin(5.3*this.clock)+.082*this.gust)*this.unfurl*(1-this.slider);
     }
     const f=this.fill,prev=Math.min(this.left,this.right);
@@ -132,7 +141,7 @@ export class Glide {
     const surge=clamp(-this.pitch-.18,0,1)*loaded;
     const incidence=clamp(1+.85*b-.44*b*b*b-.74*d-.17*surge+.68*this.flare
       -(.84-.57*d)*(sinPath+.348)-.19*bankLoad,.16,2.1);
-    const lift=f*f*Math.min(13.5+3.1*this.flare, .057*speed*speed*incidence);
+    const lift=f*f*Math.min(13.5+3.1*this.flare, .057*eas*eas*incidence);
     const dragRate=(.00355+.002*this.brake-.00042*this.track)*(1-f)+f*(.021+.014*b+.024*b*b-.005*d
       +.003*Math.abs(diff)+.002*bankLoad);
     // The pilot chute pulls the bag, then line stretch and the larger
@@ -140,11 +149,11 @@ export class Glide {
     const catchAir=(.00046*this.extraction+.0032*this.stretch+
       (.003+.004*Math.max(0,-sinPath))*this.unfurl)*(1-f)+.017*this.bloom+
       .033*f*smooth((-v.y-6)/15)*smooth((speed-9)/10)*(1-smooth((this.deployTime-2.7)/.7));
-    const drag=Math.min(37+10*this.slider+12*this.shock,(dragRate+catchAir)*speed*speed);
+    const drag=Math.min(37+10*this.slider+12*this.shock,(dragRate+catchAir)*eas*eas);
     const verticalLift=lift*Math.cos(this.bank);
     const lateral=lift*(Math.sin(this.bank)+.12*yaw);
     const axial=-drag*cosPath-verticalLift*sinPath;
-    const tracking=free*(1.85+5.4*this.track-1.4*this.brake);
+    const tracking=free*Math.min(1,this.pressure/220)*(1.85+5.4*this.track-1.4*this.brake);
     const cross=free*Math.sin(this.fallBank)*Math.min(10,drag*.93);
     const ax=hx*axial-hz*lateral+forwardX*tracking-forwardZ*cross;
     const az=hz*axial+hx*lateral+forwardZ*tracking+forwardX*cross;

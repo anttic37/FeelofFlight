@@ -220,7 +220,7 @@ export class Gauges {
     this.heli=document.documentElement.dataset.plane==='xe285';
     this.harrier=document.documentElement.dataset.plane==='harrier';
     this.x15=document.documentElement.dataset.plane==='x15';
-    this.vMax=this.x15?1440:this.harrier?1250:this.heli?180:this.flyer?90:this.u2?675:V_MAX;
+    this.vMax=document.documentElement.dataset.plane==='b52'?1200:this.x15?1440:this.harrier?1250:this.heli?180:this.flyer?90:this.u2?675:V_MAX;
     this.dialMax=this.x15||this.harrier?100:this.heli?8:this.flyer?12:RPM_MAX/100;
     this.W = CELL * N;
     canvas.width = Math.round(this.W * SCALE * DPR); canvas.height = Math.round(HGT * SCALE * DPR);

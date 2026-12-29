@@ -14,12 +14,12 @@ function fly(id){
   if(!secondary.hidden)secondary.innerHTML='<kbd>Shift</kbd> Secondary · '+assist;
   document.getElementById('exit-key').innerHTML='<kbd>Y</kbd> '+exit;
   const special=document.getElementById('special-key');
-  special.hidden=id!=='b17'&&id!=='harrier';
-  if(id==='b17')special.innerHTML='<kbd>O</kbd> Drop camera';
+  special.hidden=id!=='b17'&&id!=='b52'&&id!=='harrier';
+  if(id==='b17'||id==='b52')special.innerHTML='<kbd>O</kbd> Drop camera';
   if(id==='harrier')special.innerHTML='<kbd>,</kbd><kbd>.</kbd> Nozzles';
   if(id==='x15'){
     special.hidden=false;
-    special.innerHTML='<kbd>U</kbd> Auto coast 1/4/12×';
+    special.innerHTML='<kbd>X</kbd><kbd>Z</kbd> Thrust 40–100%  ·  <kbd>U</kbd> Auto coast 1/4/12×';
     for(const key of document.querySelectorAll('#help kbd')){
       if(key.textContent==='T')key.parentElement.lastChild.textContent=' Next final';
       if(key.textContent==='L')key.parentElement.lastChild.textContent=' Main final';
@@ -55,7 +55,8 @@ const fleet=[
   ['u2','Lockheed U-2S','Dragon Lady  ·  70,000 ft'],
   ['xe285','Mosquito XE285','Helicopter  ·  Single seat'],
   ['harrier','AV-8B Harrier II','Jump jet  ·  Vertical takeoff'],
-  ['x15','North American X-15','Rocket  ·  Space to release']
+  ['x15','North American X-15','Rocket  ·  Space to release'],
+  ['b52','B-52 Stratofortress','Eight jets  ·  Space to drop']
 ];
 if(fleet.some(([id])=>id===aircraft))fly(aircraft);
 else{
@@ -71,7 +72,7 @@ else{
     #hangar header{display:flex;align-items:center;gap:14px;color:#ffcf77;letter-spacing:4px}
     #hangar header:after{content:'';flex:1;height:1px;background:#a2c6e441}
     #hangar h1{font-size:clamp(28px,4.2vw,52px);font-weight:550;letter-spacing:-.043em;margin:19px 0 30px}
-    #hangar .fleet{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(12px,1.6vw,24px)}
+    #hangar .fleet{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(12px,1.6vw,24px)}
     #hangar button{cursor:pointer;position:relative;text-align:left;overflow:hidden;padding:0;
       color:inherit;border:1px solid #aac8dc4f;border-radius:16px;background:#112235;transition:.24s}
     #hangar .art{position:relative;display:block;background:radial-gradient(ellipse at 60% 48%,#7295aa,#34566e 70%,#254158);
@@ -94,19 +95,31 @@ else{
     @media(max-width:600px){#hangar .fleet{grid-template-columns:1fr;gap:12px}#hangar section{max-width:440px;padding:20px 0}
       #hangar .meta{padding:10px 5%}#hangar h1{margin:12px 0 16px}#hangar :is(img,canvas){max-height:12vh}#hangar footer{margin-top:14px}
       #hangar strong{font-size:20px}#hangar small{margin-top:4px}#hangar .go{display:block}}
+    @media(min-width:821px){
+      #hangar section{width:min(94%,122vh,1280px);padding:1.6vh 0}
+      #hangar .fleet{gap:1.45vh}
+      #hangar .art{height:clamp(99px,16.9vh,218px)}
+      #hangar :is(canvas,img){height:100%;object-fit:contain}
+      #hangar .meta{padding:1.1vh 5%}
+      #hangar h1{font-size:clamp(26px,4.1vh,52px);margin:1vh 0 2vh}
+      #hangar strong{font-size:clamp(16px,2.1vh,23px)}
+      #hangar small{margin-top:3px;font-size:clamp(10px,1.3vh,12px);letter-spacing:1px}
+      #hangar footer{margin-top:1.8vh}
+    }
     @media(prefers-reduced-motion:reduce){#hangar img,#hangar button{transition:none}}
     </style>
     <section>
       <header><svg width="51" height="22" viewBox="0 0 51 22" fill="currentColor" aria-hidden="true"><path d="M0 4h18l7.5 9L33 4h18L30 15l-4.5 6-4.5-6ZM22 4l3.5-4L29 4l-3.5 4Z"/></svg>FEEL OF FLIGHT</header>
       <h1>Choose your aircraft</h1>
       <div class="fleet">${fleet.map(([id,name,desc],i)=>`<button data-plane="${id}" type="button" aria-keyshortcuts="${i+1}">
-        <span class="art">${(id==="x15"||id==="xe285"||id==="harrier") ? '<canvas width="690" height="390" aria-hidden="true"></canvas>' : `<img src="./assets/hangar-${id}.${id==="u2"?"png":"webp"}" alt="">`}<kbd>${i+1}</kbd></span>
+        <span class="art">${(id==="b52"||id==="x15"||id==="xe285"||id==="harrier") ? '<canvas width="690" height="390" aria-hidden="true"></canvas>' : `<img src="./assets/hangar-${id}.${id==="u2"?"png":"webp"}" alt="">`}<kbd>${i+1}</kbd></span>
         <span class="meta"><strong>${name}</strong><small>${desc.toUpperCase()}</small><span class="go" aria-hidden="true">→</span></span>
       </button>`).join('')}</div>
       <footer>Space primary  ·  Shift brake / hover  ·  Y exit aircraft  ·  Space open parachute  ·  N hangar</footer>
     </section>`;
   document.body.append(menu);
   import('./mosquito.js').then(m=>m.preview(menu.querySelector('[data-plane=xe285] canvas'))).catch(console.warn);
+  import('./b52.js').then(m=>m.preview(menu.querySelector('[data-plane=b52] canvas'))).catch(console.warn);
   import('./x15.js').then(m=>m.preview(menu.querySelector('[data-plane=x15] canvas'))).catch(console.warn);
   import('./harrier.js').then(m=>m.preview(menu.querySelector('[data-plane=harrier] canvas'))).catch(console.warn);
   function choose(id){

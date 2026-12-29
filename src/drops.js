@@ -20,7 +20,8 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera){
   }
   annulus.setAttribute('color',new T.Float32BufferAttribute(rgba,4));
   const ringMat=new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false});
-  for(let i=0;i<12;i++){
+  const capacity=plane.isB52?36:12;
+  for(let i=0;i<capacity;i++){
     const obj=part(root,'Drop '+i);
     loft(obj,dark,[[-1,.012,.012],[-.91,.158,.158],[-.62,.286,.286],
       [.32,.286,.286],[.86,.119,.119],[.96,.004,.004]],12);
@@ -56,9 +57,9 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera){
       const p=pool[slot%pool.length];
       if(!p.obj.visible){
         p.age=0;p.obj.visible=true;
-        p.origin.set(slot%2 ? .34:-.34,-2.14,-.34).applyQuaternion(phys.quat).add(phys.pos);
+        p.origin.set(slot%2 ? .34:-.34,plane.isB52?-2.65:-2.14,plane.isB52?(slot%6-2.5)*1.21-.7:-.34).applyQuaternion(phys.quat).add(phys.pos);
         p.axis.copy(phys.quat);p.drift.copy(phys.vel);
-        slot++;delay=.54;request=false;
+        slot++;delay=plane.isB52?.29:.54;request=false;
         if(!selected||!selected.obj.visible&&after<=0)selected=p;
         sound.cue('drop');
       }
@@ -70,7 +71,7 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera){
       p.obj.position.y-=12*t+16*t*t;
       p.obj.quaternion.copy(p.axis);p.obj.rotateX(-1.41*(1-Math.exp(-t)));p.obj.rotateZ(t*1.7);
       const q=p.obj.position,surface=surfaceAt(q.x,q.z),ground=Math.max(0,surface.h);
-      if(q.y<=ground||t>13){
+      if(q.y<=ground||t>(plane.isB52?34:13)){
         p.obj.visible=false;
         if(q.y<=ground){
           q.y=ground+.47;

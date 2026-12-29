@@ -6,6 +6,7 @@ const limits={
  xe285:{caution:136,red:161,seconds:2.5},
  flyer:{caution:55,red:66,seconds:.84},
  mustang:{caution:680,red:740,seconds:4.8},
+ b52:{caution:916,red:1025,seconds:4.2},
  b17:{caution:475,red:535,seconds:3.1},
  u2:{caution:510,red:580,mach:.765,seconds:3.2},
  a10:{caution:670,red:735,seconds:5.7}
@@ -22,7 +23,7 @@ export function resetSpeedDamage(p){
 }
 
 export function speedLoad(p,dt){
- const limit=p.isHarrier?limits.harrier:p.isHeli?limits.xe285:p.isU2?limits.u2:p.isFlyer?limits.flyer:p.isHeavy?limits.b17:p.isJet?limits.a10:limits.mustang;
+ const limit=p.isB52?limits.b52:p.isHarrier?limits.harrier:p.isHeli?limits.xe285:p.isU2?limits.u2:p.isFlyer?limits.flyer:p.isHeavy?limits.b17:p.isJet?limits.a10:limits.mustang;
  const ratio=p.isU2?Math.max(p.mach/limit.mach,p.equivalentSpeed*3.6/limit.red):p.airspeed*3.6/limit.red;
  p.overspeed=Math.min(1,Math.max(0,(ratio-.98)/.15));
  p.engineFire=Math.max(0,p.engineFire-dt);
@@ -47,7 +48,7 @@ export function jetBalance(p,plane){
   working++;bias+=side.s;
  }
  if(!burning)p.engineFire=0;
- p.jetThrust=working*.5;
+ p.jetThrust=working/Math.max(1,plane.sides.length);
  p.jetBias=bias;
 }
 

@@ -33,7 +33,7 @@ const VIEWS = [
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 // Compensate only part of the wingspan difference in chase view. A larger
 // aircraft should still occupy more of the frame at the same airspeed.
-const chaseScale = phys => phys.isX15?1:phys.isHarrier?1.03:phys.isHeli ? .46 : phys.isU2 ? 1.83 : phys.isHeavy ? 2.03 : phys.isJet ? 1.34 : phys.isFlyer ? 1.06 : 1;
+const chaseScale = phys => phys.isB52?3.46:phys.isX15?1:phys.isHarrier?1.03:phys.isHeli ? .46 : phys.isU2 ? 1.83 : phys.isHeavy ? 2.03 : phys.isJet ? 1.34 : phys.isFlyer ? 1.06 : 1;
 
 export class ChaseCam {
   constructor(camera, heightAt, domElement = window) {
@@ -281,7 +281,7 @@ export class ChaseCam {
     if(phys.attached)fwd.applyAxisAngle(WORLD_UP,1.14);
     if(phys.isHarrier&&phys.nozzle>60)fwd.applyAxisAngle(WORLD_UP,-.75);
     if(phys.isHeli)fwd.applyAxisAngle(WORLD_UP,-.48);
-    this.pos.copy(phys.pos).addScaledVector(fwd, -17 * chaseScale(phys)).addScaledVector(WORLD_UP, phys.isHeli?1.86:phys.isHeavy||phys.isU2 ? 9 : phys.isJet ? 6 : 4);
+    this.pos.copy(phys.pos).addScaledVector(fwd, -17 * chaseScale(phys)).addScaledVector(WORLD_UP, phys.isB52?14:phys.isHeli?1.86:phys.isHeavy||phys.isU2 ? 9 : phys.isJet ? 6 : 4);
     if(phys.attached)this.pos.y=phys.pos.y-3.5;
     this.velC.set(0, 0, 0);
     this.look.copy(phys.pos);
@@ -548,7 +548,7 @@ export class ChaseCam {
       const v = VIEWS[this.view];
       if (this.view === 1) {
         const distance = phys.isHeli?Math.max(2.28,4.7+this.zoomSm):phys.isFlyer ? Math.max(2.4,7.5+this.zoomSm)
-          : Math.max(6.2, v.distance + this.zoomSm) * (phys.isHeli?.44:phys.isU2 ? 2.34 : phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1);
+          : Math.max(6.2, v.distance + this.zoomSm) * (phys.isB52?3.94:phys.isHeli?.44:phys.isU2 ? 2.34 : phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1);
         const elevation = clamp((phys.isFlyer ? .13 : .22) - this.orbitPitch, -1.2, 1.48);
         const yaw = (phys.isHeli ? -2.26 : phys.isFlyer ? -2.35 : (phys.isHeavy||phys.isJet) ? -2.48 : .65) + this.orbitYaw;
         t.des.set(Math.sin(yaw) * Math.cos(elevation), Math.sin(elevation), Math.cos(yaw) * Math.cos(elevation))
@@ -562,7 +562,7 @@ export class ChaseCam {
         }
         t.lt.set(v.look.x, v.look.y, v.look.z);
         t.des.set(v.off.x, v.off.y, v.off.z).sub(t.lt);
-        t.des.setLength(Math.max(8, t.des.length() + this.zoomSm) * (phys.isHeli?.44:phys.isU2 ? 2.34 : phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1));
+        t.des.setLength(Math.max(8, t.des.length() + this.zoomSm) * (phys.isB52?3.94:phys.isHeli?.44:phys.isU2 ? 2.34 : phys.isHeavy ? 2.18 : phys.isJet ? 1.55 : 1));
         t.des.applyAxisAngle(WORLD_UP, this.orbitYaw);
         t.right.copy(WORLD_UP).cross(t.des).normalize();
         t.des.applyAxisAngle(t.right, this.orbitPitch);
@@ -681,8 +681,8 @@ export class ChaseCam {
     const orbitMag = Math.abs(this.orbitYaw) + Math.abs(this.orbitPitch);
     if(phys.isX15&&!crashed){
       const carry=1-THREE.MathUtils.smoothstep(phys.attached?0:phys.releaseTime,0,3.8);
-      // A three-quarter view keeps the plume and limb in shot.
-      dir.applyAxisAngle(WORLD_UP,1.04*carry+.85*(1-carry)*THREE.MathUtils.smoothstep(phys.pos.y,3200,13500));
+      // Clear the carrier on release, then return to the centreline.
+      dir.applyAxisAngle(WORLD_UP,1.04*carry);
     }
     if(phys.isHarrier&&!crashed){
       const offset=THREE.MathUtils.smoothstep(phys.nozzle,16,85)*(1-THREE.MathUtils.smoothstep(phys.speed,12,69));
@@ -701,7 +701,7 @@ export class ChaseCam {
       const rightAxis = t.right.copy(upMix).cross(dir).normalize();
       dir.applyAxisAngle(rightAxis, this.orbitPitch);
     }
-    const height=phys.isX15?3.6+Math.max(0,fwd.y)*6.8-10.2*(1-THREE.MathUtils.smoothstep(phys.attached?0:phys.releaseTime,0,3.8)):phys.isHeli?1.86:phys.isU2 ? 4.7+wide*(6.2+clamp((phys.pos.y-8000)/1500,0,8)) : phys.isHeavy ? 4.7+6.2*wide : phys.isJet ? 2.4+4.6*wide : 1.6+2*wide;
+    const height=phys.isB52?9+11*wide:phys.isX15?3.6+Math.max(0,fwd.y)*6.8-10.2*(1-THREE.MathUtils.smoothstep(phys.attached?0:phys.releaseTime,0,3.8)):phys.isHeli?1.86:phys.isU2 ? 4.7+wide*(6.2+clamp((phys.pos.y-8000)/1500,0,8)) : phys.isHeavy ? 4.7+6.2*wide : phys.isJet ? 2.4+4.6*wide : 1.6+2*wide;
     const des = t.des.copy(focus).addScaledVector(dir, dist).addScaledVector(upMix, crashed?0:height);
 
     // Damped angular tether: safe arcs, with a faster close-range response.
@@ -724,7 +724,7 @@ export class ChaseCam {
     this.look.lerp(lt, 1 - Math.exp(-dt * Math.max(tn.look, 12 * closeFollow)));
 
     // FOV stretches with speed
-    const fovTarget = crashed ? this._crashFov : phys.isX15 ? 50+8*wide : 58 + wide * (Math.min(82, Math.max(60, 62 + Math.max(0, distSpeed - 32) * 0.24)) - 58);
+    const fovTarget = crashed ? this._crashFov : phys.isB52 ? 54+9*wide : phys.isX15 ? 50+8*wide : 58 + wide * (Math.min(82, Math.max(60, 62 + Math.max(0, distSpeed - 32) * 0.24)) - 58);
     this.fov += (fovTarget - this.fov) * (1-Math.exp(-dt*3));
     this.camera.fov = this.fov;
     this.camera.updateProjectionMatrix();

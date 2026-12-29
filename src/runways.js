@@ -134,7 +134,8 @@ export function createRunways(scene) {
       .translate(0,(i-2)*.52,0),i%2?0xfaf3dc:0xf25920)));
   const socks = [];
   for (const r of RUNWAYS) {
-    const lx = r.width / 2 + 9, lz = r.length / 2 - 30;
+    // Clear the 56.4 m B-52 wingspan and allow the sock to swing inward.
+    const lx = Math.max(35, r.width / 2 + 9), lz = r.length / 2 - 30;
     const wx = r.x + lx * r._c + lz * r._s, wz = r.z - lx * r._s + lz * r._c;
     const wsock = new THREE.Group();
     wsock.position.set(wx, heightAt(wx, wz), wz); // blended apron ground
