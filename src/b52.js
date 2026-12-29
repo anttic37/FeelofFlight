@@ -122,31 +122,51 @@ export function buildCarrier(flyable=false){
     const trailing=x=>4.04+.305*x+Math.max(0,x-18)*.17;
     const spar=x=>trailing(x)-Math.max(.25,1.79-.025*x-.127*Math.max(0,x-18));
     const thickness=x=>.79-.026*x+.009*Math.max(0,x-20);
-    const rib=x=>[x,skinY(x),front(x),spar(x),thickness(x)];
-    const stations=[1,1.8,3,4.44,5.84,7,8.5,10,11.5,13,14.5,16,17,18,19.5,21,22.55,24,25,26.5];
-    foil(wing,aluminium,s,stations.map(rib));
-    foil(wing,orange,s,[rib(26.5),rib(27.5),rib(28.2)]);
-    const flap=x=>[x,skinY(x),spar(x)-.094,trailing(x),.169-.0044*x];
+    // Both sides of the hinge share span stations so wing bending cannot
+    // pull the round control nose out of its recessed, closed socket.
+    const radius=x=>.142-.0037*x;
+    const height=(x,a)=>thickness(x)*Math.sin(a)*(.76+.5*Math.cos(a))
+      +1.12*radius(x)*((1-Math.cos(a))*.5)**3;
+    const stations=[1,1.63,3,4.44,5.84,7,8.5,10,11.5,13,14,15.5,17,18,19.5,20,21,22.55,24,25,26.5,27.5,28.2];
+    const section=(parent,m,a,b,n,point)=>{
+      const xs=[a,...stations.filter(x=>x>a&&x<b),b];
+      mesh(parent,rings(xs,n,point,s<0,true),m);
+    };
+    const fixed=(x,angle)=>{
+      const j=Math.round(angle*12/Math.PI),i=Math.min(j,24-j),side=j<=12?1:-1;
+      if(i<=9){
+        const a=i*Math.PI/9,u=(1-Math.cos(a))*.5;
+        return [s*x,skinY(x)+side*height(x,a),T.MathUtils.lerp(front(x),spar(x),u)];
+      }
+      const a=(i-9)*Math.PI/6,r=1.12*radius(x);
+      return [s*x,skinY(x)+side*r*Math.cos(a),spar(x)-r*Math.sin(a)];
+    };
+    section(wing,aluminium,1,26.5,24,fixed);
+    section(wing,orange,26.5,28.2,24,fixed);
+    const control=(x,angle)=>{
+      const j=Math.round(angle*9/Math.PI),i=Math.min(j,18-j),side=j<=9?1:-1;
+      const r=radius(x),a=i*Math.PI/8,u=(i-4)/5;
+      return i<=4?[s*x,skinY(x)+side*r*Math.sin(a),spar(x)-r*Math.cos(a)]:
+        [s*x,skinY(x)+side*r*(1-u**1.4),T.MathUtils.lerp(spar(x),trailing(x),u)];
+    };
     const highLift=bind(part(wing,name+' flap'),19,2,'flap'+name,0);
     for(const [a,b] of [[1.63,4.44],[4.44,5.84],[5.84,10],[10,14],[14,18]]){
       if(!flyable&&s>0&&a===4.44)continue;
-      foil(highLift,grey,s,[flap(a),flap((a+b)*.5),flap(b)]);
-      rod(wing,soot,[s*a,skinY(a)-.11,spar(a)-.48],[s*a,skinY(a)-.18,spar(a)+.21],.048);
+      section(highLift,grey,a,b===18?17.988:b,18,control);
+      rod(wing,soot,[s*a,skinY(a)-.11,spar(a)-.48],[s*a,skinY(a)-.16,spar(a)-.13],.048);
     }
     const aileron=bind(part(wing,name+' aileron'),16,1.56,'aileron'+name,0);
-    foil(aileron,grey,s,[18,19.5,21,22.55,24,25].map(flap));
-    foil(wing,aluminium,s,[flap(25),flap(26.5)]);
-    foil(wing,orange,s,[flap(26.5),flap(27.5),flap(28.2)]);
+    section(aileron,grey,18.012,24.988,18,control);
+    section(wing,aluminium,25.012,26.5,18,control);
+    section(wing,orange,26.5,28.2,18,control);
 
-    // Drape markings and the seven spoiler plates over the actual 18-edge
-    // foil cross-section. No planar cards floating over the taper.
+    // Interpolate the same nine upper skin edges for the decals and spoilers.
     function top(x,z){
       const u=T.MathUtils.clamp((z-front(x))/(spar(x)-front(x)),0,1);
       const n=Math.acos(1-2*u)*9/Math.PI,i=Math.min(8,Math.floor(n));
       const a=i*Math.PI/9,b=(i+1)*Math.PI/9;
       const t=(Math.cos(a)-1+2*u)/(Math.cos(a)-Math.cos(b));
-      const height=r=>Math.sin(r)*(.76+.5*Math.cos(r));
-      return skinY(x)+thickness(x)*T.MathUtils.lerp(height(a),height(b),t);
+      return skinY(x)+T.MathUtils.lerp(height(x,a),height(x,b),t);
     }
     const mark=new T.PlaneGeometry(4.1,2.36,16,10),vertices=mark.attributes.position;
     for(let i=0;i<vertices.count;i++){
@@ -155,13 +175,17 @@ export function buildCarrier(flyable=false){
     }
     mark.computeVertexNormals();mesh(wing,mark,s<0?star:code);
     const spoiler=part(wing,name+' spoiler bank');
+    const spoilerY=x=>top(x,spar(x)-1.21)+.018;
+    // End the sixth plate at the change in sweep.
     for(let i=0;i<7;i++){
-      const a=6.82+i*1.94,b=a+1.894;
+      const a=6.84+i*1.86,b=a+1.826;
+      const pin=x=>[s*x,spoilerY(x)-.013,spar(x)-1.21];
+      rod(wing,soot,pin(a),pin(b),.025);
       const plate=x=>{
         const z=spar(x)-1.21;
-        return [x,top(x,z)+.009,z,z+.91,.027];
+        return [x,spoilerY(x),z,z+.91,.016];
       };
-      const panel=foil(spoiler,grey,s,[plate(a),plate((a+b)*.5),plate(b)]);
+      const panel=foil(spoiler,grey,s,[a,(a+b)*.5,b].map(plate));
       const p=panel.geometry.attributes.position;
       for(let j=0;j<p.count;j++){
         const x=Math.abs(p.getX(j)),z=p.getZ(j);
@@ -174,9 +198,9 @@ export function buildCarrier(flyable=false){
     const outX=22.55;
     const outrigger=gear(s*outX,skinY(outX)-.18,10,.315,false,wing);
     loft(wing,grey,[[8.68,.006,.007],[9.54,.212,.196],[10.61,.22,.21],[11.52,.012,.014]])
-      .position.set(s*outX,skinY(outX)-.208,0);
+      .position.set(s*outX,skinY(outX)-.208,-.62);
     plane.wings.push({s,wing,tailplane,highLift,spoiler,aileron,tip,outrigger,elevator,elAxis,
-      fittings:[tip,outrigger],skinY,spar,bend:0,velocity:0,panels:[]});
+      fittings:[tip,outrigger],skinY,spar,spoilerY,bend:0,velocity:0,panels:[]});
     const door=part(airframe,name+' bay door',s*1.04,-2.16,-.7);
     box(door,grey,-s*.52,-.126,0,1.03,.15,9.3);
     plane.doors.push({door,s});
@@ -268,15 +292,19 @@ export function buildCarrier(flyable=false){
         const {position,normal}=g.attributes;
         const rest=position.array.slice(),basis=normal.array.slice();
         const weights=new Float32Array(rest.length);
+        const hinge=node===w.wing?null:new Float32Array(rest.length/3);
         for(let i=0;i<rest.length;i+=3){
           const x=Math.abs(rest[i]),u=span(x);
           weights[i]=shape(u);weights[i+1]=w.s*gradient(u);
-          const z=w.spar(x)-(node===w.spoiler?1.21:0);
-          weights[i+2]=node===w.wing?0:Math.max(0,rest[i+2]-z);
+          if(hinge){
+            const upper=node===w.spoiler;
+            hinge[i/3]=rest[i+1]-(upper?w.spoilerY(x):w.skinY(x));
+            weights[i+2]=rest[i+2]-w.spar(x)+(upper?1.21:0);
+          }
         }
         position.setUsage(T.DynamicDrawUsage);normal.setUsage(T.DynamicDrawUsage);
         obj.frustumCulled=false;
-        w.panels.push({node,position,normal,rest,basis,weights});
+        w.panels.push({node,position,normal,rest,basis,weights,hinge});
         plane.flexMeshes.push(obj);
       }
     }
@@ -290,14 +318,16 @@ const shape=u=>u*u*(1.5-.5*u);
 const gradient=u=>(3*u-1.5*u*u)/26.6;
 const parked=-2.51;
 function deform(w,panel,angle){
-  const {position,normal,rest,basis,weights}=panel;
+  const {position,normal,rest,basis,weights,hinge}=panel;
   if(panel.angle===angle&&Math.abs(panel.bend-w.bend)<.0006)return;
   panel.angle=angle;panel.bend=w.bend;
   const c=Math.cos(angle),sn=Math.sin(angle),v=position.array,n=normal.array;
   for(let i=0;i<rest.length;i+=3){
     const slope=weights[i+1]*w.bend;
-    v[i+1]=rest[i+1]+weights[i]*w.bend-sn*weights[i+2];
-    v[i+2]=rest[i+2]+(c-1)*weights[i+2];
+    // Rotate the entire cross section, including the nose ahead of the pin.
+    const dy=hinge?hinge[i/3]:0;
+    v[i+1]=rest[i+1]+weights[i]*w.bend+(c-1)*dy-sn*weights[i+2];
+    v[i+2]=rest[i+2]+(c-1)*weights[i+2]+sn*dy;
     const ny=c*basis[i+1]-sn*basis[i+2];
     n[i]=basis[i]-slope*ny;
     n[i+1]=ny;n[i+2]=sn*basis[i+1]+c*basis[i+2];
@@ -321,16 +351,17 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     if(w.wing.parent!==plane.group)continue;
     const bank=Math.max(0,w.s*roll);
     const spoiler=Math.max(p.speedBrake||0,bank*.84);
-    const load=T.MathUtils.clamp(lift,-.5,2.7);
-    // First bending mode, metres of tip travel. Ground reactions constrain
-    // negative travel until the tip wheels unload. Rate persists over liftoff.
-    const tipLoad=3.12*Math.min(1,load)+1.55*Math.max(0,load-1);
-    const target=Math.max(p.grounded?parked:-3.86,parked+tipLoad
-      -Math.min(1,Math.abs(load))*(.44*spoiler+.18*w.s*(p.angVel?.z||0)));
+    // On the ground the fuselage supports the wings. In free flight, zero
+    // normal load relaxes them to the built-in anhedral, not parked droop.
+    const load=T.MathUtils.clamp(lift,-2.5,3);
+    const unloaded=p.grounded?parked*(1-T.MathUtils.smoothstep(load,0,1)):0;
+    const flex=.61*load/(1+.24*Math.max(0,Math.abs(load)-1));
+    const twist=Math.min(1,Math.abs(load))*(.22*spoiler+.09*w.s*(p.angVel?.z||0));
+    const target=T.MathUtils.clamp(unloaded+flex-twist,p.grounded?parked:-1.12,1.52);
     if(dt>0){
       const step=Math.min(.09,dt),count=Math.ceil(step*90),h=step/count;
       for(let j=0;j<count;j++){
-        w.velocity+=h*(69*(target-w.bend)-6.3*w.velocity);
+        w.velocity+=h*(69*(target-w.bend)-12.8*w.velocity);
         w.bend+=w.velocity*h;
       }
       if(p.grounded&&w.bend<parked){w.bend=parked;w.velocity=0;}

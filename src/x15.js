@@ -7,7 +7,7 @@ import {openDeck} from './cockpit.js';
 function flareMap(){
   const c=document.createElement('canvas');c.width=c.height=128;
   const g=c.getContext('2d'),grad=g.createRadialGradient(64,64,0,64,64,64);
-  for(const [x,a] of [[0,1],[.18,.67],[.4,.15],[1,0]])grad.addColorStop(x,'rgba(255,255,255,'+a+')');
+  for(const [x,a] of [[0,1],[.09,.84],[.2,.51],[.34,.235],[.5,.09],[.7,.025],[1,0]])grad.addColorStop(x,'rgba(255,255,255,'+a+')');
   g.fillStyle=grad;g.fillRect(0,0,128,128);
   return new T.CanvasTexture(c);
 }
@@ -223,13 +223,14 @@ export function mission(scene,plane){
   group.traverse(o=>{o.castShadow=false;});
   scene.add(group);
 
-// A camera-facing section through the jet integrates the bright core and
+  // A camera-facing section through the jet integrates the bright core and
   // translucent shear layer together. All distances in this shader are local.
   const mat=new T.ShaderMaterial({
     transparent:true,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     uniforms:{clock:{value:0},power:{value:0},thin:{value:0},start:{value:0}},
     vertexShader:`
-      varying vec2 v;uniform float thin,power;
+      varying vec2 v;varying float eyeFade;
+      uniform float thin,power;
       void main(){
         v=uv;
         float z=uv.y;
@@ -237,25 +238,42 @@ export function mission(scene,plane){
         vec4 end=modelViewMatrix*vec4(0.,0.,7.53,1.);
         vec3 side=cross(axis,end.xyz);
         side=dot(side,side)<.00001?vec3(1.,0.,0.):normalize(side);
-        end.xyz+=side*(uv.x*2.-1.)*(.76+z*(2.3+thin*4.6));
-        end.xyz+=axis*z*(18.+8.*thin)*(.32+.68*power);
+        end.xyz+=axis*z*(23.+7.*thin)*(.30+.70*power);
+        // Avoid a full-screen flash when the chase camera crosses the plume.
+        eyeFade=smoothstep(.7,5.8,-end.z);
+        end.xyz+=side*(uv.x*2.-1.)*(1.55+z*(3.7+thin*2.7));
         gl_Position=projectionMatrix*end;
       }`,
     fragmentShader:`
       uniform float clock,power,thin,start;
-      varying vec2 v;
+      varying vec2 v;varying float eyeFade;
+      float hash(vec2 p){
+        vec3 h=fract(p.xyx*vec3(.1031,.1030,.0973));
+        h+=dot(h,h.yzx+33.33);
+        return fract((h.x+h.y)*h.z);
+      }
+      float noise2(vec2 p){
+        vec2 i=floor(p),f=fract(p);
+        f=f*f*(3.-2.*f);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+                   mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y)-.5;
+      }
       void main(){
-        float z=v.y,x=2.*v.x-1.,t=clock;
-        float a=z*34.-t*22.;
-        float n=sin(a+x*5.+sin(2.4*a+11.*x))*.5+sin(a*2.7+17.*x)*.31+sin(7.*a+41.*x)*.19;
-        float k=abs(x+.08*z*n);
-        float cells=pow(.5+.5*cos(sqrt(z+.022)*51.-t*2.1+1.6*n*z),3.);
-        float core=exp(-k*k*(12.+17.*z+6.*cells))*exp(-z*7.7);
-        float mist=exp(-k*k*5.7)*(1.-smoothstep(.15,1.,z))*(1.+.65*n);
-        vec3 hue=mix(vec3(1.,.34,.09),vec3(.39,.19,.79),smoothstep(.13,.74,z));
-        vec3 c=vec3(1.,.78,.53)*core*(6.+12.*cells+2.*n)+mist*hue*(.88+.52*cells);
-        c+=vec3(.28,.44,1.)*exp(-abs(k-.52)*21.)*exp(-z*5.);
-        gl_FragColor=vec4(c*(1.+start*2.4),power*(1.-smoothstep(.79,1.,k)));
+        float z=v.y,x=2.*v.x-1.;
+        vec2 p=vec2(5.*x,14.*z-clock*8.);
+        float eddy=noise2(p);
+        float n=eddy+.54*noise2(p*2.7+eddy*1.6)+.26*noise2(p*6.4+clock);
+        float r=abs(x+(.018+.15*z)*n+.09*z*noise2(p.yy*.38));
+        float cell=.5+.5*cos(62.*sqrt(z+.012)+2.*n*z);
+        float width=(.225+.042*cell+.044*n)/(1.+2.8*z);
+        float core=exp(-r*r/(width*width)-9.8*z)*(6.+5.*cell*cell);
+        float rim=exp(-r*r*(13.+14.*z)-4.5*z)*(1.65+1.2*n);
+        float wake=exp(-r*r*5.8-3.1*z)*(.38+.45*n);
+        vec3 c=vec3(1.,.79,.44)*core+vec3(1.,.21,.04)*rim+vec3(1.,.28,.14)*wake;
+        // Fade every layer before the mesh bounds, including the outer bloom.
+        float edge=mix(.32,.98,smoothstep(0.,.09,z));
+        float fade=(1.-smoothstep(.48,.97,z+.055*n))*(1.-smoothstep(.66*edge,edge,abs(x)));
+        gl_FragColor=vec4(c*(1.+start*2.4),power*eyeFade*fade);
       }`
   });
   const jet=new T.Mesh(new T.PlaneGeometry(1,1,1,48),mat);
@@ -276,7 +294,7 @@ export function mission(scene,plane){
     a.applyMatrix4(camera.projectionMatrix);b.applyMatrix4(camera.projectionMatrix);
     heat.left.set(.5+.5*a.x,.5+.5*a.y,.5*(b.x-a.x),.5*(b.y-a.y));
     heat.right.copy(heat.left);
-    heat.params.set(.8*camera.projectionMatrix.elements[5]/depth,1.48*p.enginePower,p.time,depth-.03);
+    heat.params.set(.8*camera.projectionMatrix.elements[5]/depth,.82*p.enginePower,p.time,depth-.03);
     return heat;
   };
   // The condensation collar exists only near Mach 1. Thermal wakes follow
@@ -339,8 +357,8 @@ export function mission(scene,plane){
     const flash=p.lit?Math.exp(-Math.abs(t-.94)*8):0;
     const warm=p.attached&&p.time<.12;
     jet.visible=halo.visible=power>.002||warm;
-    halo.scale.setScalar(4.3+flash*6.6+.21*Math.sin(p.time*71));
-    halo.material.opacity=Math.min(1,power*(.93+flash));
+    halo.scale.setScalar(4.5+3.*power+flash*6.6+.17*Math.sin(p.time*71));
+    halo.material.opacity=Math.min(1,power*(.78+flash));
     mat.uniforms.start.value=flash;
     const vapor=Math.max(0,1-Math.abs(p.mach-1)/.115)*(1-p.rcs);
     flow.uniforms.clock.value=p.time;

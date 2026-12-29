@@ -5,6 +5,7 @@ import {jetBalance} from '../src/overspeed.js';
 
 registerHooks({resolve(id,ctx,next){
   if(id==='three')id=new URL('../assets/three-r164/build/three.module.min.js',import.meta.url).href;
+  if(id.startsWith('three/addons/'))id=new URL('../assets/three-r164/examples/jsm/'+id.slice(13),import.meta.url).href;
   return next(id,ctx);
 }});
 const {FlightModel,configureB52,densityRatio}=await import('../src/physics.js');
@@ -68,4 +69,39 @@ for(const hz of [30,60,120]){
   assert.ok(!deployment(4000/3.6,60000).torn);
   assert.ok(deployment(55,100000).fill<.01);
 }
-console.log('B-52, X-15 throttle and canopy load checks passed');
+// Exercise the actual batched geometry without requiring a graphics context.
+const ctx={arc(){},beginPath(){},fill(){},lineTo(){},moveTo(){},closePath(){},
+  fillRect(){},strokeRect(){},fillText(){},createLinearGradient:()=>({addColorStop(){}}),
+  getImageData:()=>({data:[]}),putImageData(){}};
+globalThis.document={createElement:()=>({getContext:()=>ctx})};
+const {buildCarrier,updatePlaneVisual}=await import('../src/b52.js');
+const bomber=buildCarrier(true);
+for(const gLoad of [-3,0,1,3])for(const rollSm of [-1,0,1]){
+  updatePlaneVisual(bomber,{rollSm},{gLoad,flapTransit:1});
+  for(const w of bomber.wings){
+    assert.ok(w.bend>=-1.12&&w.bend<=1.52);
+    if(!gLoad)assert.equal(w.bend,0);
+    for(const panel of w.panels){
+      const {node,rest,position,weights}=panel;
+      if(node===w.wing)continue;
+      // Neither face may shear as the panel turns around its local pin.
+      for(let j=0;j<position.count;j++){
+        const i=3*j,xx=Math.abs(rest[i]);
+        const z=w.spar(xx)-(node===w.spoiler?1.21:0);
+        const y=node===w.spoiler?w.spoilerY(xx):w.skinY(xx);
+        const before=Math.hypot(rest[i+1]-y,rest[i+2]-z);
+        const after=Math.hypot(position.getY(j)-y-weights[i]*w.bend,position.getZ(j)-z);
+        assert.ok(Math.abs(after-before)<.00001);
+        if(node===w.spoiler)assert.ok(position.getY(j)>=rest[i+1]+weights[i]*w.bend-.00001);
+      }
+    }
+  }
+}
+for(const hz of [30,60,120]){
+  updatePlaneVisual(bomber,{},{gLoad:3});
+  for(let i=0;i<hz*2;i++){
+    updatePlaneVisual(bomber,{},{gLoad:-3},1/hz);
+    assert.ok(bomber.wings.every(w=>w.bend>=-1.17));
+  }
+}
+console.log('B-52 geometry, X-15 throttle and canopy load checks passed');
