@@ -363,13 +363,18 @@ void main() {
   vec3 off = 0.25 + 0.5 * vec3(hash31(ci + 1.3), hash31(ci + 7.7), hash31(ci + 13.1));
   float present = step(0.885, hash31(ci + 31.7));
   float size = mix(0.05, 0.14, hash31(ci + 3.3));
-  float disc = smoothstep(size, 0.0, length(cf - off)) * present;
+  float orbit=smoothstep(13000.,34000.,cameraPosition.y);
+  float starRadius=mix(size,.14+.48*size,orbit);
+  float blur=min(.18,.5*max(length(dFdx(sd)),length(dFdy(sd))));
+  float disc=(1.-smoothstep(0.,size,length(cf-off))) * present;
+  float point=(1.-smoothstep(0.,.25,length(cf-off))) * step(.972,hash31(ci+31.7));
+  disc=mix(disc,point*starRadius*starRadius/(starRadius*starRadius+blur*blur),orbit);
   // magnitudes are heavily skewed in a real sky — a handful carry it and the rest are dust
   float mag = pow(hash31(ci + 47.1), 3.0);
   float twinkle = 0.72 + 0.28 * sin(uTime * (1.4 + 3.0 * hash31(ci + 59.0))
                                     + hash31(ci + 61.0) * 6.2832);
   vec3 tint = mix(vec3(1.00, 0.87, 0.74), vec3(0.78, 0.86, 1.00), hash31(ci + 71.0));
-  vec3 stars = disc * (0.22 + mag) * twinkle * tint;
+  vec3 stars = disc * (0.22 + mag) * mix(twinkle,1.,orbit) * tint;
 
   // ── MILKY WAY ────────────────────────────────────────────────────────────────────────
   // A great circle rather than a patch: the band is where the view direction is most
@@ -396,8 +401,24 @@ void main() {
     vec3 rim=uHaze*vec3(2.,1.76,1.58)+vec3(.14,.14,.12)*day;
     vec3 space=vec3(.00035,.00068,.002)+day*(
       vec3(.0017,.019,.19)*exp(-a*16.)+vec3(.001,.104,.43)*exp(-a*47.));
-    space+=(stars*.85+mw*vec3(.55,.64,.92)*.055)*max(uStars,.32*smoothstep(42000.,94000.,h))*smoothstep(0.,.14,a);
+    // A broad blue scattering gradient above a thin, warmer tangent.
+    vec3 upper=vec3(.002,.003,.006)+day*(vec3(.009,.015,.024)
+      +vec3(.042,.077,.122)*exp(-a*6.)+vec3(.048,.128,.204)*exp(-a*22.));
+    space=mix(space,upper,orbit);
+    space+=(stars*(.85+.05*orbit)+mw*vec3(.55,.64,.92)*.055)
+      *max(uStars,.78*orbit)*smoothstep(.032,.21,a);
+    rim=mix(rim,vec3(.004,.008,.018)+day*vec3(.255,.264,.291),orbit);
     vec3 air=mix(space,rim,exp(-a*125.));
+    if(orbit>0.){
+      // Long, fine ice streams above the limb, fixed to the upper atmosphere.
+      float tangent=sqrt(h*(2.*R+h));
+      vec2 loc=(cameraPosition.xz+d.xz*tangent)*.000001;
+      float plume=textureLod(uWeatherNoise,loc*.054,0.).r;
+      float line=edge-.014-.003*plume;
+      float ice=textureLod(uWeatherNoise,loc*.32+vec2(.07,line*2.),0.).r;
+      air+=orbit*day*(vec3(.035,.132,.212)*exp(-abs(line)*95.)*(.43+.75*ice)
+        +vec3(.121,.048,.019)*exp(-abs(edge+.004)*142.));
+    }
     if(edge<0.){
       const float cloudHeight=2300.;
       float c=(h-cloudHeight)*(2.*R+h+cloudHeight);
@@ -405,7 +426,7 @@ void main() {
       float path=c/(b+sqrt(max(0.,b*b-c)));
       vec2 km=(cameraPosition.xz+d.xz*path)*.001;
       vec3 sea=vec3(.009,.049,.153)*(.01+.99*day);
-      if(h>26500.){
+      if(h>26500. && orbit<1.){
         // Broad ocean currents below the cloud layer, locked to the globe.
         float oceanPatch=textureLod(uWeatherNoise,km*.000071,1.).r;
         sea*=1.+(oceanPatch-.5)*.49*smoothstep(26500.,65000.,h);
@@ -415,6 +436,25 @@ void main() {
       vec3 white=(uHaze*.45+vec3(.61,.63,.66)*day);
       sea=mix(sea,white,banks*.93);
       air=mix(sea,rim,exp(-below*10.));
+      if(orbit>0.){
+        // Secondary offset towards the sun gives the banks a lit edge
+        // and a shaded lee. Both samples share the same filtered footprint.
+        float footprint=.00000017*path/max(.07,-d.y);
+        vec2 sunward=normalize(uAtmSunDir.xz+vec2(.0001,0.));
+        float nearSun=distantBanks(km+sunward*(1.4+3.*footprint),footprint)*smoothstep(13.,29.,length(km));
+        float relief=banks-nearSun;
+        float basin=textureLod(uWeatherNoise,km*.000048,0.).r;
+        float land=smoothstep(.35,.68,basin+.25*(textureLod(uWeatherNoise,km*.00019,0.).r-.5));
+        vec3 surface=mix(vec3(.021,.044,.077),vec3(.038,.044,.055),land)*(1.-.39*nearSun);
+        surface+=vec3(.051,.063,.078)*banks
+          +vec3(.24,.185,.135)*max(0.,relief)*(.4+.6*banks);
+        surface*=.055+.945*day;
+        vec3 haze=vec3(.004,.006,.012)+day*vec3(.116,.17,.236);
+        vec3 globe=mix(surface,haze,exp(-below*8.));
+        globe=mix(globe,rim,exp(-below*82.));
+        globe+=day*vec3(.12,.052,.025)*exp(-abs(edge+.004)*142.);
+        air=mix(air,globe,orbit);
+      }
     }
     air+=uGlow*(.18*pow(mu,8.)*exp(-a*21.)*uSunHalo+.65*pow(mu,80.));
     col=mix(col,air,high);

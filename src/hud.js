@@ -119,8 +119,9 @@ export class HUD {
         const mode=phys.phase+(phys.rcs>.5?' · RCS':'');
         const power=phys.lit?'THR '+Math.round(100*phys.enginePower)+'%':phys.fuel&&phys.engineHealth?'SET '+Math.round(100*input.throttle*(1+OD_GAIN*input.overdrive))+'%':'OFF';
         const mach='M '+phys.mach.toFixed(2)+' · '+power;
-        this.vector.textContent=mode+'  ·  '+mach+'  ·  '+(phys.pos.y*.001).toFixed(2)+' KM  ·  '+Math.round(phys.vel.y)+' M/S';
-        this.miniVector.textContent=mode+' · '+mach+' · '+Math.ceil(phys.fuelFraction*100)+'% FUEL';
+        const fuel=Math.ceil(phys.fuelFraction*100)+'% FUEL';
+        this.vector.textContent=mode+'  ·  '+mach+'  ·  '+fuel+'  ·  '+(phys.pos.y*.001).toFixed(2)+' KM  ·  '+Math.round(phys.vel.y)+' M/S';
+        this.miniVector.textContent=mode+' · '+mach+' · '+fuel;
         this.nextVector=this._pt+90;
       }else{
       const mode=phys.hoverAssist?'HOLD':phys.vectorMode.toUpperCase();

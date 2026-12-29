@@ -37,13 +37,13 @@ const WEATHER_REPEAT = +(PARAMS.get('wrepeat')) || 90;
 // ?smooth=0 is the A/B.
 const SMOOTH_K = PARAMS.get('smooth') != null ? +PARAMS.get('smooth') : 1;
 
-// NO TEMPORAL HISTORY. This is where the grain came from.
+// Full cloud buffer at reduced resolution, with motion-compensated AA.
 //
 // By default the library renders only 1/16 of the cloud pixels each frame (a quarter
 // of each axis) and rebuilds the frame by reprojecting the previous one. It is cheap,
 // but every screenshot all session had a sprayed, dithered look on the clouds that I
 // kept putting down to a static camera warming up. It was not: it is the
-// reconstruction. Rendering a COMPLETE but smaller cloud buffer with no history at all
+// reconstruction. Rendering a COMPLETE but smaller cloud buffer every frame
 // removes it — same density field, same shapes, but the lobes resolve cleanly and the
 // cirrus stops being speckle. Reprojection also smears anything that does not move
 // with the world, which for a chase camera means the aeroplane itself.
@@ -342,9 +342,9 @@ const CELL_SAMPLE = `
   float ffFlow = textureLod(shapeTexture,vec3(ffBase*1.8,ffH*.28)+shapeOffset.zxy,0.).r;
   float ffEddy = ffFlow-.55;
   vec2 ffCurl = vec2(ffEddy, sin(3.*ffPhase+ffBase.x*13.+ffBase.y*9.));
-  vec2 ffPoint = ffBase + ffShear + ffCurl*vec2(.09,.018)
+  vec2 ffPoint = ffBase + ffShear + ffCurl*vec2(.044,.014)
     + vec2(.029,-.021)*sin(ffPhase+ffH*1.6);
-  float ffLift = ffEddy*.22 + .035*sin(3.*ffPhase+ffBase.y*19.);
+  float ffLift = ffEddy*.15 + .035*sin(3.*ffPhase+ffBase.y*19.);
   vec2 ffCell = textureLod(ffCells,vec3(ffPoint,ffH+ffLift),0.).rg;
   float ffMass = smoothstep(.015,.87,ffCell.r);
   vec4 ffStrength = vec4(.93,.99,.32,0.)*shapeAmounts;
@@ -431,7 +431,7 @@ function patchCloudSampling(clouds, amount, cells) {
       src=src.replaceAll('nearFar = vec2(cameraNear,','nearFar = vec2(min(.5, cameraNear),')
         .replace('cameraNear * rayDirection + cameraPosition','min(.5, cameraNear) * rayDirection + cameraPosition');
     }
-    // A reduced, full-frame buffer has no temporal resolve. A jitter fixed
+    // A reduced, full-frame buffer needs no sparse sampling. A jitter fixed
     // to the screen still crawls across the clouds when the camera rotates.
     if (NO_HISTORY) {
       const patch=(from,to)=>{
@@ -441,9 +441,35 @@ function patchCloudSampling(clouds, amount, cells) {
       patch('float stbn = getSTBN();','float stbn = .5;');
       // Neighbouring rays can be in different iterations or already
       // terminated. Implicit texture derivatives are undefined there.
+      patch('texture(shapeTexture, shapePosition)', 'textureLod(shapeTexture, shapePosition, 0.)');
       patch('texture(turbulenceTexture, turbulenceUv)','textureLod(turbulenceTexture, turbulenceUv, 0.)');
-      patch('texture(shapeDetailTexture, detailPosition).r','mix(.55,textureLod(shapeDetailTexture, detailPosition, 0.).r,.68)');
+      patch('texture(shapeDetailTexture, detailPosition).r','mix(.55,textureLod(shapeDetailTexture, detailPosition, 0.).r,.44)');
+      // Fade erosion to smooth the transition from double density
+      // to the coarse field when the projected weather footprint changes.
+      patch('if (mipLevel * 0.5 + (jitter - 0.5) * 0.5 < 0.5) {',
+        'if (mipLevel < 1.5) {');
+      patch('density = remapClamped(density * 2.0, vec4(modifier * 0.5), vec4(1.0));',
+        'density = mix(remapClamped(density * 2., modifier * .5, vec4(1.)), density, smoothstep(.5,1.5,mipLevel));');
       if(view){
+        // Changing the number of sun samples in whole steps also shifts
+        // every shadow probe. Keep them fixed and fade the distant term.
+        const count=src.match(/int iterationCount = int\(\s*max\(0\.0, remap\(mipLevel,[^;]+;/);
+        if(!count)throw Error('Missing cloud lighting count hook');
+        patch(count[0], 'int iterationCount = maxIterationCount;');
+        patch('return opticalDepth;\n}', 'return mix(opticalDepth,.5,smoothstep(.35,1.15,mipLevel));\n}');
+        patch('height < shadowTopHeight && mipLevel < 0.5','height < shadowTopHeight && mipLevel < .8');
+        patch('RECIPROCAL_PI4 * groundBounceScale;', 'RECIPROCAL_PI4 * groundBounceScale * (1.-smoothstep(.2,.8,mipLevel));');
+        // The first opaque samples carry the motion of the visible cloud face.
+        // Weight by absorbed light, not the air remaining behind each sample.
+        patch('transmittanceIntegral *= transmittance;', `
+          float contribution = transmittanceIntegral * (1. - transmittance);
+          transmittanceIntegral *= transmittance;`);
+        patch('weightedDistanceSum += rayDistance * transmittanceIntegral;', 'weightedDistanceSum += rayDistance * contribution;');
+        patch('transmittanceSum += transmittanceIntegral;', 'transmittanceSum += contribution;');
+        // Shadow samples are tens to hundreds of metres apart. Avoid
+        // amplifying sub-step wisps into black patches on the lit face.
+        patch('opticalDepth += media.extinction * stepSize;',
+          'opticalDepth += min(media.extinction * stepSize, 2.8);');
         // Midpoints and a continuous stride keep the phase intact even
         // when neighbouring rays enter the gaps between cloud layers.
         patch('float rayDistance = stepSize * jitter * 2.0;', 'float rayDistance = stepSize * jitter;');
@@ -844,10 +870,17 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   ];
   if(cells){
     clouds.coverage=.218;
-    clouds.clouds.minStepSize=NO_HISTORY?37:44;
-    clouds.clouds.perspectiveStepScale=1.004;
+    clouds.clouds.minStepSize=NO_HISTORY?24:44;
+    clouds.clouds.perspectiveStepScale=NO_HISTORY?1.005:1.004;
     clouds.clouds.maxIterationCount=435;
-    clouds.clouds.maxIterationCountToSun=6;
+    clouds.clouds.maxIterationCountToSun=NO_HISTORY?5:6;
+    if(NO_HISTORY){
+      // Finer integration along the view ray. Preserve the 18 km range
+      // and use broader lobes for the much sparser lighting samples.
+      clouds.clouds.minSecondaryStepSize=120;
+      clouds.clouds.secondaryStepScale=2.05;
+      clouds.shapeDetailRepeat.set(.002,.002,.002);
+    }
     LAYERS[0].height=835;
     LAYERS[0].shapeAmount=.76;
     LAYERS[0].densityScale=.16;
@@ -991,6 +1024,41 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // AFTER the effect is attached to a composer, so switching the mode resizes render
   // targets that actually have a size — set before this and it reallocates 0x0 ones.
   clouds.temporalUpscale = !NO_HISTORY;
+  if(NO_HISTORY){
+    // Full-frame rendering still runs Takram's temporal AA pass. Reproject
+    // each cloud with its own velocity. Nearest-depth dilation here otherwise
+    // steals motion from the plane or a different bank at every edge.
+    const resolve=clouds.cloudsPass.resolveMaterial;
+    const hook='vec4 depthVelocity = getClosestFragment(coord);';
+    if(!resolve.fragmentShader.includes(hook))throw Error('Missing cloud velocity hook');
+    resolve.fragmentShader=resolve.fragmentShader.replace(hook,
+      'vec4 depthVelocity = texelFetch(depthVelocityBuffer, coord, 0);');
+    // Filter the undersampled illumination in premultiplied space.
+    // Preserve the cloud silhouette and never blend across the aircraft.
+    const color='vec4 currentColor = texelFetch(colorBuffer, coord, 0);';
+    if(!resolve.fragmentShader.includes(color))throw Error('Missing cloud filter hook');
+    resolve.fragmentShader=resolve.fragmentShader.replace(color,color+`
+      if(currentColor.a > .05){
+        vec4 neighbours = textureOffset(colorBuffer, vUv, ivec2(-1,0))
+                        + textureOffset(colorBuffer, vUv, ivec2(1,0))
+                        + textureOffset(colorBuffer, vUv, ivec2(0,-1))
+                        + textureOffset(colorBuffer, vUv, ivec2(0,1));
+        vec4 local = neighbours + currentColor * 2.;
+        currentColor.rgb = local.rgb * (currentColor.a / local.a);
+      }`);
+    // Allow more history in the interior while keeping the tighter
+    // variance bounds at edges and after abrupt opacity changes.
+    const blend='outputColor = mix(clippedColor, currentColor, temporalAlpha);';
+    if(!resolve.fragmentShader.includes(blend))throw Error('Missing cloud blend hook');
+    resolve.fragmentShader=resolve.fragmentShader.replace(blend,`
+      float stable = smoothstep(.3,.88,currentColor.a)
+                   * (1.-smoothstep(.035,.19,abs(historyColor.a-currentColor.a)));
+      vec3 residual = historyColor.rgb - clippedColor.rgb;
+      vec3 tolerance = .08 * max(currentColor.rgb,vec3(.12));
+      clippedColor.rgb += stable * clamp(residual,-tolerance,tolerance);
+      outputColor = mix(clippedColor, currentColor, temporalAlpha);`);
+    resolve.needsUpdate=true;
+  }
   clouds.shadow.temporalPass = !NO_HISTORY;
   clouds.shadow.temporalJitter = !NO_HISTORY;
 

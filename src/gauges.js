@@ -221,7 +221,7 @@ export class Gauges {
     this.harrier=document.documentElement.dataset.plane==='harrier';
     this.x15=document.documentElement.dataset.plane==='x15';
     this.vMax=document.documentElement.dataset.plane==='b52'?1200:this.x15?1440:this.harrier?1250:this.heli?180:this.flyer?90:this.u2?675:V_MAX;
-    this.dialMax=this.x15||this.harrier?100:this.heli?8:this.flyer?12:RPM_MAX/100;
+    this.dialMax=this.x15?150:this.harrier?100:this.heli?8:this.flyer?12:RPM_MAX/100;
     this.W = CELL * N;
     canvas.width = Math.round(this.W * SCALE * DPR); canvas.height = Math.round(HGT * SCALE * DPR);
     canvas.style.width = Math.round(this.W * SCALE) + 'px';
@@ -297,16 +297,18 @@ export class Gauges {
     cx = this.cx[TAC];
     const tr = (r) => r / this.dialMax;
     if(this.x15){
-      ring(g,cx,cy,R-13,sweepAng(0),sweepAng(.12),WARN,3);
-      ring(g,cx,cy,R-13,sweepAng(.12),sweepAng(1),'rgba(110,225,140,0.9)',3);
+      ring(g,cx,cy,R-13,sweepAng(tr(40)),sweepAng(tr(100)),'#75db91',3);
+      ring(g,cx,cy,R-13,sweepAng(tr(100)),sweepAng(tr(125)),'#ffc450',3);
+      ring(g,cx,cy,R-13,sweepAng(tr(125)),sweepAng(1),WARN,3);
     }else{
-    ring(g, cx, cy, R - 13, sweepAng(tr(this.harrier?80:this.heli?5.4:this.flyer?7.3:18)), sweepAng(tr(this.harrier?94:this.heli?6.1:this.flyer?10.2:27)), 'rgba(110,225,140,0.9)', 3);
-    ring(g, cx, cy, R - 13, sweepAng(tr(this.harrier?96:this.heli?6.3:this.flyer?10.5:28)), sweepAng(1), WARN, 3);
+      ring(g, cx, cy, R - 13, sweepAng(tr(this.harrier?80:this.heli?5.4:this.flyer?7.3:18)), sweepAng(tr(this.harrier?94:this.heli?6.1:this.flyer?10.2:27)), 'rgba(110,225,140,0.9)', 3);
+      ring(g, cx, cy, R - 13, sweepAng(tr(this.harrier?96:this.heli?6.3:this.flyer?10.5:28)), sweepAng(1), WARN, 3);
     }
-    const step=this.x15||this.harrier?20:this.heli?1:this.flyer?2:5;
-    ticks(g, cx, cy, A0, A0 + SWEEP, this.dialMax, step, R - 6, 3.5, 7);
+    const step=this.x15?25:this.harrier?20:this.heli?1:this.flyer?2:5;
+    const tickSize=this.x15?5:1;
+    ticks(g, cx, cy, A0, A0 + SWEEP, this.dialMax/tickSize, step/tickSize, R - 6, 3.5, 7);
     for (let r = step; r <= this.dialMax; r += step) label(g, cx, cy, A0 + SWEEP * tr(r), String(r), R - 19, 8.5);
-    caption(g, cx, cy, this.x15?'FUEL %':this.harrier?'NOZZLE °':this.heli?'ROTOR x100':'RPM x100');
+    caption(g, cx, cy, this.x15?'POWER %':this.harrier?'NOZZLE °':this.heli?'ROTOR x100':'RPM x100');
 
     // --- G meter: amber from sustained-load territory, red at the 4.5 g limit
     cx = this.cx[GEE];
@@ -418,13 +420,14 @@ export class Gauges {
     // there is something beyond full throttle, and it costs one multiply.
     const od = dead ? 0 : (phys.overdrive || 0);
     const power = dead ? 0 : phys.enginePower;
-    const dial = this.x15?phys.fuelFraction*100:this.harrier ? phys.nozzle : dead ? 0 :
+    const dial = this.x15?power*100:this.harrier ? phys.nozzle : dead ? 0 :
       (this.heli ? phys.rotorRPM : this.flyer ? phys.flyerRPM : 600 * phys.engineHealth + power * 2400)/100;
     // clamped just past full scale so the needle PINS against the stop rather than
     // wrapping back around the dial and reading as a low RPM
-    needle(g, cx, cy, sweepAng(Math.min(1.04, dial / this.dialMax)), R - 12, od > 0.05 ? WARN : INK);
+    const powerInk=this.x15?(power>1.25?WARN:power>1?'#ffc450':INK):(od>.05?WARN:INK);
+    needle(g, cx, cy, sweepAng(Math.min(1.04, dial / this.dialMax)), R - 12, powerInk);
     hub(g, cx, cy);
-    digital(g, cx, cy, Math.round(this.x15?dial:power * 100) + '%', od > 0.05 ? WARN : INK);
+    digital(g, cx, cy, Math.round(power * 100) + '%', powerInk);
 
     // G METER — stress rides the rim as a filling red arc
     cx = this.cx[GEE];
