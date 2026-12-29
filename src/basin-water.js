@@ -42,6 +42,8 @@ const ripples=`
  vec2 g=eddy((wind+down.yx)*vec2(5.,3.)+swell.ag*2.-t*1.65).rg-.5;
  vec2 slope=(s*.094+f*.102+g*.079+(.5-swell.ag)*.055)
              *(.64+.63*swell.r)*mix(.48,1.,smoothstep(.0,2.6,depth));
+ vec3 rotor=rotorRipples(vLakeWorld,length(fwidth(vLakeWorld.xz)));
+ slope-=rotor.xy;
  vec3 n=normalize(vec3(slope.x,1.,slope.y));
  normal=mat3(viewMatrix)*n;
  vec3 eye=normalize(cameraPosition-vLakeWorld);
@@ -65,7 +67,7 @@ const ripples=`
             *(1.-smoothstep(7.,28.,abs(center.x)+6.*(swell.g-.5)));
  float streak=eddy((p-down*2.)*vec2(.64,.22)+swell.ba*2.).g;
  float foam=clamp(fringe*.62+vLower*(spray*(.54+.53*froth)+plume*smoothstep(.35,.8,streak*.6+froth*.4)),0.,1.);
- foam=max(foam,disturbedWater(vLakeWorld,froth));
+ foam=max(max(foam,rotor.z),disturbedWater(vLakeWorld,froth));
 `;
 const optics=`
  vec3 sky=mix(lakeHorizon,lakeSky,sqrt(max(0.,ray.y)));

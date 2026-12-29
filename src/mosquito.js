@@ -19,17 +19,17 @@ export const contact={
 function exposure(r,tail){
   const pos=[],colour=[],indices=[];
   const bands=[.09,.135,.28,.66,.868,.88,.90,.911,.933,.946,.986,1];
-  const steps=24,arc=tail?1.38:.58;
+  const steps=32,arc=tail?1.56:.79;
   for(const s of [-1,1]){
     for(let i=0;i<bands.length;i++){
       const d=bands[i],c=new T.Color(d>.94?0xff963a:d>=.88&&d<=.90?0xd4d7cf:0x273440);
       for(let j=0;j<=steps;j++){
         const u=(j/steps)*2-1;
-        const a=u*arc*(1+.35*(1-d));
-        const alpha=(tail?.20:.24)*Math.pow(1-u*u,2)*
-          Math.min(1,(1-d)*68,(d-.09)*24)*(.55+.35/(d+.14));
+        const a=u*arc*(1+(tail?0:.19)*(1-d));
+        const alpha=(tail?.145:.185)*Math.pow(1-u*u,2)*
+          Math.min(1,(1-d)*38,(d-.09)*28)*(.36+.51/(d+.11));
         const k=pos.length/3,prev=k-steps-1;
-        pos.push(s*d*r*Math.cos(a),0,s*d*r*Math.sin(a));
+        pos.push(s*d*r*Math.cos(a),tail?0:d*r*.033,s*d*r*Math.sin(a));
         colour.push(c.r,c.g,c.b,alpha);
         if(i&&j)indices.push(prev-1,prev,k,prev-1,k,k-1);
       }
@@ -444,10 +444,13 @@ export function updatePlaneVisual(plane,input,p,dt=0){
   plane.disc.rotation.set(p.discPitch||0,0,p.discBank||0);
   plane.swash.rotation.copy(plane.disc.rotation);
   plane.swash.position.y=.974+.023*p.throttle;
-  plane.sweep.position.y=.018*rate*p.throttle;
+  // Match the exposure cone to the blade tips under collective.
+  plane.sweep.scale.y=rate*p.throttle;
   plane.sweep.rotation.y=plane.main.rotation.y;
   plane.tailSweep.rotation.y=plane.anti.rotation.y;
-  const moving=rate>.6;
+  const blend=T.MathUtils.smoothstep(rate,.14,.87);
+  plane.sweep.material.opacity=plane.tailSweep.material.opacity=blend;
+  const moving=blend>0;
   plane.sweep.visible=moving;plane.tailSweep.visible=moving;
   for(const {blade,s,main,mats} of plane.blades){
     blade.rotation.x=s*(main?.045+.16*p.throttle:.13+.12*(input.yawSm||0));
@@ -456,7 +459,7 @@ export function updatePlaneVisual(plane,input,p,dt=0){
       if(m.transparent!==moving){
         m.transparent=moving;m.depthWrite=!moving;m.needsUpdate=true;
       }
-      m.opacity=moving?(main?.165:.075):1;
+      m.opacity=1-blend*(main?.879:.958);
     }
   }
   plane.beacon.color.setHex(!p.crashed&&p.time%1.35<.105?0xff3932:0x82170f);

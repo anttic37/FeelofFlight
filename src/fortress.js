@@ -9,7 +9,7 @@ export async function loadPlane(){
     exhaustPorts:[],engines:[],sides:[],gear:[],doors:[],groundContact:{
       main:[3.58,-3.09,-1.7],tail:[0,-1.27,10.38],mainHalfTrack:3.58,bellyHeight:1.55,
       mainPort:[-3.58,-3.09,-1.7],mainStarboard:[3.58,-3.09,-1.7]}};
-  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,finish}=assembly(plane);
+  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,finish}=assembly(plane);
   const texture=skin();
   plane.sheetLoad=texture.userData.load;
   const olive=paint(0x7c805b,.29,.45,texture),dark=paint(0x535940,.26,.51,texture),
@@ -173,8 +173,9 @@ export async function loadPlane(){
     sphere(tip,new T.MeshBasicMaterial({color:s<0?0xff3f32:0x50ffa6}),0,.01,0,.088,.085,.136);
     const hinge=(parent,label,role,x,y,z,length,d,rise)=>{
       const o=bind(part(parent,title+label,s*x,y,z),17,3.2,role+side,0,{density:8});
-      foil(o,olive,s,[[0,0,-.064,d,.105],[length,rise,-.27,d*.58,.063],[length+.11,rise,-.27,d*.45,.002]]);
-      for(let j=1;j<5;j++)box(o,dark,s*length*j/5,rise*j/5,-.043*j,.084,.144,.217);
+      const sweep=role==='flap'?-.157:role==='aileron'?-.14:-.176;
+      hingedFoil(o,olive,s,[[0,0,0,d,.105],[length,rise,sweep,d*.58,.063],[length+.11,rise,sweep,d*.45,.002]]);
+      for(let j=1;j<5;j++)box(o,dark,s*length*j/5,rise*j/5,sweep*j/5,.084,.115,.149);
       return o;
     };
     const flap=hinge(wing,'flap','flap',1.33,.034,1.717,7.764,.93,.54);
@@ -213,6 +214,7 @@ export async function loadPlane(){
         const end=foil(prop,gold,1,[[1.734,.123,-.094,.079,.019],[1.803,.134,-.067,.056,.018],[1.831,.139,-.016,.02,.002]]);
         for(const m of [blade,end])m.rotation.set(1.19,0,a,'ZXY');
       }
+      prop.bladeMaterials=[black,gold];
       tube(prop,rim,.197,0,.271);
       sphere(prop,dark,0,0,-.149,.199,.199,.148);
       plane.engines.push({engine,wing,prop,s,inner,phase:plane.engines.length*1.27,spool:0});
@@ -242,9 +244,9 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     const flutter=input.flightMotion===0||p.crashed?0:(p.throttle||0)*.0016*Math.sin(10*t+.7*s)
       +.006*plane.sheetLoad.y+.0018*plane.sheetLoad.z;
     wing.rotation.z=s*((input.wingFlexSm||0)*.023+flutter);
-    aileron.rotation.x=-s*(input.rollSm||0)*.36;
-    flap.rotation.x=(p.flapTransit||0)*.71;
-    elevator.rotation.x=-(input.pitchSm||0)*.41;
+    aileron.quaternion.setFromAxisAngle(aileron.hingeAxis,-s*(input.rollSm||0)*.36);
+    flap.quaternion.setFromAxisAngle(flap.hingeAxis,(p.flapTransit||0)*.71);
+    elevator.quaternion.setFromAxisAngle(elevator.hingeAxis,-(input.pitchSm||0)*.41);
   }
   plane.rudder.rotation.y=(input.yawSm||0)*.52;
   plane.beacon.color.setHex(t%1.62<.165?0xff4b36:0x781a11);

@@ -32,6 +32,15 @@ assert.ok(plane.inletDoors.every(({door})=>Math.abs(door.rotation.y)>.3));
 updatePlaneVisual(plane,{},{gearTransit:0,throttle:1,airspeed:120});
 assert.ok(plane.inletDoors.every(({door})=>Math.abs(door.rotation.y)<.05));
 assert.ok(plane.legs.every(({leg})=>!leg.visible));
+updatePlaneVisual(plane,{rollSm:1,yawSm:-1},{flapTransit:1});
+for(const {flap,aileron,s} of plane.wings){
+  for(const [panel,x,y,z] of [[flap,1.84,-.299,.187],[aileron,1.738,-.24,.217]]){
+    const end=new THREE.Vector3(s*x,y,z);
+    assert.ok(end.distanceTo(end.clone().applyQuaternion(panel.quaternion))<1e-6,'hinge tip must stay seated');
+    const rear=new THREE.Vector3(0,0,.5).applyQuaternion(panel.quaternion);
+    assert.ok(panel===flap?rear.y<-.3:s*rear.y>.15,'mirrored deflections');
+  }
+}
 const p=new HarrierFlight(()=>({h:0,type:'runway'}));
 p.configureAirframe(plane.groundContact);
 p.sampleWind=()=>p.wind.set(0,0,0);

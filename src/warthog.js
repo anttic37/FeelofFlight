@@ -26,7 +26,7 @@ export async function loadPlane(){
   });
   const graphite=paint(0x47535d,.59,.42),faded=paint(0x80939e,.36,.57,map);
   const red=paint(0xbd3825),white=paint(0xebeada);
-  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,finish}=assembly(plane);
+  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,finish}=assembly(plane);
   const hull=bind(part(root,'Fuselage shell'),89,2.7,null,null,{retainCore:true,density:24,hitPoints:154});
   const shell=loft(hull,grey,[[-8.23,.001,.001,-.24],[-8.09,.34,.33,-.21],[-7.75,.57,.53,-.16],
     [-7.12,.72,.69,-.12],[-6.3,.77,.78,-.06],[-5.25,.78,.85],[-4,.81,.94,.06],
@@ -134,7 +134,8 @@ export async function loadPlane(){
     leg(s*2.64,1.02,title+'main gear');
     function hinge(parent,name,role,x,y,z,length,depth,rise){
       const o=bind(part(parent,title+name,s*x,y,z),21,3.8,role+side,0,{density:9});
-      foil(o,light,s,[[0,0,0,depth,.081],[length,rise,-.08,depth-.08,.058],[length+.01,rise,-.08,depth-.08,0]]);
+      const sweep=role==='elevator'?0:role==='flap'?-.05:-.08;
+      hingedFoil(o,light,s,[[0,0,0,depth,.081],[length,rise,sweep,depth-.08,.058],[length+.01,rise,sweep,depth-.08,0]]);
       return o;
     }
     const flap=hinge(wing,'flap','flap',.83,0,1.73,3.87,.74,.156);
@@ -219,9 +220,9 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     const motion=input.flightMotion!==0 ? 1:0;
     const shudder=motion*plane.spin*Math.sin(t*84+side.s*.46);
     side.wing.rotation.z=side.s*((input.wingFlexSm||0)*.023+.005*shudder+.009*plane.kick*motion);
-    side.flap.rotation.x=(p.flapTransit||0)*.63;
-    side.aileron.rotation.x=-side.s*(input.rollSm||0)*.39;
-    side.elevator.rotation.x=-(input.pitchSm||0)*.42;
+    side.flap.quaternion.setFromAxisAngle(side.flap.hingeAxis,(p.flapTransit||0)*.63);
+    side.aileron.quaternion.setFromAxisAngle(side.aileron.hingeAxis,-side.s*(input.rollSm||0)*.39);
+    side.elevator.quaternion.setFromAxisAngle(side.elevator.hingeAxis,-(input.pitchSm||0)*.42);
     side.rudder.rotation.y=(input.yawSm||0)*.41;
     const failed=side.s===p.failedEngine;
     const active=!p.crashed && !failed && side.engine.parent===plane.group;

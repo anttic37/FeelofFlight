@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {rotorFX} from './water-disturbance.js';
 import {ATMO} from './atmosphere.js';
 
 // Bake a few families of sprays once. The same indexed geometry and mipmapped
@@ -140,9 +141,9 @@ export function plantMaterial(kind,color=0xffffff){
  const mat=new T.MeshStandardMaterial({roughness:1,color,map:spray(shrub?1:kind),alphaTest:shrub?.39:.35,side:T.DoubleSide,vertexColors:true});
  const range=hedge?[2300,3600]:site?[700,1300]:kind===9?[475,810]:kind===6||kind===7?[107,244]:[185,420];
  mat.onBeforeCompile=shader=>{
-  Object.assign(shader.uniforms,ATMO,{uBreeze:wind,uPatchRange:{value:new T.Vector2(...range)},uFlex:{value:shrub?.041:.145}});
+  Object.assign(shader.uniforms,ATMO,rotorFX,{uBreeze:wind,uPatchRange:{value:new T.Vector2(...range)},uFlex:{value:shrub?.041:.145}});
   // The shared terrain/cloud shadow chunks expect a view-space position.
-  shader.vertexShader='uniform vec3 uBreeze;uniform vec2 uPatchRange;uniform float uFlex;\n'+shader.vertexShader.replace(
+  shader.vertexShader='uniform vec4 uRotorWash;uniform vec2 uRotorRing;uniform vec3 uBreeze;uniform vec2 uPatchRange;uniform float uFlex;\n'+shader.vertexShader.replace(
    '#include <begin_vertex>',`#include <begin_vertex>
    vec3 base=(modelMatrix*instanceMatrix[3]).xyz;
    float dist=distance(base,cameraPosition);
@@ -152,6 +153,19 @@ export function plantMaterial(kind,color=0xffffff){
    float phase=dot(base.xz,vec2(.13,.21))+uBreeze.z*2.4;
    float gust=.65+.43*sin(phase)+.17*sin(phase*1.93+position.x*2.3);
    center.xz+=uBreeze.xy*(uFlex*uv.y*gust*weight);
+   if(uRotorWash.w>0. && uv.y>0.){
+     vec2 v=(modelMatrix*center).xz-uRotorWash.xy;
+     float r2=dot(v,v),reach=uRotorRing.x*2.85;
+     if(r2<reach*reach){
+       float r=sqrt(r2),t=uRotorRing.y;
+       float bend=uRotorWash.w*smoothstep(.15,1.9,r)*(1.-smoothstep(.31,1.,r/reach))
+          *(.86+.13*sin(r*4.-t*11.+phase)+.09*sin(r*8.-t*16.));
+       float h=length(instanceMatrix[1].xyz)*max(.0,position.y+(uFlex<.1?.23:.14))*weight;
+       float a=clamp(bend*uFlex*10.4,0.,1.35);
+       center.xz+=(v+.23*vec2(-v.y,v.x))*(sin(a)*h/max(.1,r));
+       center.y-=h*(1.-cos(a));
+     }
+   }
    vec4 mvPosition=modelViewMatrix*center;
    gl_Position=projectionMatrix*mvPosition;`);
   shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>',`

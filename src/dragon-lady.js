@@ -11,7 +11,7 @@ export async function loadPlane(){
   const plane={group,manifest:{revision:group.name},flexMeshes:[],collisionParts:[],breakawayParts:[],
     exhaustPorts:[],sides:[],wings:[],legs:[],groundContact:{main,mainPort:[-.16,-1.47,-1.1],
       mainStarboard:main,mainHalfTrack:.16,tail:[0,-1.47,5.75],bellyHeight:.86}};
-  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,finish}=assembly(plane);
+  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,finish}=assembly(plane);
   const surface=skin();
   plane.sheetLoad=surface.userData.load;
   const black=paint(0x222934,.24,.53,surface),edge=paint(0x313947,.33,.46,surface);
@@ -75,7 +75,7 @@ export async function loadPlane(){
   foil(fin,black,1,[[.355,0,-1.71,2.82,.169],[.68,0,-.52,2.89,.146],[2.92,0,1.53,3.15,.082],
     [3.15,0,1.81,3.18,.069],[3.18,0,2.01,3.18,.064]]);
   const rudder=plane.rudder=bind(part(fin,'Rudder',.33,0,2.825),12,1.46,'rudder',0);
-  foil(rudder,edge,1,[[0,0,0,.758,.095],[2.67,0,.29,.74,.065],[2.84,0,.34,.682,.041]]);
+  hingedFoil(rudder,edge,1,[[0,0,0,.758,.095],[2.67,0,.312,.74,.065],[2.84,0,.332,.682,.041]]);
   box(fin,boot,3.178,0,2.57,.054,.151,1.22);
 
   for(const s of [-1,1]){
@@ -94,9 +94,9 @@ export async function loadPlane(){
       [8.52,.095,-1.115,1.485,.14],[12,.149,-.58,1.557,.104],
       [15.72,.237,.18,1.628,.063],[15.94,.245,.35,1.66,.051],[15.98,.253,.54,1.63,.028]]);
     const flap=bind(part(wing,side+' flap',s*.87,.012,1.303),12,2.33,'flap'+side,0);
-    foil(flap,edge,s,[[0,0,0,.84,.087],[7.6,.084,.173,.837,.056]]);
+    hingedFoil(flap,edge,s,[[0,0,0,.84,.087],[7.6,.084,.173,.837,.056]]);
     const aileron=bind(part(wing,side+' aileron',s*8.53,.095,1.478),9,2.16,'aileron'+side,0);
-    foil(aileron,edge,s,[[0,0,0,.655,.053],[7.18,.14,.145,.49,.033]]);
+    hingedFoil(aileron,edge,s,[[0,0,0,.655,.053],[7.18,.14,.145,.49,.033]]);
     for(const x of [2.3,5.2,7.77,9.7,12.1,14.4])
       box(wing,frame,s*x,.015*x-.087,1.31+.021*x,.059,.069,.28);
     const pod=bind(part(wing,side+' superpod',s*6.86,.037,.02),18,1.58,null,0);
@@ -111,7 +111,7 @@ export async function loadPlane(){
     const tail=bind(part(group,side+' tailplane',0,.084,6.58),17,1.9,'stabilizer'+side,1);
     foil(tail,black,s,[[.25,0,-.33,1.44,.122],[3.69,.06,.65,1.714,.054],[3.79,.066,.78,1.73,.019]]);
     const elevator=bind(part(tail,side+' elevator',s*.45,0,1.429),11,1.5,'elevator'+side,0);
-    foil(elevator,edge,s,[[0,0,0,.655,.06],[3.21,.06,.269,.667,.027]]);
+    hingedFoil(elevator,edge,s,[[0,0,0,.655,.06],[3.21,.06,.269,.667,.027]]);
     const pogo=part(wing,side+' launch outrigger',s*10.4,.116,.01);
     rod(pogo,steel,[0,0,0],[0,-1.487,0],.035);
     rod(pogo,frame,[0,-.25,.25],[0,-1.21,0],.021);
@@ -151,18 +151,18 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
   for(const leg of plane.legs){
     leg.rotation.x=(1-down)*1.57;
     leg.visible=down>.012;
-    leg.scale.setScalar(leg.visible?Math.min(1,down*4):.001);
+    leg.scale.setScalar(leg.visible?1:.001);
   }
   if(!dt)plane.launch=!!p.grounded;
   else if(!p.grounded)plane.launch=false;
   for(const {s,wing,flap,aileron,elevator,pogo} of plane.wings){
     const flex=(input.wingFlexSm||0)*.052+.003*plane.sheetLoad.y;
     wing.rotation.z=s*(p.grounded?0:.023+flex);
-    flap.rotation.x=.61*(p.flapTransit||0);
-    aileron.rotation.x=-s*.32*(input.rollSm||0);
-    elevator.rotation.x=-.36*(input.pitchSm||0);
+    flap.quaternion.setFromAxisAngle(flap.hingeAxis,.61*(p.flapTransit||0));
+    aileron.quaternion.setFromAxisAngle(aileron.hingeAxis,-s*.32*(input.rollSm||0));
+    elevator.quaternion.setFromAxisAngle(elevator.hingeAxis,-.36*(input.pitchSm||0));
     pogo.visible=plane.launch;
     pogo.scale.setScalar(plane.launch?1:.001);
   }
-  plane.rudder.rotation.x=(input.yawSm||0)*.41;
+  plane.rudder.quaternion.setFromAxisAngle(plane.rudder.hingeAxis,(input.yawSm||0)*.41);
 }

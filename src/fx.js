@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {addNear} from './near-air.js';
-import {clearWaterFX,advanceWaterFX,strikeWater} from './water-disturbance.js';
+import {clearWaterFX,advanceWaterFX,strikeWater,rotorFX} from './water-disturbance.js';
 import { createCrashFX } from './crashfx.js';
 import { createGroundFire } from './ground-fire.js';
 import { SURFACE_TINT } from './atmosphere.js';
@@ -83,11 +83,13 @@ function puffBatch(group,tex,size,additive,exhaust=false){
   mesh.frustumCulled=false;mesh.visible=false;mesh.renderOrder=additive?6:5;group.add(mesh);
   const pool=Array.from({length:size},()=>({visible:false,position:new THREE.Vector3(),
     scale:new THREE.Vector3(),material:{rotation:0,opacity:0,color:new THREE.Color()}}));
+  const streams=[centre,scale,rgba,motion];
   function upload(velocities,ballistic,flow){
     let n=0;
     for(let i=0;i<pool.length;i++){
       const s=pool[i];
       if(!s.visible)continue;
+      if(s.material.opacity<.002){s.visible=false;continue;}
       const stretch=flow ? .046 : additive ? .034 : ballistic[i] ? .067 : .023;
       motion.setXYZ(n,(velocities[3*i]-(flow?.x||0))*stretch,
         (velocities[3*i+1]-(flow?.y||0))*stretch,(velocities[3*i+2]-(flow?.z||0))*stretch);
@@ -96,7 +98,11 @@ function puffBatch(group,tex,size,additive,exhaust=false){
       rgba.setXYZW(n++,c.r,c.g,c.b,o);
     }
     mesh.visible=n>0;geo.instanceCount=n;
-    if(n)centre.needsUpdate=scale.needsUpdate=rgba.needsUpdate=motion.needsUpdate=true;
+    if(n)for(const attr of streams){
+      attr.clearUpdateRanges();
+      if(n<pool.length*.75)attr.addUpdateRange(0,n*attr.itemSize);
+      attr.needsUpdate=true;
+    }
   }
   return {pool,upload,mesh};
 }
@@ -189,10 +195,10 @@ function propBlur(group,hubs,plane){
     const x=(i%256-127.5)/128,y=((i>>8)-127.5)/128,r=Math.hypot(x,y);
     if(r>1)continue;
     const phase=blades*(Math.atan2(y,x)-.11*r);
-    const sweep=Math.pow(.5+.5*Math.cos(phase),2);
+    const sweep=Math.pow(.5+.5*Math.cos(phase),3);
     const edge=flyer?0:THREE.MathUtils.smoothstep(r,.92,.975)*(.45+.55*sweep);
     for(let n=0;n<3;n++)im.data[i*4+n]=tint[n]*(1-edge)+tips[n]*edge;
-    im.data[i*4+3]=(29+116*sweep)*THREE.MathUtils.smoothstep(r,.13,.34)
+    im.data[i*4+3]=(44+96*sweep)*THREE.MathUtils.smoothstep(r,.13,.34)
       *(1-THREE.MathUtils.smoothstep(r,.936,1));
   }
   ctx.putImageData(im,0,0);
@@ -203,20 +209,55 @@ function propBlur(group,hubs,plane){
   disks.name='Propeller exposure';disks.visible=false;disks.frustumCulled=false;
   addNear(group,disks);
   const transform=new THREE.Matrix4();
+  // Fade only blades. The spinner, hub and shaft remain solid. Preserve
+  // shared paint elsewhere, and restore the intact blades before breakup.
+  const props=hubs.map((hub,i)=>{
+    const copies=new Map(),moving=[];
+    hub.traverse(o=>{
+      if(!o.isMesh||!(hub.bladeMaterials?.includes(o.material)||o.name.includes('cuffed_airfoil_blade')))return;
+      if(!copies.has(o.material)){
+        const m=o.material.clone();
+        m.transparent=true;m.depthWrite=false;m.forceSinglePass=true;
+        copies.set(o.material,m);
+      }
+      moving.push({o,solid:o.material,blur:copies.get(o.material)});
+    });
+    return {hub,moving,drive:plane.engines?.[i]};
+  });
+  // Each engine coasts down independently. Keep the four exposures in one draw.
+  const exposure=new THREE.InstancedBufferAttribute(new Float32Array(hubs.length),1);
+  disks.geometry.setAttribute('exposure',exposure);
+  mat.opacity=flyer?.68:.88;
+  mat.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute float exposure; varying float vExposure;\n'+
+      shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvExposure=exposure;');
+    shader.fragmentShader='varying float vExposure;\n'+
+      shader.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.a*=vExposure;');
+  };
   return (phys,power)=>{
-    disks.visible=false;
-    if(!phys||phys.crashed||!plane.group.visible)return;
-    mat.opacity=flyer?.43*phys.flyerRPM/1020:.69*THREE.MathUtils.smoothstep(power,.08,.92);
-    if(mat.opacity<.01)return;
+    const running=phys&&!phys.crashed&&plane.group.visible;
     let count=0;
-    for(const hub of hubs){
+    for(const {hub,moving,drive} of props){
       let root=hub;
       while(root&&root!==plane.group&&root.visible)root=root.parent;
-      if(root!==plane.group)continue;
+      const rpm=!running||root!==plane.group?0:flyer?phys.flyerRPM/1020:(drive?.spool??power);
+      const fade=THREE.MathUtils.smoothstep(rpm,.07,flyer?1:.62);
+      for(const {o,solid,blur} of moving){
+        o.material=fade>0?blur:solid;
+        blur.opacity=1-fade;
+        // Keep geometry available to contact measurement at full RPM.
+        blur.visible=fade<.99;
+      }
+      if(fade<.01)continue;
+      if(exposure.getX(count)!==Math.fround(fade)){
+        exposure.setX(count,fade);
+        exposure.needsUpdate=true;
+      }
       hub.updateWorldMatrix(true,false);
       transform.copy(hub.matrixWorld);
       disks.setMatrixAt(count++,transform);
     }
+    if(!count){disks.visible=false;disks.count=0;return;}
     disks.count=count;disks.visible=count>0;disks.instanceMatrix.needsUpdate=true;
   };
 }
@@ -454,25 +495,27 @@ export function createFX(scene,plane) {
     // scream past a few metres up. Nothing sells "fast and low" like the ground
     // reacting to you — emitted behind and below, so it streams away astern.
     const minWash=phys.isFlyer?8:28;
-    if(phys.isHeli&&!phys.crashed&&phys.altitude<11&&phys.surfaces.propeller){
-      const height=phys.altitude;
-      const wash=(1-height/11)*Math.sqrt(phys.throttle)*phys.rotorRPM/590;
-      // The jet hits behind a moving, tilted disc. Advect its centre
-      // with the breeze before spreading dust out across the ground.
-      const lag=(height+1.16)/21;
-      jet.set(0,1,0).applyQuaternion(phys.quat);
-      const cx=phys.pos.x+lag*(phys.wind.x-.59*phys.vel.x-jet.x*12);
-      const cz=phys.pos.z+lag*(phys.wind.z-.59*phys.vel.z-jet.z*12);
-      washAcc+=dt*wash*91;
+    if(phys.isHeli&&!phys.crashed&&phys.surfaces.propeller&&rotorFX.uRotorWash.value.w>.025){
+      const wash=rotorFX.uRotorWash.value,ring=rotorFX.uRotorRing.value;
+      const rate=wash.w*78;
+      washAcc+=dt*rate;
       while(washAcc>=1){
-        washAcc--;
-        const a=Math.random()*6.283,r=1.55+Math.random()*1.25;
-        const x=Math.cos(a),z=Math.sin(a),bx=cx+r*x,bz=cz+r*z;
-        const surface=phys.surfaceAt(bx,bz),water=surface.type==='water';
-        const k=3+wash*10;
-        spawn(bx,Math.max(0,surface.h)+.09,bz,water?COL_SPRAY:surface.h>660?powder:COL_DUST,
-          (surface.type==='runway'?.13:.49)*wash,.47,1.7+Math.random()*1.3,.45+Math.random()*.56,
-          x*k-z*1.53+phys.wind.x,.5+Math.random()*1.7,z*k+x*1.53+phys.wind.z);
+        const lag=--washAcc/rate;
+        const a=Math.random()*6.283,x=Math.cos(a),z=Math.sin(a);
+        const r=ring.x*(.47+.48*Math.random()+.09*Math.sin(3*a+ring.y*4));
+        const bx=wash.x+r*x-phys.vel.x*lag,bz=wash.y+r*z-phys.vel.z*lag;
+        const surface=phys.surfaceAt(bx,bz),water=surface.type==='water',run=surface.type==='runway';
+        const k=2.8+wash.w*(5+Math.random()*5),swirl=.21*k;
+        const vx=x*k-z*swirl+phys.wind.x,vz=z*k+x*swirl+phys.wind.z;
+        const vy=.45+wash.w*(water?2.45:1.55)*Math.random();
+        const height=Math.max(0,surface.h);
+        const colour=water?COL_SPRAY:run?COL_SMOKE:height>660?powder:COL_DUST;
+        const alpha=water?.31:run?.13:height<6?.94:.8;
+        // Backdate within the frame like the exhaust, avoiding rings of
+        // synchronised particles on slow frames. Reuse the contact pool.
+        spawn(bx+vx*(lag-dt),height+.14+vy*(lag-dt),bz+vz*(lag-dt),colour,
+          alpha*wash.w,.45+Math.random()*.86,(water?2.1:3.3)+Math.random()*1.55,
+          .57+Math.random()*.55,vx,vy,vz);
       }
     }else if (!phys.isHeli&&!phys.grounded && !phys.crashed && phys.speed > minWash) {
       const agl = phys.altitude;
@@ -584,10 +627,13 @@ export function createFX(scene,plane) {
         const side=plane.sides.find(s=>s.s===phys.failedEngine);
         if(side&&side.engine.parent===plane.group){
           const heat=Math.min(1,phys.engineFire);
+          side.engine.updateWorldMatrix(true,false);
           fireAcc+=dt*76;
           while(fireAcc>=1){
             const lag=--fireAcc/76;
-            side.engine.localToWorld(p.set((Math.random()-.5)*.8,Math.random()*.6,side.nozzleZ??5));
+            const outlet=side.outletOffset?(Math.random()<.5?-1:1)*side.outletOffset:0;
+            p.set(outlet+(Math.random()-.5)*(outlet?.44:.8),(Math.random()-.5)*(outlet?.44:.6),
+              side.nozzleZ??5).applyMatrix4(side.engine.matrixWorld);
             p.addScaledVector(phys.vel,-lag);
             jet.set(Math.random()*4-2,2+Math.random()*5,19+Math.random()*18)
               .applyQuaternion(phys.quat).addScaledVector(phys.vel,.91);
@@ -637,6 +683,9 @@ export function createFX(scene,plane) {
       const wet=phys.isX15?0:1-THREE.MathUtils.smoothstep(phys.altitude,40,360);
       const rate=38;
       jetMist+=dt*rate;
+      if(jetMist>=1)for(const side of bomber.sides){
+        if(side.heat&&side.engine.parent===bomber.group)side.engine.updateWorldMatrix(true,false);
+      }
       while(jetMist>=1){
         const lag=--jetMist/rate;
         for(const side of bomber.sides){
@@ -645,7 +694,7 @@ export function createFX(scene,plane) {
           const smoke=.025+.39*n*n+.16*wet*THREE.MathUtils.smoothstep(n,.72,1)+.16*side.surge+.12*cold;
           for(let d=-1;d<=1;d+=2){
             const phase=side.phase+d*1.7-lag*45;
-            side.engine.localToWorld(p.set(d*.805,0,side.nozzleZ));
+            p.set(d*side.outletOffset,0,side.nozzleZ).applyMatrix4(side.engine.matrixWorld);
             jet.set(1.35*Math.sin(phase)+Math.random()-.5,1.3*Math.cos(.74*phase),
               (phys.attached?219:28)+n*25).applyQuaternion(bomber.group.quaternion).addScaledVector(moving,phys.attached?0:.83);
             p.addScaledVector(moving,-lag).addScaledVector(jet,lag-dt);

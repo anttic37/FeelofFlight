@@ -134,6 +134,8 @@ if(footprint<15.) slope += transpose(crossSea)*oceanSlope(crossSea*warped*.12+ve
 if(footprint<3.5) slope += oceanSlope(p*.52+vec2(uTime*.11,-uTime*.063)) * .024
   * (1.-smoothstep(.5,3.5,footprint));
 slope *= mix(.28,1.,smoothstep(0.,6.,depth))*wind;
+vec3 rotor=rotorRipples(vWorldPos,footprint);
+slope+=rotor.xy;
 vec3 N = normalize(vec3(-slope.x,1.,-slope.y));
 float NoV = clamp(dot(N,V),.001,1.);
 float fresnel = .0204 + .9796*pow(1.-NoV,5.);
@@ -200,6 +202,7 @@ foam = clamp((breakers+swash*mix(.18,.62,exposure))*(1.-smoothstep(1.6,9.,footpr
 }
 if(disturbed)foam=max(foam,disturbedWater(vWorldPos,lace));
 }
+foam=max(foam,rotor.z);
 radiance = mix(radiance,vec3(.62,.69,.68)*uSurfaceTint*mix(.8,1.,sunlight),foam);
 opacity = mix(opacity,1.,foam);
 // A transparent contact; depth and terrain remain the only coast boundary.

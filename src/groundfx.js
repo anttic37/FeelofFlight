@@ -1,3 +1,4 @@
+import {rotorFX} from './water-disturbance.js';
 import {FIELD_GLSL} from './fields.js';
 import {stoneUniform,stoneGLSL} from './stone-beds.js';
 import {fieldsUniform,assetGroundUniform,assetPagesUniform,assetPageSize} from './asset-ground.js';
@@ -33,6 +34,8 @@ const NOISE_GLSL = `
 uniform sampler2D uWoodlandCoverage;
 uniform sampler2D uStoneBed;
 uniform sampler2D uForestMap;
+uniform vec4 uRotorWash;
+uniform vec2 uRotorRing;
 uniform float uForestMix;
 ${forestFadeGLSL}
 uniform sampler2D uScars;
@@ -405,8 +408,24 @@ float gDet = .5, gBumpFade = 0., gBumpMaterial = 0.;
     // A slowly changing displacement prevents even the blend cells from reading as a grid.
     vec2 drift = vec2(gnoise(p*.009+4.),gnoise(p*.013+39.))-.5;
     vec2 q = p+drift*5.;
+    vec2 plantUV=q;
+    // Carry the lay of the grass through the gaps between actual tufts.
+    // Move only the plant detail lookup. Rock, roads and sand stay fixed.
+    if(uRotorWash.w>0. && base>.02){
+      vec2 d=p-uRotorWash.xy;
+      float reach=uRotorRing.x*2.85;
+      if(dot(d,d)<reach*reach){
+        float r=length(d),t=uRotorRing.y;
+        vec2 radial=d/max(.1,r);
+        float eddy=gnoise(d*1.6+vec2(.53,-.71)*t);
+        float pulse=sin(r*4.-t*11.+eddy*3.);
+        float bend=uRotorWash.w*smoothstep(.15,1.9,r)*(1.-smoothstep(.31,1.,r/reach));
+        plantUV-=bend*(.22+.055*pulse+.12*eddy)*(radial+.23*vec2(-radial.y,radial.x));
+        diffuseColor.rgb*=1.+base*bend*(.14+.15*pulse+.26*(eddy-.5));
+      }
+    }
     if (base>.002) {
-      vec4 plant = terrainSample(q,dx.xz,dy.xz,0.,6.8);
+      vec4 plant = terrainSample(plantUV,dx.xz,dy.xz,0.,6.8);
       float dry = smoothstep(-.045,.047,diffuseColor.r-diffuseColor.g+.045*drift.x);
       float grass = mix(plant.r,plant.g,dry);
       float undergrowth = mix(mix(grass,plant.a,gMarsh),plant.b,gForest);
@@ -498,7 +517,7 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
     // here too. Without this the terrain compiles a fog chunk referencing uAtmSunDir that
     // nothing ever supplies — it reads as zero, and the ground alone stops responding to
     // the time of day while everything around it moves.
-    Object.assign(shader.uniforms, ATMO, crashUniforms);
+    Object.assign(shader.uniforms, ATMO, crashUniforms, rotorFX);
     shader.uniforms.uWoodlandCoverage = woodlandUniform;
     shader.uniforms.uStoneBed=stoneUniform;
     Object.assign(shader.uniforms,forestUniforms);

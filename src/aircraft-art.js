@@ -78,6 +78,14 @@ export function assembly(plane){
     return [sign*x,y+t*Math.sin(a)*(1.26-u),f+(b-f)*u];
   },sign<0,true),m);
 
+  // Use the same span stations for the skin and the pin. The axis points
+  // toward local +X even on the port wing so both flaps lower together.
+  function hingedFoil(o,m,sign,sections){
+    const [x,y,z]=sections[0],[end,rise,sweep]=sections[sections.length-1];
+    o.hingeAxis=new T.Vector3(end-x,sign*(rise-y),sign*(sweep-z)).normalize();
+    return foil(o,m,sign,sections);
+  }
+
   function rod(o,m,a,b,r=.028){
     const from=new T.Vector3(...a),dir=new T.Vector3(...b).sub(from);
     const obj=mesh(o,new T.CylinderGeometry(r,r,dir.length(),8),m);
@@ -105,7 +113,7 @@ export function assembly(plane){
       }
     }
   }
-  return {part,bind,mesh,box,loft,tube,foil,rod,sphere,finish};
+  return {part,bind,mesh,box,loft,tube,foil,hingedFoil,rod,sphere,finish};
 }
 
 // One live load vector per aircraft shared by all its panel materials.

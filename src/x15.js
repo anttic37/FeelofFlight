@@ -78,7 +78,7 @@ export async function loadPlane(){
     exhaustPorts:[],sides:[],wings:[],legs:[],brakes:[],jets:[],
     groundContact:{tricycle:true,main:[.79,-1.47,4.2],mainPort:[-.79,-1.47,4.2],
       mainStarboard:[.79,-1.47,4.2],mainHalfTrack:.79,tail:[0,-1.46,-4.8],bellyHeight:.78}};
-  const {part,bind,mesh,box,loft,tube,rod,sphere,foil,finish}=assembly(plane);
+  const {part,bind,mesh,box,loft,tube,rod,sphere,foil,hingedFoil,finish}=assembly(plane);
   const surface=skin();
   plane.sheetLoad=surface.userData.load;
   const black=paint(0x252933,.47,.44,surface),coal=paint(0x161b23,.36,.48,surface);
@@ -303,7 +303,7 @@ export async function loadPlane(){
     rod(wing,hot,[s*.85,0,-.918],[s*1.06,0,-.83],.019);
     rod(wing,hot,[s*1.06,0,-.83],[s*3.31,.026,.32],.015);
     const flap=bind(part(wing,side+' flap',s*.889,0,2.119),12,1.42,'flap'+side,0);
-    foil(flap,coal,s,[[0,0,0,.526,.049],[2.491,.026,0,.476,.028]]);
+    hingedFoil(flap,coal,s,[[0,0,0,.526,.049],[2.491,.026,0,.476,.028]]);
     rod(wing,iron,[s*.88,0,2.123],[s*3.385,.026,2.123],.016);
     const tip=part(wing,side+' RCS',s*3.376,.024,1.27);
     plane[s<0?'tipL':'tipR']=tip;
@@ -381,12 +381,14 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
   plane.lower.visible=!p.gearDown;
   plane.lower.scale.setScalar(plane.lower.visible?1:.001);
   for(const leg of plane.legs){
-    leg.visible=down>.01;leg.scale.setScalar(Math.max(.001,down));
-    leg.rotation.x=(1-down)*1.26;
+    leg.visible=down>.01;
+    // Collision bounds also traverse stowed assemblies.
+    leg.scale.setScalar(leg.visible?1:.001);
+    leg.rotation.x=-(1-down)*1.57;
   }
   for(const {tail,flap,s} of plane.wings){
     tail.rotation.x=p.attached?0:-.29*(input.pitchSm||0)-s*.24*(input.rollSm||0);
-    flap.rotation.x=.58*(p.flapTransit||0);
+    flap.quaternion.setFromAxisAngle(flap.hingeAxis,.58*(p.flapTransit||0));
   }
   for(const {brake,s} of plane.brakes)brake.rotation.y=s*(p.brakes||0)*.61;
   for(const {jet,s,dir} of plane.jets){

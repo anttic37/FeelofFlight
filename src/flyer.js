@@ -206,6 +206,7 @@ export async function loadPlane(){
     beam(frame,[x,-.76,-.77],[-x,-.835,.68],.007,metal);
     for(const h of [-.32,.37])beam(elevator,[s*.65,h,0],[s*1.75,.05-h,0],.005,metal);
     const prop=part(title+'wooden propeller','propeller',10,0,s*1.75,shaftY,1.45);
+    prop.bladeMaterials=[wood,hem];
     for(const d of [-1,1])blade(prop,d,s);
     beam(prop,[0,0,-.071],[0,0,.058],.125,oak);
     oval(prop,0,0,0,.113,.113,.094,brass);

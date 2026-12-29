@@ -60,11 +60,11 @@ export async function loadPlane(){
     flexMeshes:[],exhaustPorts:[],wings:[],ducts:[],legs:[],sides:[{s:0,spool:0,surge:0,phase:0}],
     groundContact:{tricycle:true,main,mainPort:port,mainStarboard:main,mainHalfTrack:.175,tail:nose,
       bellyHeight:.84,supportPoints:{mainPort:[port,[-3.29,-1.55,.97]],mainStarboard:[main,[3.29,-1.55,.97]],tail:[nose]}}};
-  const {part,bind,mesh,box,loft,tube,rod,sphere,foil,finish}=assembly(plane);
+  const {part,bind,mesh,box,loft,tube,rod,sphere,foil,hingedFoil,finish}=assembly(plane);
   const surface=airframeFinish();
   plane.sheetLoad=surface.userData.load;
   const coat=paint(0x909ca4,.16,.69,surface),dark=paint(0x687782,.13,.68,surface);
-  const pale=paint(0xa6afb2,.19,.61),rim=paint(0x98a3a9,.56,.34);
+  const pale=paint(0x737f89,.48,.46),rim=paint(0x98a3a9,.56,.34);
   const graphite=paint(0x303d49),black=paint(0x10161b,.11,.73),rubber=paint(0x171b22,.03,.87);
   const steel=paint(0x625e5e,.75,.35),gold=paint(0xffb534,.29,.41);
   const hot=paint(0x362622,.45,.46);
@@ -136,7 +136,7 @@ export async function loadPlane(){
   foil(fin,graphite,1,[[2.41,0,.571,1.8,.093],[2.64,0,.773,1.81,.076]]);
   foil(fin,gold,1,[[2.398,0,.554,1.803,.095],[2.46,0,.612,1.803,.094]]);
   const rudder=plane.rudder=bind(part(fin,'Rudder',.34,0,1.68),14,1.1,'rudder',0);
-  foil(rudder,coat,1,[[0,0,0,.622,.082],[2.09,0,.07,.45,.056]]);
+  hingedFoil(rudder,coat,1,[[0,0,0,.622,.082],[2.09,0,.07,.45,.056]]);
   const beacon=plane.beacon=new T.MeshBasicMaterial({color:0xff4433});
   sphere(fin,beacon,2.625,0,1.75,.051,.056,.083);
 
@@ -156,7 +156,8 @@ export async function loadPlane(){
     // Deep oval intakes with auxiliary blow-in doors around the shoulders.
     const scoop=part(hull,side+' intake',s*.816,.13,-3.12);
     loft(scoop,coat,[[0,.461,.718],[.192,.499,.777],[.623,.507,.773],[1.41,.431,.712],[2.27,.228,.584],[3.28,.071,.241]]);
-    loft(scoop,rim,[[.39,.338,.568],[.16,.378,.639],[.023,.402,.65],[-.071,.428,.684],[-.048,.452,.707],[.019,.465,.731]]);
+    loft(scoop,graphite,[[.39,.338,.568],[.16,.378,.639],[.023,.402,.65]]);
+    loft(scoop,rim,[[.023,.402,.65],[-.071,.428,.684],[-.048,.452,.707],[.019,.465,.731]]);
     sphere(scoop,black,0,0,.363,.414,.66,.111);
     for(let i=0;i<8;i++){
       const a=(i-3.5)*.352;
@@ -177,8 +178,9 @@ export async function loadPlane(){
       const pivot=part(pedestal,'Vectoring nozzle');
       const casing=rear?steel:pale;
       // Quarter-turn elbow from the engine casing to a rectangular slotted exit.
-      const bend=rings([[.104,0,0,.36],[.269,.013,.26,.379],[.424,.082,.72,.359],
-        [.507,.204,1.21,.33],[.538,.372,Math.PI/2,.303],[.538,.556,Math.PI/2,.294]],32,
+      const path=[[.104,0,0,.36],[.269,.013,.26,.379],[.424,.082,.72,.359],
+        [.507,.204,1.21,.33],[.538,.372,Math.PI/2,.303],[.538,.556,Math.PI/2,.294]];
+      const bend=rings(path,32,
         ([x,d,b,r],a)=>{
           const u=Math.cos(a),v=Math.sin(a),px=r*Math.sign(u)*Math.abs(u)**.72;
           return [s*(x+Math.sin(b)*px),r*1.04*Math.sign(v)*Math.abs(v)**.72,d-Math.cos(b)*px];
@@ -186,10 +188,14 @@ export async function loadPlane(){
       mesh(pivot,bend,casing);
       const cx=s*.538;
       // Raised stiffeners follow the curved outside wall of the elbow.
-      for(const h of [-.19,-.098,0,.098,.19]){
-        const inset=.039*(h/.19)**2;
-        rod(pivot,rim,[s*(.477-inset),h,-.22],[s*(.798-inset),h,.103],.014);
-        rod(pivot,rim,[s*(.798-inset),h,.103],[s*(.841-inset),h,.498],.014);
+      for(const h of [-.17,-.085,0,.085,.17]){
+        let from;
+        for(const [x,d,b,r] of path){
+          const edge=r*(1-(Math.abs(h)/(1.04*r))**(2/.72))**.36+.008;
+          const to=[s*(x+Math.sin(b)*edge),h,d-Math.cos(b)*edge];
+          if(from)rod(pivot,rim,from,to,.014);
+          from=to;
+        }
       }
       box(pivot,rear?hot:black,cx,0,.526,.49,.5,.039);
       for(const sign of [-1,1]){
@@ -209,9 +215,9 @@ export async function loadPlane(){
       skinAttr.uv.setXY(i,skinAttr.position.getZ(i)*.27+.36,Math.abs(skinAttr.position.getX(i))*.19);
     }
     const flap=bind(part(wing,side+' flap',s*.973,.015,1.246),12,1.02,'flap'+side,0);
-    foil(flap,coat,s,[[0,0,0,.736,.094],[1.84,-.299,.187,.762,.058]]);
+    hingedFoil(flap,coat,s,[[0,0,0,.736,.094],[1.84,-.299,.187,.762,.058]]);
     const aileron=bind(part(wing,side+' aileron',s*2.83,-.292,1.436),11,.88,'aileron'+side,0);
-    foil(aileron,coat,s,[[0,0,0,.55,.067],[1.738,-.24,.217,.552,.039]]);
+    hingedFoil(aileron,coat,s,[[0,0,0,.55,.067],[1.738,-.24,.217,.552,.039]]);
     const tip=plane[s<0?'tipL':'tipR']=part(wing,side+' tip',s*4.6,-.539,1.493);
     sphere(tip,graphite,0,0,0,.065,.076,.486);
     sphere(tip,new T.MeshBasicMaterial({color:s<0?0xff3229:0x36ffac}),0,0,-.41,.049,.057,.127);
@@ -333,12 +339,12 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
   }
   for(const {s,wing,aileron,flap,tail,elevator} of plane.wings){
     wing.rotation.z=s*(input.wingFlexSm||0)*.021;
-    aileron.rotation.x=-s*.39*(input.rollSm||0);
-    flap.rotation.x=.72*(p.flapTransit||0);
+    aileron.quaternion.setFromAxisAngle(aileron.hingeAxis,-s*.39*(input.rollSm||0));
+    flap.quaternion.setFromAxisAngle(flap.hingeAxis,.72*(p.flapTransit||0));
     tail.rotation.x=-.27*(input.pitchSm||0);
     elevator.rotation.x=0;
   }
-  plane.rudder.rotation.x=(input.yawSm||0)*.42;
+  plane.rudder.quaternion.setFromAxisAngle(plane.rudder.hingeAxis,(input.yawSm||0)*.42);
 }
 
 export async function preview(canvas){

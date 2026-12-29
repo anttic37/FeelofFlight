@@ -211,12 +211,13 @@ export function buildCarrier(flyable=false){
       const engine=bind(part(group,name+(x>15?' outer':' inner')+' engines',s*x,cy,z),31,1.96,null,1);
       const hot=paint(0x151619),fans=[];
       hot.emissive.set(0xff6428);
-      plane.sides.push({engine,s:key,hot,fans,x,cy,spool:0,phase:x*s,surge:0,heat:0,nozzleZ:3.26});
+      const outletOffset=.805;
+      plane.sides.push({engine,s:key,hot,fans,outletOffset,x,cy,spool:0,phase:x*s,surge:0,heat:0,nozzleZ:3.26});
       vertical(engine,grey,[[.13,0,-1.16,2.88,.201],[1.22,0,-.06,3.8,.188],[2.43,0,2.07,5.43,.134]]);
       loft(engine,aluminium,[[-1.95,.05,.06],[-1.63,.43,.55],[.23,.52,.67],[1.71,.48,.58],
         [2.77,.27,.39],[3.02,.08,.11]]);
       for(const d of [-1,1]){
-        const at=d*.805;
+        const at=d*outletOffset;
         const pod=(m,rows)=>loft(engine,m,rows,32).position.x=at;
         // Rolled inlet, deep dark duct, swept compressor vanes and centre bullet.
         pod(aluminium,[[-1.8,.762,.76],[-.44,.817,.826],[1.63,.774,.76],[2.34,.66,.65],[2.66,.594,.592]]);
@@ -250,11 +251,20 @@ export function buildCarrier(flyable=false){
   }
   function gear(x,y,z,r,dual,parent=airframe){
     const leg=part(parent,'Landing gear',x,y,z);
+    leg.fold=dual?(z<0?1:-1):0;
     plane.legs.push(leg);
     const low=-4.32+r-y-(dual?0:parked*shape(span(Math.abs(x))));
     rod(leg,grey,[0,0,0],[0,low*.76,0],dual?.159:.09);
     rod(leg,lip,[0,low*.68,0],[0,low,0],dual?.116:.065);
-    rod(leg,grey,[0,low*.81,0],[0,0,1.44],.069);
+    rod(leg,grey,[0,low*.81,0],[0,0,dual?-leg.fold*1.35:1.04],.069);
+    if(dual){
+      // Scissor links and axle use existing metal batches.
+      rod(leg,lip,[-.39,low,0],[.39,low,0],.118);
+      for(const d of [-.106,.106]){
+        rod(leg,grey,[d,low*.61,0],[d,low*.78,.29],.042);
+        rod(leg,grey,[d,low*.78,.29],[d,low*.94,0],.042);
+      }
+    }
     for(const at of dual?[-.236,.236]:[0]){
       for(const [radius,width,m] of [[r,.64*r,dark],[.52*r,.68*r,lip],[.26*r,.7*r,soot]])
         mesh(leg,new T.CylinderGeometry(radius,radius,width,22),m,at,low,0).rotation.z=Math.PI/2;
@@ -342,7 +352,11 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
   const down=p.gearTransit||0;
   for(const leg of plane.legs){
     leg.visible=down>.012;
-    leg.scale.y=Math.max(.001,down);
+    // Collision bounds also traverse stowed assemblies.
+    leg.scale.setScalar(leg.visible?1:.001);
+    // Fold the complete strut and tyre pair, keeping the wheel round.
+    leg.rotation.x=leg.fold*(1-down)*1.57;
+    leg.rotation.z=leg.fold?0:-Math.sign(leg.position.x)*(1-down)*1.57;
   }
   plane.rudder.quaternion.setFromAxisAngle(plane.rudderAxis,.39*(input.yawSm||0));
   const lift=p.grounded?p.wingLoad||0:p.gLoad??1;
@@ -387,7 +401,8 @@ export function updatePlaneVisual(plane,input={},p={},dt=0){
     pair.surge=Math.abs(target-pair.spool);
     pair.heat=live?pair.spool**2*(.9+.08*Math.sin(pair.phase)):0;
     for(const fan of pair.fans)fan.rotation.z+=dt*pair.spool*(32+s);
-    hot.emissiveIntensity=.33*pair.heat**2;
+    hot.emissiveIntensity=s===p.failedEngine&&!p.crashed
+      ?Math.min(1,p.engineFire||0)*(2.2+.65*Math.sin(pair.phase)):.33*pair.heat**2;
     const w=plane.wings[s<0?0:1],u=span(x);
     const angle=Math.sign(s)*Math.atan(gradient(u)*w.bend-.055);
     engine.rotation.z=angle;
