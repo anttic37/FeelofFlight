@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {fitBay,cutBay,stratBay} from './bomber-bay.js';
 import {rings,assembly,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
 
 
@@ -18,7 +19,8 @@ export function buildCarrier(flyable=false){
     sides:[],wings:[],legs:[],doors:[],flexMeshes:[],collisionParts:[],breakawayParts:[],exhaustPorts:[],
     groundContact:{tricycle:true,main:[1.27,-4.32,6.6],mainPort:[-1.27,-4.32,6.6],
       mainStarboard:[1.27,-4.32,6.6],mainHalfTrack:1.27,tail:[0,-4.32,-8.6],bellyHeight:2.45}};
-  const {part,bind,mesh,box,loft,foil,tube,rod,sphere,finish}=assembly(plane);
+  const tools=assembly(plane);
+  const {part,bind,mesh,box,loft,foil,tube,rod,sphere,finish}=tools;
   const airframe=part(group,'Fuselage');
   if(flyable)bind(airframe,91,3,null,null,{retainCore:true,density:19,hitPoints:155});
   const skinAlloy=skin();
@@ -31,13 +33,14 @@ export function buildCarrier(flyable=false){
   const glass=paint(0x243b51,.39,.13);
   glass.transparent=true;glass.opacity=.68;glass.depthWrite=false;glass.side=T.DoubleSide;
   const hull=loft(airframe,aluminium,[[-22.45,1.3,1.42],[-21.45,1.56,1.68],[-20,1.72,1.96],
-    [-17.2,1.8,2.18],[-15,1.82,2.25],[-8,1.82,2.25],[3,1.82,2.25],[11,1.62,1.99,.23],
+    [-17.2,1.8,2.18],[-15,1.82,2.25],[-8,1.82,2.25],[stratBay.front,1.82,2.25],[stratBay.aft,1.82,2.25],[11,1.62,1.99,.23],
     [16,1.17,1.48,.65],[20,.84,1.02,1],[22.75,.58,.67,1.18],[23.52,.38,.48,1.24],[23.84,0,0,1.24]],40);
   const pos=hull.geometry.attributes.position;
   for(let i=0;i<pos.count;i++){
     const z=pos.getZ(i),sill=1.38+1.1*T.MathUtils.smoothstep(z,-17.2,-14.9);
     pos.setY(i,Math.min(sill,pos.getY(i)));
   }
+  if(flyable)cutBay(hull,40,stratBay);
   hull.geometry.computeVertexNormals();
   loft(airframe,dark,[[-24.12,0,0],[-24.06,.389,.39],[-23.83,.765,.8],[-23.26,1.088,1.18],
     [-22.42,1.311,1.438],[-22.36,1.321,1.44]],40);
@@ -59,6 +62,8 @@ export function buildCarrier(flyable=false){
       if((i||s>0)&&i%2===0)rod(airframe,grey,point(sill,i),point(header,i),.052);
       for(const row of [sill,header])rod(airframe,grey,point(row,i),point(row,i+1),.044);
     }
+    rod(airframe,soot,point(sill,2),point(header,1),.019);
+    rod(airframe,dark,point(header,1),point(sill,1),.022);
     sphere(airframe,dark,s*.53,1.63,-20.02,.47,.147,.31);
   }
   box(airframe,dark,0,1.41,-18.95,1.84,.055,2.78);
@@ -97,9 +102,14 @@ export function buildCarrier(flyable=false){
     const tailplane=bind(part(group,name+' stabilizer'),30,2.55,'stabilizer'+name,1);
     const side=(m,x,y,z,w,h)=>mesh(m===tail||m===flags?fin:airframe,new T.PlaneGeometry(w,h),m,s*x,y,z).rotateY(s*Math.PI/2);
     for(const z of [-16.95,-16.39,-12.1])sphere(airframe,dark,s*1.698,.85,z,.068,.216,.19);
-    rod(airframe,lip,[s*1.22,-.35,-21.96],[s*1.39,-.35,-23.32],.028);
+    rod(airframe,lip,[s*1.325,-.35,-21.96],[s*1.39,-.35,-23.32],.028);
+    rod(airframe,soot,[s*1.26,-.35,-22.05],[s*1.36,-.35,-22.21],.069);
+    for(const z of [-16.95,-16.39,-12.1]){
+      mesh(airframe,new T.TorusGeometry(.214,.026,5,16),grey,s*1.702,.85,z)
+        .rotateY(s*Math.PI/2).rotateX(-.32);
+    }
     side(star,1.83,.08,-9.6,3.35,3.35);
-    side(label,1.835,.28,-15,5.52,2.51);
+    side(label,1.835,.19,-14.92,5.38,1.92);
     side(marks,1.823,-.518,-16.19,2.04,.91);
     side(tail,.38,7.36,18.55,2.35,2.31);
     side(flags,.291,9.69,19.37,2.53,1.59);
@@ -201,9 +211,6 @@ export function buildCarrier(flyable=false){
       .position.set(s*outX,skinY(outX)-.208,-.62);
     plane.wings.push({s,wing,tailplane,highLift,spoiler,aileron,tip,outrigger,elevator,elAxis,
       fittings:[tip,outrigger],skinY,spar,spoilerY,bend:0,velocity:0,panels:[]});
-    const door=part(airframe,name+' bay door',s*1.04,-2.16,-.7);
-    box(door,grey,-s*.52,-.126,0,1.03,.15,9.3);
-    plane.doors.push({door,s});
     for(const z of [-8.6,6.6])gear(s*1.27,-1.62,z,.61,true);
     for(const x of [10.55,18.5]){
       const z=front(x)-1.78,cy=skinY(x)-2.34;
@@ -233,14 +240,14 @@ export function buildCarrier(flyable=false){
           const a=Math.PI*i/11;
           box(fan,soot,.389*Math.cos(a),.389*Math.sin(a),0,.454,.066,.059).rotation.set(.4,0,a+.27,'ZXY');
         }
-        sphere(engine,lip,at,0,-1.57,.196,.196,.329);
+        loft(engine,lip,[[-1.88,.01,.01],[-1.82,.108,.108],[-1.63,.179,.179],[-1.397,.192,.192]],20).position.x=at;
         // Scalloped exhaust ejector, recessed turbine and dark annular throat.
         pod(soot,[[2.33,.674,.665],[2.75,.609,.61],[3.235,.519,.518],
           [3.235,.477,.475],[2.66,.437,.431]]);
         pod(lip,[[3.192,.535,.531],[3.244,.523,.521],[3.244,.48,.48]]);
         pod(dark,[[3.19,.47,.47],[2.62,.414,.414]]);
         tube(engine,hot,.442,2.676,.042).position.x=at;
-        sphere(engine,soot,at,0,2.77,.181,.181,.36);
+        loft(engine,soot,[[2.65,.18,.18],[2.84,.177,.177],[3.07,.103,.103],[3.13,.033,.033]],16).position.x=at;
         for(let j=0;j<12;j++){
           const a=j*Math.PI/6;
           box(engine,soot,at+.39*Math.cos(a),.39*Math.sin(a),2.94,.128,.03,.35).rotation.z=a;
@@ -272,7 +279,7 @@ export function buildCarrier(flyable=false){
     return leg;
   }
   if(flyable){
-    box(airframe,dark,0,-2.23,-.7,1.95,.072,9.18);
+    fitBay(plane,airframe,tools,stratBay,grey,soot,lip,dark);
   }else{
     const rack=foil(airframe,yellow,1,[[0,0,-2.26,1.63,.396],[1.01,0,-2.72,1.96,.513],[2.36,0,-3.39,2.23,.622]]);
     rack.position.set(5.14,-1.03,-.74);rack.rotation.z=Math.PI/2;
@@ -288,7 +295,7 @@ export function buildCarrier(flyable=false){
       rod(airframe,soot,[5.14+s*.37,-.91,-2.46],[5.14+s*.54,.64,-2.88],.055);
     }
   }
-  finish();
+  finish(true);
   // Cache the undeformed skin after batching. All parts use the same local
   // span coordinate, so both sides of each hinge bend by the same amount.
   for(const w of plane.wings){

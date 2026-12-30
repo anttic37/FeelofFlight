@@ -18,6 +18,9 @@ for(const heavy of [false,true]){
   const phys={pos:new T.Vector3(),vel:new T.Vector3(0,0,-100),
     wind:new T.Vector3(1,0,0),quat:new T.Quaternion(),grounded:true};
   const rack=scene.getObjectByName('Bomb stream');
+  const close=scene.getObjectByName('Close payload');
+  assert.ok(close.geometry.index.count>rack.geometry.index.count);
+  assert.ok(rack.geometry.index.count/3<192);
   const advance=(seconds,hz,held=true,abandoned=false)=>{
     for(let i=0;i<Math.round(seconds*hz);i++){
       phys.pos.addScaledVector(phys.vel,1/hz);
@@ -29,6 +32,25 @@ for(const heavy of [false,true]){
       }
     }
   };
+  // Frames close to the camera use the shaped tail and rack fittings.
+  phys.grounded=false;phys.pos.y=250;camera.position.copy(phys.pos);
+  drops.tap();advance(.15,60,false);
+  assert.equal(drops.stats().released,1);
+  assert.equal(close.count,heavy?8:2);
+  assert.equal(rack.count,0);
+  assert.ok(plane.doors[0].door.rotation.z>1);
+  const position=new T.Vector3(),matrix=new T.Matrix4();
+  for(let i=0;i<close.count;i++){
+    close.getMatrixAt(i,matrix);
+    position.setFromMatrixPosition(matrix).sub(phys.pos);
+    assert.ok(Math.abs(position.x)<(heavy?.8:.64));
+    assert.ok(position.y<0&&position.y>-2.5);
+    assert.ok(Math.abs(position.z+.7)<(heavy?3.5:1));
+  }
+  advance(1.5,60,false);
+  assert.equal(close.count,0);
+  assert.equal(rack.count,1);
+  drops.reset();phys.grounded=true;
   drops.tap();advance(1,60);
   assert.equal(drops.stats().released,0);
   phys.grounded=false;phys.pos.y=110;
@@ -74,4 +96,29 @@ for(const heavy of [false,true]){
   assert.equal(drops.stats().air,0);
   assert.equal(plane.doors[0].door.rotation.z,0);
   console.log(heavy?'B-52':'B-17','5s releases',rates,'continuous hits',hits);
+}
+
+// Probe each rack from underneath. The closed skin must block the ray,
+// and the open doors must reveal the inside of a backed recess.
+const ctx={arc(){},beginPath(){},fill(){},lineTo(){},moveTo(){},closePath(){},
+  fillRect(){},strokeRect(){},fillText(){},createLinearGradient:()=>({addColorStop(){}}),
+  getImageData:()=>({data:[]}),putImageData(){}};
+globalThis.document={createElement:()=>({getContext:()=>ctx})};
+for(const id of ['b52','fortress']){
+  const {loadPlane}=await import('../src/'+id+'.js');
+  const plane=await loadPlane();
+  const {front,aft,offset,rows,pitch,y,depth}=plane.bay;
+  assert.equal(plane.doors.length,2);
+  const hull=plane.doors[0].door.parent;
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,1,0));
+  for(const angle of [0,1.34]){
+    for(const {door,s} of plane.doors)door.rotation.z=angle*s;
+    plane.group.updateMatrixWorld(true);
+    for(const s of [-1,1])for(let i=0;i<rows;i++){
+      ray.ray.origin.set(s*offset,-6,(front+aft)/2+pitch*(i-(rows-1)/2));
+      const hit=ray.intersectObject(hull,true)[0];
+      assert.ok(hit&&hit.point.y<y+depth+.05,id+' missing bay surface');
+      assert.ok(angle?hit.point.y>y+.3:hit.point.y<y,id+' door clearance');
+    }
+  }
 }

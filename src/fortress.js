@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {fitBay,cutBay,fortressBay} from './bomber-bay.js';
 import { assembly, paint, skin, insignia, decal, updateSkin } from './aircraft-art.js';
 import {openDeck} from './cockpit.js';
 
@@ -9,7 +10,8 @@ export async function loadPlane(){
     exhaustPorts:[],engines:[],sides:[],gear:[],doors:[],groundContact:{
       main:[3.58,-3.09,-1.7],tail:[0,-1.27,10.38],mainHalfTrack:3.58,bellyHeight:1.55,
       mainPort:[-3.58,-3.09,-1.7],mainStarboard:[3.58,-3.09,-1.7]}};
-  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,finish}=assembly(plane);
+  const tools=assembly(plane);
+  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,finish}=tools;
   const texture=skin();
   plane.sheetLoad=texture.userData.load;
   const olive=paint(0x7c805b,.29,.45,texture),dark=paint(0x535940,.26,.51,texture),
@@ -37,24 +39,11 @@ export async function loadPlane(){
   function shell(rows,material,n){
     const shellMesh=loft(hull,material,rows,n);
     if(material===olive)openDeck(shellMesh,n,-6.3,-4.33,5);
-    const geometry=shellMesh.geometry;
-    const keep=[],indices=geometry.index.array,p=geometry.attributes.position;
-    for(let i=0;i<indices.length;i+=3){
-      const a=indices[i],b=indices[i+1],c=indices[i+2];
-      const z=(p.getZ(a)+p.getZ(b)+p.getZ(c))/3;
-      const x=(p.getX(a)+p.getX(b)+p.getX(c))/3;
-      if(z>-2&&z<.6&&Math.abs(x)<.68&&p.getY(a)<-.78)continue;
-      keep.push(a,b,c);
-    }
-    geometry.setIndex(keep);
+    cutBay(shellMesh,n,fortressBay);
   }
   shell(body,olive,40);
   shell(body.slice(0,-2).map(([z,x,y,h=0])=>[z,x*.96,y*.7,h-.316*y]),belly,36);
-  box(hull,black,0,-.56,-.7,1.48,.06,2.68);
-  for(const s of [-1,1]){
-    box(hull,metal,s*.69,-.94,-.7,.1,.76,2.66);
-    box(hull,black,0,-.94,-.7+1.32*s,1.4,.74,.07);
-  }
+  fitBay(plane,hull,tools,fortressBay,belly,metal,rim,black);
   // A glazed, ribbed nose and stepped flight deck.
   loft(hull,glass,[[-10.15,.017,.021,.015],[-9.98,.49,.51,.015],[-9.59,.738,.75,.015],
     [-8.98,.89,.87,.018],[-8.36,.96,.96,.025]],36);
@@ -66,7 +55,11 @@ export async function loadPlane(){
       .map(([z,r])=>[r*Math.cos(a),r*Math.sin(a)+.02,z]);
     for(let j=1;j<points.length;j++)rod(hull,olive,points[j-1],points[j],.023);
   }
+  // Rounded chin fairing with a recessed swivelling section.
   sphere(hull,belly,0,-.827,-8.04,.665,.56,.804);
+  mesh(hull,new T.CylinderGeometry(.552,.517,.089,24),metal,0,-1.165,-8.04);
+  sphere(hull,dark,0,-1.195,-8.04,.511,.28,.544);
+  for(const s of [-1,1])rod(hull,black,[s*.145,-1.27,-8.38],[s*.145,-1.28,-9.41],.035);
   const coaming=loft(hull,dark,[[-6.93,.11,.08,.94],[-6.12,.816,.255,1.01],[-5.63,1.118,.235,1.05],
     [-4.05,1.184,.25,1.16],[-2.06,1.015,.484,1.13],[.93,.174,.059,1.39]]);
   openDeck(coaming,28,-6.12,-4.05,6);
@@ -78,8 +71,12 @@ export async function loadPlane(){
     [-3.61,1.023,.552,1.19]],24);
   openDeck(hood,24,-7,-3,6,true);
   loft(deck,olive,[[-5.41,.647,.077,1.836],[-5.24,.836,.119,1.816],[-4.04,.862,.143,1.77],[-3.4,.74,.15,1.62]]);
+  // Rounded cheeks blend the forward window sill into the nose.
+  loft(hull,olive,[[-6.88,.5,.195,.934],[-6.47,.847,.326,.943],[-6.1,1.023,.438,.97],
+    [-5.91,1.044,.391,.977],[-5.73,1.055,.255,.96]],32);
   rod(deck,olive,[0,1.42,-6.122],[0,1.922,-5.347],.051);
   for(const s of [-1,1]){
+    rod(deck,olive,[s*1.024,.944,-5.95],[s*.972,1.166,-5.844],.055);
     rod(deck,olive,[s*.679,1.236,-6.028],[s*.734,1.773,-5.36],.042);
     rod(deck,olive,[0,1.414,-6.122],[s*.679,1.293,-6.028],.04);
     rod(deck,olive,[s*.679,1.293,-6.028],[s*1.065,1.154,-5.342],.04);
@@ -101,19 +98,24 @@ export async function loadPlane(){
     const label=(m,x,y,z,size,angle)=>mesh(hull,new T.PlaneGeometry(size,size),m,x*s,y,z).rotateY(s*(Math.PI/2+angle));
     label(star,1.226,.115,4.11,2.44,-.088);
     label(code,1.421,.078,1.01,2.09,-.065);
-    label(noseID,1.208,-.225,-7.18,1.54,.146);
-    const door=part(hull,'Bay door',s*.72,-1.268,-.63);
-    box(door,belly,-s*.352,-.134,0,.734,.082,3.51).rotation.z=s*.287;
-    box(door,metal,-s*.35,-.061,0,.68,.054,2.51).rotation.z=s*.287;
-    for(const z of [-1.34,-.6,.15,1.13])box(door,metal,-s*.36,-.186,z,.746,.028,.05).rotation.z=s*.287;
-    plane.doors.push({door,s});
+    label(noseID,1.218,-.343,-7.18,1.47,.146);
   }
   for(const [y,z,r] of [[1.587,-2.61,.704],[-1.28,2.37,.688]]){
     sphere(hull,glass,0,y,z,r,r,r);
+    const sign=Math.sign(y);
+    for(const s of [-1,1]){
+      const x=s*.175;
+      rod(hull,metal,[x,y+sign*.17,z-.51],[x,y+sign*.17,z-.87],.074);
+      rod(hull,black,[x,y+sign*.17,z-.82],[x,y+sign*.17,z-1.6],.034);
+    }
     mesh(hull,new T.TorusGeometry(r,.059,6,24),olive,0,y,z).rotateX(Math.PI/2);
     for(const a of [-.56,.56])mesh(hull,new T.TorusGeometry(r,.035,6,24),olive,0,y,z).rotateY(a);
   }
   sphere(hull,glass,0,.63,11.83,.42,.49,.653);
+  for(const s of [-1,1]){
+    rod(hull,olive,[s*.34,.71,11.98],[s*.17,1.01,12.12],.034);
+    rod(hull,black,[s*.127,.57,12.24],[s*.127,.57,13.29],.034);
+  }
   rod(hull,dark,[0,1.444,.57],[0,2.418,.86],.046);
   rod(hull,metal,[0,2.417,.86],[0,4.04,10.28],.009);
   // Swept dorsal spine and broad rounded fin.
@@ -225,7 +227,7 @@ export async function loadPlane(){
     const elevator=hinge(stab,'elevator','elevator',.539,0,10.55,5.641,1.11,.124);
     plane.sides.push({s,wing,flap,aileron,elevator});
   }
-  finish();
+  finish(true);
   updatePlaneVisual(plane,{},{gearTransit:1});
   return plane;
 }

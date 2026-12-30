@@ -143,12 +143,20 @@ export function createBlast(root,heavy){
   const limit=heavy?96:18,noise=turbulence();
   const cloud=stream(root,noise,limit*(heavy?19:1),false);
   const glow=stream(root,noise,limit*(heavy?14:1),true);
-  const pool=Array.from({length:limit},()=>({pos:new T.Vector3(),age:Infinity}));
+  const pool=Array.from({length:limit},()=>({
+    pos:new T.Vector3(),age:Infinity,lobes:heavy?new Float32Array(12*4):null
+  }));
   const order=[];
   let cursor=0,active=false;
   function hit(q,water){
     const e=pool[cursor++%limit];
     e.pos.copy(q);e.water=water;e.age=0;e.seed=Math.random()*17;
+    // Each lobe keeps the same direction throughout the rising plume.
+    if(heavy)for(let i=0;i<12;i++){
+      const a=e.seed+2.4*i,k=i*4,l=e.lobes;
+      l[k]=Math.cos(a);l[k+1]=Math.sin(a);l[k+2]=Math.sin(7*a);
+      l[k+3]=Math.cos(4*a);
+    }
     e.size=heavy?.89+Math.random()*.23:.5;
     e.duration=heavy?(water?3.5:7.6):1.42;
     active=true;
@@ -168,39 +176,47 @@ export function createBlast(root,heavy){
       cloud.base=glow.base=y;
       const far=e.distance>1600*1600;
       const spread=1-Math.exp(-t*3.4);
-      const wave=1+57*s*Math.sqrt(t);
-      cloud.add(x,y,z,wave,3,t,+water,(water?.92:.45)*(1-t/1.45),seed);
-      glow.add(x,y+s*7,z,s*(26+52*spread),water?2:0,t,water?1:.32,
+      const l=e.lobes;
+      if(t<1.45){
+        const wave=1+57*s*Math.sqrt(t);
+        cloud.add(x,y,z,wave,3,t,+water,(water?.92:.45)*(1-t/1.45),seed);
+      }
+      if(t<.99)glow.add(x,y+s*7,z,s*(26+52*spread),water?2:0,t,water?1:.32,
         (water?.4:heavy?1.48:2.9)*Math.exp(-t*6.2),seed);
       if(!heavy)continue;
       // Dust skirt racing outwards underneath the slower boiling core.
+      const radius=s*(5+39*(1-Math.exp(-1.75*t)));
       if(t<2.8)for(let i=0;i<(far?3:7);i++){
-        const a=seed+i*2.4,r=s*(5+39*(1-Math.exp(-1.75*t)))*(.84+.16*Math.cos(4*a));
-        cloud.add(x+Math.cos(a)*r,y+1+3*t,z+Math.sin(a)*r,s*(4+10*spread+3*t),
-          water?2:1,t,0,.81*(1-t/2.8),a,Math.cos(a)*.4,0,Math.sin(a)*.4);
+        const j=i*4,u=l[j],v=l[j+1],r=radius*(.84+.16*l[j+3]);
+        cloud.add(x+u*r,y+1+3*t,z+v*r,s*(4+10*spread+3*t),
+          water?2:1,t,0,.81*(1-t/2.8),seed+i*2.4,u*.4,0,v*.4);
       }
       const time=t/e.duration;
-      const n=far?4:8;
+      // Keep all lobes for the flash. Fade out alternate wisps as
+      // distant, mature smoke overlaps instead of popping at one range.
+      const thin=T.MathUtils.smoothstep(t,1.8,3.8)*T.MathUtils.smoothstep(e.distance,22500,160000);
+      const n=far||thin===1?4:8;
       for(let i=0;i<n;i++){
-        const a=seed+i*2.4,b=.5+.5*Math.sin(7*a),u=Math.cos(a),v=Math.sin(a);
+        const j=i*4,a=seed+i*2.4,b=.5+.5*l[j+2],u=l[j],v=l[j+1];
+        const opacity=(1-time*time)*(i<4?1:1-thin);
         if(water){
           const h=Math.max(0,(55+41*b)*t-37*t*t);
           const r=s*(1+6*t);
           cloud.add(x+u*r,y+h*s*.64,z+v*r,s*(3+6*spread+2*t),2,t,1,
-            .94*(1-time*time),a,u*.38,h*.04,v*.38);
+            .94*opacity,a,u*.38,h*.04,v*.38);
         }else{
           const r=s*(2+(7+6*b)*spread+1.6*t);
           const h=s*(3+(4+15*b)*spread+(7+4*b)*t);
           const rad=s*(5+(9+5*b)*spread+3.4*t);
           cloud.add(x+u*r+wind.x*t*.71,y+h,z+v*r+wind.z*t*.71,rad,0,t,
-            1.13-t*(.62+.49*b)-.27*b,.99*(1-time*time),a,0,.19,0);
+            1.13-t*(.62+.49*b)-.27*b,.99*opacity,a,0,.19,0);
         }
       }
       if(water||t>1.82)continue;
       glow.add(x,y+9*s,z,32*s,0,t,.04,.27*(1-t/1.82),seed);
       if(!far)for(let i=0;i<12;i++){
-        const a=seed+2.4*i,u=Math.cos(a),v=Math.sin(a),speed=17+15*Math.cos(a*4);
-        const vy=40+24*Math.sin(a*7),h=(vy-25*t)*t;
+        const j=i*4,a=seed+2.4*i,u=l[j],v=l[j+1],speed=17+15*l[j+3];
+        const vy=40+24*l[j+2],h=(vy-25*t)*t;
         if(h<0)continue;
         glow.add(x+u*speed*t,y+h,z+v*speed*t,s*.49,0,t,.36,2.7*(1-t/1.82),
           a,u*speed*.18,(vy-50*t)*.18,v*speed*.18);

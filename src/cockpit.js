@@ -160,7 +160,13 @@ export function createCockpit(plane,phys){
   box(deck,metal,offset,-.051,.514,2*half,.98,.074);
   box(deck,black,offset,.318,.483,2*half,.235,.04);
   if(phys.isX15)box(deck,black,offset,-.18,-.849,.69,.87,.19);
-  else box(deck,black,offset,-.115,-.849,2*half,1.02,.19);
+  else if(heavy){
+    // Taper the top of the panel into the narrower front windscreen.
+    const wall=box(deck,black,offset,-.115,-.849,2*half,1.02,.19);
+    const p=wall.geometry.attributes.position;
+    for(let i=0;i<p.count;i++)if(p.getY(i)>0)p.setX(i,p.getX(i)*.73);
+    wall.geometry.computeVertexNormals();
+  }else box(deck,black,offset,-.115,-.849,2*half,1.02,.19);
   // Close off the space between the instrument hood and nose, and the
   // shelf aft of the seat. The side trim stays below the window frames.
   // The X-15 carries its own curved nose deck and rear pressure shell.
@@ -168,13 +174,13 @@ export function createCockpit(plane,phys){
     box(deck,black,0,.222,-.915,.69,.083,.32);
     box(deck,black,0,.287,.628,.77,.13,.244);
   }else if(heavy||jet){
-    box(deck,metal,offset,.292,-1.055,2*half-.14,.091,jet?.73:.41);
+    box(deck,metal,offset,.292,-1.055,heavy?1.32:2*half-.14,.091,jet?.73:.41);
     box(deck,metal,offset,.35,.711,2*half,.176,.43);
   }
   for(const s of [-1,1]){
     const x=offset+s*half;
-    box(deck,metal,x,(sill-.59)/2,-.169,.049,.59+sill,1.423);
-    box(deck,black,x,sill,-.167,.067,.031,1.42);
+    box(deck,metal,x,(sill-.59)/2,heavy?-.045:-.169,.049,.59+sill,heavy?1.175:1.423);
+    box(deck,black,x,sill,heavy?-.045:-.167,.067,.031,heavy?1.175:1.42);
     box(deck,metal,x-s*.081,-.189,-.114,.135,.567,1.043);
     box(deck,black,x-s*.084,.106,-.112,.134,.023,1.032);
     for(let i=0;i<9;i++){
@@ -260,7 +266,7 @@ export function createCockpit(plane,phys){
         shade.lineTo(.20,-.892);shade.lineTo(-.20,-.892);shade.closePath();
         mesh(deck,new T.ExtrudeGeometry(shade,{depth:.027,bevelEnabled:false}),
           black,0,.416,0).rotateX(Math.PI/2);
-      }else box(deck,black,x,.39,-.725,width+.05,.041,.218);
+      }else box(deck,black,x,heavy?.36:.39,-.725,width+.05,.041,heavy?.147:.218);
     }
     if(!heli)rod(deck,metal,[x-width*.5,.373,-.615],[x+width*.5,.373,-.615],.011);
     for(let j=0;j<5;j++){

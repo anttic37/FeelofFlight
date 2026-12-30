@@ -95,7 +95,7 @@ export function assembly(plane){
   function sphere(o,m,x,y,z,w,h,d){
     const obj=mesh(o,new T.SphereGeometry(1,20,12),m,x,y,z);obj.scale.set(w,h,d);return obj;
   }
-  function finish(){
+  function finish(indexed=false){
     // Combine fixed fittings locally. Hinges and breakaway roots stay independent.
     for(const parent of batches){
       const groups=new Map();
@@ -104,9 +104,12 @@ export function assembly(plane){
         groups.get(o.material).push(o);
       }
       for(const [m,objects] of groups)if(objects.length>1){
+        // Keep shared vertices for deforming bomber panels and fixed fittings.
+        // Mixed batches (e.g. extruded fins) still require a uniform layout.
+        const retain=indexed&&objects.every(o=>o.geometry.index);
         const gs=objects.map(o=>{
           o.updateMatrix();o.removeFromParent();
-          const g=o.geometry.index?o.geometry.toNonIndexed():o.geometry;
+          const g=!retain&&o.geometry.index?o.geometry.toNonIndexed():o.geometry;
           return g.applyMatrix4(o.matrix);
         });
         mesh(parent,mergeGeometries(gs),m);
