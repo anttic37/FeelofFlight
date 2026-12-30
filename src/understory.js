@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {rotorFX} from './water-disturbance.js';
+import {rotorFX,washGLSL} from './water-disturbance.js';
 import {ATMO} from './atmosphere.js';
 
 // Bake a few families of sprays once. The same indexed geometry and mipmapped
@@ -143,7 +143,7 @@ export function plantMaterial(kind,color=0xffffff){
  mat.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,ATMO,rotorFX,{uBreeze:wind,uPatchRange:{value:new T.Vector2(...range)},uFlex:{value:shrub?.041:.145}});
   // The shared terrain/cloud shadow chunks expect a view-space position.
-  shader.vertexShader='uniform vec4 uRotorWash;uniform vec2 uRotorRing;uniform vec3 uBreeze;uniform vec2 uPatchRange;uniform float uFlex;\n'+shader.vertexShader.replace(
+  shader.vertexShader=washGLSL+'uniform vec3 uBreeze;uniform vec2 uPatchRange;uniform float uFlex;\n'+shader.vertexShader.replace(
    '#include <begin_vertex>',`#include <begin_vertex>
    vec3 base=(modelMatrix*instanceMatrix[3]).xyz;
    float dist=distance(base,cameraPosition);
@@ -160,6 +160,12 @@ export function plantMaterial(kind,color=0xffffff){
        float r=sqrt(r2),t=uRotorRing.y;
        float bend=uRotorWash.w*smoothstep(.15,1.9,r)*(1.-smoothstep(.31,1.,r/reach))
           *(.86+.13*sin(r*4.-t*11.+phase)+.09*sin(r*8.-t*16.));
+       if(uJetWash){
+         vec4 flow=jetField((modelMatrix*center).xz,base.y);
+         v=flow.xy*max(.1,r);
+         bend=min(2.4,flow.w*2.7)*(1.-smoothstep(.58,1.,r/reach))
+           *(.91+.12*sin(flow.z*7.-t*13.+phase));
+       }
        float h=length(instanceMatrix[1].xyz)*max(.0,position.y+(uFlex<.1?.23:.14))*weight;
        float a=clamp(bend*uFlex*10.4,0.,1.35);
        center.xz+=(v+.23*vec2(-v.y,v.x))*(sin(a)*h/max(.1,r));

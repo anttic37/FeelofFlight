@@ -29,17 +29,53 @@ function canopy(species){
  const cards=[];
  for(let i=0;i<25;i++){
   const k=i/25,a=i*2.39996,r=pine?3.84-k*2.93:3.74-Math.pow(k,4)*2;
-  const g=new T.PlaneGeometry(pine?3.8-k*1.6:3.4,pine?3.6:3.5);
+  const scots=species===3;
+  const g=scots?new T.PlaneGeometry(3.62,3.23):new T.PlaneGeometry(pine?3.8-k*1.6:3.4,pine?3.6:3.5);
   // A shallow fold keeps the silhouette readable even side-on.
   const pos=g.attributes.position;
   pos.setZ(0,.68);pos.setZ(3,.58);g.computeVertexNormals();
-  g.rotateZ(.6*(rand()-.5)).rotateX((pine?2.12:.45)+rand()*.83).rotateY(a).translate(Math.sin(a)*r,(pine?3.3+k*8:6.1+k*5.8),Math.cos(a)*r);
+  if(scots){
+   // Match the broad, high Scots pine crown. Wrap its sides and cap the
+   // dome with oblique sprays that also read from a steep flight angle.
+   const band=i<10?0:i<19?1:2;
+   const radius=[2.78,2.75,1.37][band]+.38*(rand()-.5);
+   const y=[9.38,11.12,12.66][band]+.75*(rand()-.5);
+   g.rotateZ(.95*(rand()-.5)).rotateX([2.76,-.38,1.15][band]+.54*(rand()-.5))
+     .rotateY(a).translate(Math.sin(a)*radius,y,Math.cos(a)*radius);
+  }else g.rotateZ(.6*(rand()-.5)).rotateX((pine?2.12:.45)+rand()*.83).rotateY(a).translate(Math.sin(a)*r,(pine?3.3+k*8:6.1+k*5.8),Math.cos(a)*r);
   cards.push(g);
  }
  const geometry=mergeGeometries(cards);
  if(species===2)geometry.scale(.67,1.16,.67).translate(0,-1.2,0);
- if(species===3)geometry.scale(1.05,.51,1.05).translate(0,6.3,0);cards.forEach(g=>g.dispose());
+ cards.forEach(g=>g.dispose());
  return {geometry,tex};
+}
+// Tile branch sprays into a mipmapped light/dark pattern for the solid
+// crown behind them. Wrap across all four edges when baking the texture.
+export function crownDetail(){
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
+ const c=canvas.getContext('2d');
+ c.fillStyle='#414141';c.fillRect(0,0,256,256);
+ let seed=501;
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ for(let i=0;i<320;i++){
+  const x=rand()*256,y=rand()*256,angle=rand()*Math.PI*2;
+  const shade=58+rand()*105;
+  for(let j=0;j<20;j++){
+   const a=angle+(j%2?1:-1)*(.42+rand()*.53),t=j*.96;
+   const u=x+t*Math.cos(angle)+5*Math.cos(a),v=y+t*Math.sin(angle)+5*Math.sin(a);
+   const tone=Math.floor(shade+rand()*55);
+   c.fillStyle='rgb('+tone+','+tone+','+tone+')';
+   const px=(u+256)%256,py=(v+256)%256;
+   const w=4+rand()*4,h=1+rand()*1.8;
+   for(let p=px>248?px-256:px;p<264;p+=256)for(let q=py>248?py-256:py;q<264;q+=256){
+    c.beginPath();c.ellipse(p,q,w,h,a,0,Math.PI*2);c.fill();
+   }
+  }
+ }
+ const tex=new T.CanvasTexture(canvas);
+ tex.wrapS=tex.wrapT=T.RepeatWrapping;
+ return tex;
 }
 export function foliage(){
  const wind={value:new T.Vector3()},models=[0,1,2,3].map(canopy);

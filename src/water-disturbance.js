@@ -9,11 +9,22 @@ const splash=new Vector4(0,0,0,0),drift=new Vector4(0,0,0,0);
 // the simulation clock so pausing also freezes the moving ripples.
 const wash=new Vector4(0,0,0,0),ring=new Vector2(3,0);
 const axis=new Vector3(),tilt=new Euler();
-export const rotorFX={uRotorWash:{value:wash},uRotorRing:{value:ring}};
+// Jet contact points in world XZ, surface elevation and local pressure.
+const hits=Array.from({length:4},()=>new Vector4(0,0,0,0));
+const origin=new Vector3();
+export const rotorFX={uRotorWash:{value:wash},uRotorRing:{value:ring},
+  uJetHits:{value:hits},uJetWash:{value:false}};
 export const waterFX={...rotorFX,uWake:{value:wake},uFlow:{value:flow},uSplash:{value:splash},uDrift:{value:drift}};
 
+function clearJets(){
+  wash.w=0;
+  rotorFX.uJetWash.value=false;
+  for(const hit of hits)hit.w=0;
+}
+
 export function clearWaterFX(){
-  wake.w=splash.w=wash.w=ring.y=0;
+  wake.w=splash.w=ring.y=0;
+  clearJets();
 }
 
 export function strikeWater(p,v,k){
@@ -52,8 +63,56 @@ function advanceRotor(dt,m){
   if(wash.w)ring.y+=dt*(.74+.36*wash.w);
 }
 
-export function advanceWaterFX(dt,phys){
-  if(phys.isHeli||wash.w)advanceRotor(dt,phys);
+// Trace once per nozzle per tick. The emitter and all surface shaders use
+// the same impacts, including when only one pair is over water.
+function advanceJets(dt,m,ducts){
+  const power=m.crashed?0:m.throttle**2*m.powerFactor*m.surfaces.propeller;
+  const near=power>.015&&m.altitude<26;
+  let peak=0,cx=0,cz=0,sum=0;
+  for(let i=0;i<4;i++){
+    const hit=hits[i],{mouth,rear}=ducts[i];
+    if(!m.crashed)mouth.updateWorldMatrix(true,false);
+    let target=0;
+    if(near){
+      axis.set(0,0,1).transformDirection(mouth.matrixWorld);
+      if(axis.y<-.15){
+        origin.setFromMatrixPosition(mouth.matrixWorld);
+        const slope=-1/axis.y;
+        let range=(origin.y-Math.max(0,m.surfaceAt(origin.x,origin.z).h))*slope;
+        if(range>0&&range<26){
+          // Correct the intersection for sloping ground below a tilted duct.
+          const ground=m.surfaceAt(origin.x+axis.x*range,origin.z+axis.z*range);
+          range=(origin.y-Math.max(0,ground.h))*slope;
+          target=Math.min(1.35,power)*(rear?1.18:1.04)*MathUtils.smoothstep(-axis.y,.15,.86)*
+            MathUtils.smoothstep(range,0,.36)*(1-MathUtils.smoothstep(range,2,24));
+          if(target>.002){
+            const travel=range/(65+95*power);
+            const x=origin.x+axis.x*range+(m.wind.x-.4*m.vel.x)*travel;
+            const z=origin.z+axis.z*range+(m.wind.z-.4*m.vel.z)*travel;
+            if((x-hit.x)**2+(z-hit.y)**2>100)hit.w=0;
+            hit.set(x,z,Math.max(0,ground.h),hit.w);
+          }else target=0;
+        }
+      }
+    }
+    hit.w=MathUtils.damp(hit.w,target,target>hit.w?14:5.2,dt);
+    if(!target&&hit.w<.002)hit.w=0;
+    peak=Math.max(peak,hit.w);
+    sum+=hit.w;cx+=hit.x*hit.w;cz+=hit.y*hit.w;
+  }
+  rotorFX.uJetWash.value=peak>0;
+  if(!peak){wash.w=0;return;}
+  wash.set(cx/sum,cz/sum,0,peak);
+  ring.x=4.35+.095*MathUtils.clamp(m.altitude,0,22);
+  ring.y+=dt*(1.17+.58*peak);
+}
+
+export function advanceWaterFX(dt,phys,ducts){
+  if(phys.isHarrier&&ducts)advanceJets(dt,phys,ducts);
+  else{
+    if(rotorFX.uJetWash.value)clearJets();
+    if(phys.isHeli||wash.w)advanceRotor(dt,phys);
+  }
   if(splash.w>0){
     drift.w+=dt;
     if(drift.w>4)splash.w=0;
@@ -74,10 +133,36 @@ export function advanceWaterFX(dt,phys){
   if(wake.w<.002&&!strength)wake.w=0;
 }
 
-export const waterFXGLSL=`
-uniform vec4 uWake,uFlow,uSplash,uDrift;
+export const washGLSL=`
 uniform vec4 uRotorWash;
 uniform vec2 uRotorRing;
+uniform bool uJetWash;
+uniform vec4 uJetHits[4];
+// Four tight impingement zones merge into one outward-moving wall jet.
+// xy = direction, z = radius from nearest live core, w = combined pressure.
+vec4 jetField(vec2 p,float height){
+  vec2 flow=vec2(0.);
+  float core=100.,load=0.;
+  for(int i=0;i<4;i++){
+    vec4 hit=uJetHits[i];
+    vec2 d=p-hit.xy;
+    float r2=dot(d,d);
+    float weight=hit.w*(1.-smoothstep(.65,2.1,abs(height-hit.z)));
+    if(weight>.001){
+      float f=weight/(1.+.14*r2);
+      // Give direction to the closest jet while summing pressure over
+      // the wider footprint. The outflow turns upward between the cores.
+      flow+=d*(f/(.14+r2));
+      load+=f;
+      core=min(core,r2);
+    }
+  }
+  return vec4(flow*inversesqrt(.0001+dot(flow,flow)),sqrt(core),min(load,1.8));
+}
+`;
+export const waterFXGLSL=`
+uniform vec4 uWake,uFlow,uSplash,uDrift;
+${washGLSL}
 float foamNoise(vec2 p){
   vec2 i=floor(p),f=fract(p);
   f=f*f*(3.-2.*f);
@@ -88,7 +173,8 @@ float foamNoise(vec2 p){
 // Tilt the existing reflective surface. The two outward wave trains
 // break into white caps where the radial flow rolls over on itself.
 vec3 rotorRipples(vec3 world,float pixel){
-  if(uRotorWash.w<=0.||abs(world.y-uRotorWash.z)>2.||pixel>.38)return vec3(0.);
+  if(uRotorWash.w<=0.||pixel>.38)return vec3(0.);
+  if(!uJetWash&&abs(world.y-uRotorWash.z)>2.)return vec3(0.);
   vec2 d=world.xz-uRotorWash.xy;
   float radius=uRotorRing.x;
   if(dot(d,d)>7.3*radius*radius)return vec3(0.);
@@ -99,6 +185,23 @@ vec3 rotorRipples(vec3 world,float pixel){
   vec2 eddy=vec2(dot(d,vec2(.8,.6)),dot(d,vec2(-.6,.8)));
   float curl=foamNoise(eddy*1.71+vec2(.32,-.53)*t);
   float rip=foamNoise(d*6.9+curl+vec2(-.72,.47)*t);
+  if(uJetWash){
+    vec4 field=jetField(world.xz,world.y);
+    float nearJet=1.-smoothstep(.35,2.6,field.z);
+    float swirl=foamNoise(d*.48+vec2(.34,.21)*t);
+    float phase=mix(r,field.z,nearJet)+.96*curl+.29*rip+1.44*swirl;
+    phase+=smoothstep(1.,6.,r)*dot(dir,vec2(.7,-.6))*1.28;
+    float wave=sin(phase*5.2-t*12.);
+    float chop=sin(phase*13.-t*18.+rip*5.);
+    float k=min(1.28,field.w*1.43)*(1.-smoothstep(1.62,2.68,r/radius))
+      *(1.-smoothstep(.07,.38,pixel));
+    float lip=smoothstep(.15,.83,field.z);
+    float white=smoothstep(.47,1.42,.27*wave+.21*chop+.55*rip+.61*curl+.47*swirl);
+    float foam=lip*(.025+.21*nearJet+.79*white);
+    vec2 slope=field.xy*(.22*wave+.12*chop+.31*nearJet*(1.-lip))
+      +vec2(-field.y,field.x)*.55*(rip-.5);
+    return vec3(slope*k,min(.92,foam*k));
+  }
   float phase=r+.53*curl+.18*rip;
   float a=sin(phase*9.8-t*13.);
   float b=sin(r*18.3-t*20.+rip*5.+curl*4.);

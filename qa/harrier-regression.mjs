@@ -103,4 +103,47 @@ assert.ok(Math.hypot(p.pos.x,p.pos.z)<.55,'crosswind hover compensation');
 fly(9,{brake:true,lift:-1});
 assert.ok(!p.crashed&&p.grounded&&p.clearance<.001,'wheels on runway');
 assert.ok(p.justTouchedDown>.5&&p.justTouchedDown<1.6,'first touchdown rate preserved through spool-down');
-console.log('Harrier VTOL, conversion, nozzles, reaction control and landing passed');
+const {advanceWaterFX,clearWaterFX,rotorFX}=await import('../src/water-disturbance.js');
+const hits=rotorFX.uJetHits.value;
+function washFor(seconds,rate=60){
+  plane.group.position.copy(p.pos);
+  plane.group.quaternion.copy(p.quat);
+  updatePlaneVisual(plane,{},p,1/rate);
+  for(let i=0;i<seconds*rate;i++)advanceWaterFX(1/rate,p,plane.ducts);
+}
+reset(4);
+p.wind.set(0,0,0);
+p.vel.set(0,0,0);
+p.quat.identity();
+washFor(1);
+assert.ok(rotorFX.uJetWash.value);
+for(let i=0;i<4;i++){
+  const outlet=plane.ducts[i].mouth.getWorldPosition(new THREE.Vector3());
+  assert.ok(Math.hypot(outlet.x-hits[i].x,outlet.z-hits[i].y)<1e-5);
+  assert.ok(hits[i].w>.7);
+}
+const peak=rotorFX.uRotorWash.value.w;
+const vertical=hits[0].y;
+clearWaterFX();
+assert.ok(hits.every(hit=>!hit.w)&&!rotorFX.uJetWash.value);
+washFor(1,30);
+assert.ok(Math.abs(rotorFX.uRotorWash.value.w-peak)<1e-5);
+p.nozzle=45;
+washFor(1);
+assert.ok(hits[0].y>vertical+3&&hits[0].w<peak,'tilted thrust moves impacts aft');
+p.nozzle=0;
+washFor(2);
+assert.ok(!rotorFX.uJetWash.value&&!rotorFX.uRotorWash.value.w);
+p.nozzle=90;
+p.quat.setFromAxisAngle(new THREE.Vector3(0,0,1),.31);
+washFor(1);
+assert.ok(rotorFX.uRotorWash.value.x>1,'bank shifts all four jets');
+p.pos.y=35;
+washFor(2);
+assert.ok(hits.every(hit=>!hit.w),'no jets at altitude');
+p.pos.y=4;
+washFor(1);
+p.crashed=true;
+washFor(2);
+assert.ok(hits.every(hit=>!hit.w),'no stale impact after a crash');
+console.log('Harrier VTOL, conversion, nozzles, reaction control, landing and wash passed');

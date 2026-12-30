@@ -1,4 +1,4 @@
-import {rotorFX} from './water-disturbance.js';
+import {rotorFX,washGLSL} from './water-disturbance.js';
 import {FIELD_GLSL} from './fields.js';
 import {stoneUniform,stoneGLSL} from './stone-beds.js';
 import {fieldsUniform,assetGroundUniform,assetPagesUniform,assetPageSize} from './asset-ground.js';
@@ -34,8 +34,7 @@ const NOISE_GLSL = `
 uniform sampler2D uWoodlandCoverage;
 uniform sampler2D uStoneBed;
 uniform sampler2D uForestMap;
-uniform vec4 uRotorWash;
-uniform vec2 uRotorRing;
+${washGLSL}
 uniform float uForestMix;
 ${forestFadeGLSL}
 uniform sampler2D uScars;
@@ -420,6 +419,12 @@ float gDet = .5, gBumpFade = 0., gBumpMaterial = 0.;
         float eddy=gnoise(d*1.6+vec2(.53,-.71)*t);
         float pulse=sin(r*4.-t*11.+eddy*3.);
         float bend=uRotorWash.w*smoothstep(.15,1.9,r)*(1.-smoothstep(.31,1.,r/reach));
+        if(uJetWash){
+          vec4 flow=jetField(p,vGWPos.y);
+          radial=flow.xy;
+          pulse=sin(flow.z*4.8-t*13.+eddy*5.);
+          bend=min(1.65,flow.w*2.)*smoothstep(.04,.44,flow.z)*(1.-smoothstep(.65,1.,r/reach));
+        }
         plantUV-=bend*(.22+.055*pulse+.12*eddy)*(radial+.23*vec2(-radial.y,radial.x));
         diffuseColor.rgb*=1.+base*bend*(.14+.15*pulse+.26*(eddy-.5));
       }

@@ -490,7 +490,7 @@ export function createFX(scene,plane) {
     if(!(dt>0))return;
     crashFX.update(dt, phys, groundFire);
     if(ember.visible)updateSparks(dt);
-    advanceWaterFX(dt,phys);
+    advanceWaterFX(dt,phys,plane.ducts);
     // LOW PASS WASH: propwash and wingtip vortices scuff the surface when you
     // scream past a few metres up. Nothing sells "fast and low" like the ground
     // reacting to you — emitted behind and below, so it streams away astern.
@@ -590,30 +590,32 @@ export function createFX(scene,plane) {
       }
     }
     if(phys.isHarrier&&!phys.crashed){
-      // Resolve each exhaust ray against the ground. Keep the four outlets
-      // independent in a bank, and let crosswind carry the expanding wall.
-      const k=phys.throttle**2*phys.powerFactor,rate=24+108*Math.min(k,1);
-      const agl=phys.altitude;
-      for(const {mouth} of plane.ducts)mouth.updateWorldMatrix(true,false);
+      // Drive spray and the hot plume from the same moving outlets.
+      const k=phys.throttle**2*phys.powerFactor*phys.surfaces.propeller;
+      const rate=24+108*Math.min(k,1);
       jetMist+=dt*rate;
       while(jetMist>=1){
-        const lag=--jetMist/rate;
-        const {mouth,rear}=plane.ducts[exhaustIndex++%4];
+        const lag=--jetMist/rate,index=exhaustIndex++%4;
+        const {mouth,rear}=plane.ducts[index];
         p.setFromMatrixPosition(mouth.matrixWorld).addScaledVector(phys.vel,-lag);
         jet.set(0,0,1).transformDirection(mouth.matrixWorld);
-        if(k>.025&&jet.y<-.12&&agl<23){
-          const range=(p.y-Math.max(0,phys.surfaceAt(p.x,p.z).h))/-jet.y;
-          if(range>0&&range<22){
-            const a=Math.random()*6.283,x=Math.cos(a),z=Math.sin(a);
-            const reach=.26+range*.108+Math.random();
-            const bx=p.x+range*jet.x+x*reach,bz=p.z+range*jet.z+z*reach;
-            const floor=phys.surfaceAt(bx,bz),wet=floor.type==='water',run=floor.type==='runway';
-            const kick=k*(-jet.y)*(1-range/22),burst=4+kick*(11+Math.random()*9);
-            const tint=wet?COL_SPRAY:run?COL_SMOKE:floor.h>660?powder:COL_DUST;
-            spawn(bx,Math.max(0,floor.h)+.13,bz,tint,kick*(wet?.79:run?.24:.57),
-              .68+range*.08,3.8+Math.random()*3,.45+Math.random()*.59,
-              x*burst+jet.x*12+phys.wind.x,1+Math.random()*kick*(wet?9:4),z*burst+jet.z*12+phys.wind.z);
-          }
+        const hit=rotorFX.uJetHits.value[index],kick=hit.w;
+        if(kick>.025&&jet.y<-.15){
+          const a=Math.random()*6.283,x=Math.cos(a),z=Math.sin(a);
+          const reach=.26+Math.min(16,Math.max(0,p.y-hit.z))*.064+Math.random()*.69;
+          const bx=hit.x+x*reach-phys.vel.x*lag,bz=hit.y+z*reach-phys.vel.z*lag;
+          const floor=phys.surfaceAt(bx,bz),wet=floor.type==='water',run=floor.type==='runway';
+          // Inward streams meet beneath the belly and turn upward.
+          const center=rotorFX.uRotorWash.value;
+          const lift=Math.min(1,Math.max(0,(center.x-hit.x)*x+(center.y-hit.y)*z)*.48);
+          const burst=(6+kick*(10+Math.random()*12))*(1-.74*lift);
+          const tint=wet?COL_SPRAY:run?COL_SMOKE:floor.h>660?powder:COL_DUST;
+          const j=cursor,vy=1+kick*((wet?6:4.7)*Math.random()+lift*5);
+          const vx=x*burst+jet.x*12+phys.wind.x,vz=z*burst+jet.z*12+phys.wind.z;
+          spawn(bx+vx*(lag-dt),Math.max(0,floor.h)+.19+vy*(lag-dt),bz+vz*(lag-dt),
+            tint,Math.min(1,kick)*(wet?1.12:run?.24:1.15),.96+reach*.46,
+            (wet?4.7:5.7)+Math.random()*2,.6+Math.random()*.53,vx,vy,vz);
+          if(wet)gravity[j]=vy*1.72;
         }
         jet.multiplyScalar(10+27*k).addScaledVector(phys.vel,.64);
         jet.x+=Math.random()*2.5-1.25;jet.y+=Math.random()*1.9-.95;

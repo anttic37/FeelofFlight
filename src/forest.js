@@ -1,5 +1,5 @@
 import {isPlant,plantMaterial,plantPatch,updateUnderstory} from './understory.js';
-import {foliage} from './foliage.js';
+import {foliage,crownDetail} from './foliage.js';
 import {createStoneBeds,isStone,stoneGeometry,stoneMaterial} from './stone-beds.js';
 import {grainSite,groundWearAt,assetGroundVersion,groundChanged} from './asset-ground.js';
 import {indexExact} from './index-exact.js';
@@ -15,6 +15,8 @@ const SIZE=320,RADIUS=1780,MAX_CHUNKS=112;
 const NEAR=405,FAR=610;
 function treeMaterial(fine){
  const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+ const pattern=fine?crownDetail():null;
+ if(pattern)mat.addEventListener('dispose',()=>pattern.dispose());
  mat.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,ATMO,forestUniforms);
   shader.vertexShader=forestFadeGLSL+'\nvarying vec2 vTreeFade;\n'+shader.vertexShader.replace(
@@ -33,8 +35,21 @@ function treeMaterial(fine){
    '#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
     float threshold=fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
     if(${fine?'threshold<vTreeFade.x':'threshold>=vTreeFade.x'} || threshold>=vTreeFade.y)discard;`);
+  if(pattern){
+   shader.uniforms.uCrownPattern={value:pattern};
+   shader.vertexShader='varying vec4 vCrown;\n'+shader.vertexShader.replace(
+    '#include <begin_vertex>',`#include <begin_vertex>
+     vCrown=vec4(position*.285,
+       step(color.r*1.04,color.g)*(1.-smoothstep(110.,305.,forestRange(instanceMatrix[3].xyz))));`);
+   shader.fragmentShader='uniform sampler2D uCrownPattern;varying vec4 vCrown;\n'+shader.fragmentShader.replace(
+    '#include <color_fragment>',`#include <color_fragment>
+     // Cross the projections to avoid long streaks on sloped faces.
+     float needles=texture2D(uCrownPattern,vCrown.xz+vCrown.y*vec2(.61,-.77)).r
+                  +texture2D(uCrownPattern,vCrown.zx+vCrown.y*vec2(.97,-.66)).r;
+     diffuseColor.rgb*=1.+vCrown.w*(.97*needles-1.18);`);
+  }
  };
- mat.customProgramCacheKey=()=>fine?'forest-fine-3':'forest-coarse-3';
+ mat.customProgramCacheKey=()=>fine?'forest-fine-4':'forest-coarse-3';
  return mat;
 }
 function geometry(species,far=false){
@@ -75,12 +90,12 @@ function geometry(species,far=false){
    add(new THREE.IcosahedronGeometry(1,0),i%2?0x688146:0x586f40,Math.cos(a)*r,6.45+i*.99,Math.sin(a)*r,1.52,2.42,1.39);
   }
  }else if(scots){
-  add(new THREE.IcosahedronGeometry(1,0),0x44684c,0,11.4,0,3.54,2.37,3.23);
+  add(new THREE.IcosahedronGeometry(1,0),0x44684c,0,far?11.4:10.73,0,far?3.54:2.99,far?2.37:2.03,far?3.23:2.83);
   if(!far)for(let i=0;i<6;i++){
-   const a=i*2.4,r=2.41-i*.15;
+   const a=i*2.4,r=1.99-i*.14;
    add(new THREE.CylinderGeometry(.052,.15,3.3,4,1,true).rotateZ(.73).rotateY(a),
     0x794731,-1.06*Math.cos(a),7.21+i*.53,1.06*Math.sin(a));
-   add(new THREE.IcosahedronGeometry(1,0),i%2?0x345744:0x45684b,-Math.cos(a)*r,8.48+i*.57,Math.sin(a)*r,1.97,1.32,1.79);
+   add(new THREE.IcosahedronGeometry(1,0),i%2?0x345744:0x45684b,-Math.cos(a)*r,8.69+i*.54,Math.sin(a)*r,1.68,1.25,1.56);
   }
  }else if(far){
   if(pine){
