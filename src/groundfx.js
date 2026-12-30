@@ -1,3 +1,4 @@
+import {craterUniforms,craterGLSL,craterPaint,craterNormals} from './craters.js';
 import {rotorFX,washGLSL} from './water-disturbance.js';
 import {FIELD_GLSL} from './fields.js';
 import {stoneUniform,stoneGLSL} from './stone-beds.js';
@@ -512,10 +513,11 @@ const SPLAT_ON = typeof location === 'undefined' || new URLSearchParams(location
 
 export function injectGroundFX(material, { detail = true, splat = detail, coast = false } = {}) {
   splat = splat && SPLAT_ON;
+  const pits=coast&&!!craterUniforms.uCraters.value;
   const count=RUNWAYS.length;
   const paint=coast?runwayPaint(RUNWAYS):null;
   if(paint)material.addEventListener('dispose',()=>paint.uStripPaint.value.dispose());
-  material.customProgramCacheKey = () => `ground-assets7-${detail}-${splat}-${coast}-${count}`;
+  material.customProgramCacheKey = () => `ground-assets8-${pits}-${detail}-${splat}-${coast}-${count}`;
   material.onBeforeCompile = (shader) => {
     // Assigning onBeforeCompile on the INSTANCE shadows the Material.prototype hook that
     // patchAerialPerspective installs, so the shared atmosphere uniforms have to be merged
@@ -561,6 +563,14 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
         '#include <color_fragment>' + (coast ? COAST_GLSL + STAMPS_GLSL : '') + (detail ? DETAIL_GLSL : '') + (coast ? DISTRICTS_GLSL + WOODLAND_GLSL + (detail ? WILD_GLSL : '') + stoneGLSL + ASSET_GLSL : '')
         + (splat && coast ? SPLAT_GLSL : '') + (coast ? runwayGLSL : '')
         + (coast ? SCAR_GLSL : ''));
+    if(pits){
+      Object.assign(shader.uniforms,craterUniforms);
+      shader.vertexShader=craterGLSL+shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\ntransformed.y+=pitHeight(pitSample(transformed.xz));');
+      shader.fragmentShader=craterGLSL+shader.fragmentShader
+        .replace('#include <roughnessmap_fragment>',craterPaint+'\n#include <roughnessmap_fragment>')
+        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>'+craterNormals);
+    }
     if (coast) shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
       '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(mix(roughnessFactor,.92,gStampCover),.19,gWet),.91,stripCover);');
     if (splat && coast) {

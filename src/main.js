@@ -1,3 +1,4 @@
+import {initCraters,craterVersion} from './craters.js';
 import {createCollisionWorld,aircraftProbes,resolveObstacle,supportWreck} from './collision-world.js';
 import * as THREE from 'three';
 import { patchAerialPerspective, SUN_DIR, buildSkyEnvironment } from './atmosphere.js';
@@ -89,6 +90,7 @@ setTerrainSeed(terrainSeed);
 const isle = islandInfo();
 console.log(`[flighfeel] island seed ${terrainSeed} (${isle.archetype}, ${isle.strips} strips) — revisit with ?seed=${terrainSeed}`);
 
+if(isHeavy||isB52)initCraters();
 const world = createWorld(scene, renderer);
 // the sky becomes the ambient light source (see atmosphere.js) — after
 // createWorld, because it needs the palette the dome was built with
@@ -182,10 +184,11 @@ const wreckRadius = (c) => (c ? Math.max(0.5, (c[3][0] - c[2][0]) / 2) : 0.68);
 // The airframe, HUD, low pass effects and swept tests ask for the same
 // terrain position many times per step. The world seed is fixed per flight.
 // Copy the two values, since other users of surfaceAt overwrite its result.
-let sampleX=NaN,sampleZ=NaN;
+let sampleX=NaN,sampleZ=NaN,sampleVersion=0;
 const aircraftGround={h:0,type:'grass'};
 function aircraftSurface(x,z){
-  if(x!==sampleX||z!==sampleZ){
+  if(x!==sampleX||z!==sampleZ||sampleVersion!==craterVersion){
+    sampleVersion=craterVersion;
     const s=surfaceAt(x,z);
     aircraftGround.h=s.h;aircraftGround.type=s.type;
     sampleX=x;sampleZ=z;
@@ -261,7 +264,7 @@ sound.isFlyer=isFlyer;
 sound.isHeli=isHeli;
 if(isJet)sound.turbines=plane.sides;
 const pulses=!isB52&&isJet&&!isX15&&!isU2&&!isHarrier ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
-const drops=isHeavy||isB52?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera):null;
+const drops=isHeavy||isB52?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera,world.forest,renderer):null;
 // Include the instanced salvo and impact materials in the startup render.
 drops?.root.traverse(o=>{
   if(o.isMesh){effectWarmup.push([o,false]);o.visible=true;}
@@ -1120,7 +1123,7 @@ window.__ff = {
     if (!chase.free && !paused) fx.update(dt, phys);
     if (!chase.free && !paused) updateFlightFX(dt);
     if(paused&&jump.active)jump.frame(dt);
-    world.update(jump.active ? jump.pos : chase.free ? chase.camera.position : phys.pos, simTime += (!chase.free && !paused ? dt : 0),phys.wind);
+    world.update(jump.active ? jump.pos : chase.free ? chase.camera.position : drops?.following ? drops.focus : phys.pos, simTime += (!chase.free && !paused ? dt : 0),phys.wind);
     if(!jump.active)hud.update(phys, input, dayNight.state);
   },
   render() { draw(); },
@@ -1212,7 +1215,7 @@ renderer.setAnimationLoop(() => {
   // stream terrain around the CAMERA in free flight, or you fly a few km out and the
   // island stops loading under you
   if(paused&&jump.active)jump.frame(dt);
-  world.update(jump.active ? jump.pos : chase.free ? chase.camera.position : phys.pos, simTime,phys.wind);
+  world.update(jump.active ? jump.pos : chase.free ? chase.camera.position : drops?.following ? drops.focus : phys.pos, simTime,phys.wind);
   if(!readyFired){
     // Prime the collision cache and draw live exhaust/trail materials behind
     // the curtain. Keep the aircraft and gameplay clock at the spawn point.

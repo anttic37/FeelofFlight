@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { noise2 } from './noise.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  heightAt, surfaceAt, runwayInfluence, nearCorridor,
+  heightAt as baseHeight, surfaceAt as baseSurface, runwayInfluence, nearCorridor,
   HILLS_C, DESERT_C, FOREST_C, MTN_A, MTN_B,
 } from './heightcore.js';
 import { createTerrain } from './terrain.js';
@@ -23,7 +23,13 @@ import { groundHitAlongSun } from './planeblob.js';
 // colorcore.js (both pure and worker-loadable); heightAt/surfaceAt are
 // re-exported here so consumer imports are unchanged.
 
-export { heightAt, surfaceAt } from './heightcore.js';
+import {craterHeight} from './craters.js';
+export function heightAt(x,z){return baseHeight(x,z)+craterHeight(x,z);}
+export function surfaceAt(x,z){
+  const s=baseSurface(x,z);
+  if(s.type!=='water')s.h+=craterHeight(x,z);
+  return s;
+}
 
 // SHADOWS ARE ALMOST INVISIBLE HERE, and that is the fact to know before touching
 // them. TERRAIN DOES NOT CAST — tiles are receiveShadow only — so there is no hill

@@ -7,14 +7,31 @@ registerHooks({resolve(id,ctx,next){
 }});
 const T=await import('three');
 const {createDrops}=await import('../src/drops.js');
+const {initCraters,clearCraters,excavate,craterHeight}=await import('../src/craters.js');
+initCraters();
+// A hit spanning four address pages must make a continuous depression.
+for(const x of [-128,0,128]){
+  excavate(x,0,14,1.3);
+  assert.ok(craterHeight(x,0)<-2);
+  assert.ok(Math.abs(craterHeight(x-.01,0)-craterHeight(x+.01,0))<.03);
+  assert.equal(craterHeight(x,45),0);
+  // The broken lip is intentionally uneven. Probe around the bowl.
+  assert.ok(Array.from({length:32},(_,j)=>craterHeight(x+12*Math.sin(j),12*Math.cos(j))).some(h=>h>.1));
+  const before=craterHeight(x,0);
+  excavate(x+12,0,12,4.2);
+  assert.equal(craterHeight(x,0),before);
+}
+clearCraters();
+assert.equal(craterHeight(0,0),0);
 
 for(const heavy of [false,true]){
   const camera=new T.PerspectiveCamera(),scene=new T.Scene();
   const plane={isB52:heavy,doors:[{door:new T.Group(),s:1}]};
-  const cues=[];
+  const cues=[],shocks=[];
   let water=false;
   const drops=createDrops(scene,plane,{burstAt(){}},{cue:c=>cues.push(c)},
-    ()=>({type:water?'water':'grass',h:0}),camera);
+    ()=>({type:water?'water':'grass',h:0}),camera,
+    {shock(p,r,seed){shocks.push({x:p.x,z:p.z,r,seed});}});
   const phys={pos:new T.Vector3(),vel:new T.Vector3(0,0,-100),
     wind:new T.Vector3(1,0,0),quat:new T.Quaternion(),grounded:true};
   const rack=scene.getObjectByName('Bomb stream');
@@ -61,6 +78,8 @@ for(const heavy of [false,true]){
   assert.ok(drops.following);
   advance(2,60,false);
   assert.equal(drops.stats().hits,1);
+  const last=shocks.at(-1);
+  assert.ok(craterHeight(last.x,last.z)<-.25);
   assert.ok(cues.includes(heavy?'thunder':'boom'));
   assert.ok(camera.position.y>0);
   advance(10,30,false);
@@ -69,6 +88,8 @@ for(const heavy of [false,true]){
   const rates=[];
   for(const hz of [20,30,60,144]){
     drops.reset();phys.pos.y=5600;
+    assert.equal(craterHeight(last.x,last.z),0);
+    shocks.length=0;
     advance(5,hz);
     rates.push(drops.stats().air);
     advance(6,hz);
@@ -79,7 +100,11 @@ for(const heavy of [false,true]){
   assert.ok(Math.min(...rates)>=(heavy?57:23));
   advance(25,30,false);
   assert.equal(drops.stats().hits,heavy?108:36);
+  assert.equal(shocks.length,drops.stats().hits);
+  assert.ok(new Set(shocks.map(h=>h.seed)).size>5);
+  assert.ok(new Set(shocks.map(h=>h.r)).size>5);
   drops.reset();drops.toggle();water=true;
+  shocks.length=0;
   phys.pos.y=80;
   advance(14,30);
   const {hits,air,released}=drops.stats();
@@ -91,6 +116,7 @@ for(const heavy of [false,true]){
   advance(3,30);
   assert.equal(drops.stats().released,released);
   assert.equal(drops.stats().hits,released);
+  assert.equal(shocks.length,0);
   drops.reset();
   assert.ok(drops.root.children.every(m=>!m.visible));
   assert.equal(drops.stats().air,0);

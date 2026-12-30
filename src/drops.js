@@ -2,6 +2,7 @@ import * as T from 'three';
 import { assembly,paint } from './aircraft-art.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fortressBay,stratBay } from './bomber-bay.js';
+import {excavate,clearCraters} from './craters.js';
 import { createBlast } from './bomb-blast.js';
 
 // One indexed mesh per detail level, shared by every bomb in the stream.
@@ -63,7 +64,7 @@ function rack(root,capacity,heavy,detail){
 }
 
 // Arcade effects only. A fixed animation curve, no target/damage system.
-export function createDrops(scene,plane,fx,sound,surfaceAt,camera){
+export function createDrops(scene,plane,fx,sound,surfaceAt,camera,forest,renderer){
   const heavy=plane.isB52,capacity=heavy?108:36,interval=heavy?.085:.205;
   const root=new T.Group();scene.add(root);
   const bay=plane.bay??(heavy?stratBay:fortressBay);
@@ -85,7 +86,7 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera){
   const front=new T.Vector3(),linger=heavy?2.45:1.35;
   function reset(){
     for(const p of pool)p.obj.visible=false;
-    blast.reset();reload.fill(0);
+    blast.reset();clearCraters();reload.fill(0);
     batch.count=close.count=0;batch.visible=close.visible=false;
     air=slot=hits=hold=delay=door=mix=after=0;selected=null;tracking=request=false;
     for(const {door:d} of plane.doors)d.rotation.z=0;
@@ -153,11 +154,15 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera){
       if(surface&&q.y<=Math.max(0,surface.h)){
         p.obj.visible=false;air--;hits++;
         q.y=Math.max(0,surface.h)+.47;
-        const water=surface.type==='water';
-        blast.hit(q,water);
-        if(!heavy)fx.burstAt(q,surface.type);
+        const type=surface.type,water=type==='water';
+        const event=blast.hit(q,water);
+        if(!water){
+          excavate(q.x,q.z,(heavy?13:8.5)*event.size,event.seed,renderer);
+          forest?.shock(q,(heavy?42:25)*event.size,event.seed);
+        }
+        if(!heavy)fx.burstAt(q,type,event);
         const listener=tracking&&mix>.8?view:camera.position;
-        sound.cue(water?'splash':heavy?'thunder':'boom',listener.distanceTo(q),water&&heavy?.84:1);
+        sound.cue(water?'splash':heavy?'thunder':'boom',listener.distanceTo(q),event.size*(water&&heavy?.8:.96));
         if(p===selected){
           impact.copy(q);front.copy(q);axis.copy(p.axis);selected=null;
           after=linger;

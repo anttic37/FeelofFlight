@@ -1,3 +1,4 @@
+import {craterHeight} from './craters.js';
 import {isPlant,plantMaterial,plantPatch,updateUnderstory} from './understory.js';
 import {foliage,crownDetail} from './foliage.js';
 import {treeWash,bendShader,treeGeometry,disposeTreeGeometry} from './tree-wash.js';
@@ -270,6 +271,7 @@ export function createForest(scene,renderer){
    mesh.userData.kind=kind;
    if(n)group.add(mesh);else mesh.dispose();
   }
+  if(waves.size)clearPits(group);
   scene.add(group);return group;
  }
  // Extra silhouettes share the same matrices, including falling trees.
@@ -380,7 +382,74 @@ export function createForest(scene,renderer){
  const matrix=new THREE.Matrix4(),position=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3(),color=new THREE.Color();
  // Foliage and trunk share one instance matrix. Track by world position so
  // replacing a chunk cannot resurrect a tree during the flight.
- const fallen=new Map(),falling=new Set();
+ const fallen=new Map(),falling=new Set(),waves=new Map();
+ let clock=0,contacts=0;
+ // Disturb only the meshes in touched 320 m chunks, including ground
+ // patches that stream in later. Save the original Y for flight reset.
+ function clearPits(group,hit){
+  if(!group)return;
+  for(const m of group.children){
+   const a=m.instanceMatrix.array;
+   for(let i=0,k=12;i<m.count;i++,k+=16){
+    const x=a[k],z=a[k+2];
+    if(hit&&(Math.abs(x-hit.x)>30||Math.abs(z-hit.z)>30))continue;
+    if(m.userData.buried?.has(i)||craterHeight(x,z)>-.17)continue;
+    (m.userData.buried??=new Map()).set(i,a[k+1]);
+    a[k+1]-=36;m.instanceMatrix.needsUpdate=true;
+   }
+  }
+ }
+ function restoreCover(group){
+  if(group)for(const m of group.children)if(m.userData.buried){
+   for(const [i,y] of m.userData.buried)m.instanceMatrix.array[16*i+13]=y;
+   m.userData.buried.clear();m.instanceMatrix.needsUpdate=true;
+  }
+ }
+ // A wave is stored once per affected chunk, not once per simulation tick.
+ // Replay it against future chunks even if the aircraft was kilometres away.
+ function shock(q,radius,seed){
+  if(off)return;
+  const w={x:q.x,z:q.z,radius,seed,time:clock};
+  for(let i=Math.floor((q.x-radius)/SIZE);i<=Math.floor((q.x+radius)/SIZE);i++)
+  for(let j=Math.floor((q.z-radius)/SIZE);j<=Math.floor((q.z+radius)/SIZE);j++){
+   const key=i+':'+j,group=chunks.get(key);
+   let list=waves.get(key);
+   if(!list)waves.set(key,list=[]);
+   // Only skip waves entirely inside the guaranteed inner fall zone.
+   if(!list.some(a=>a.radius*.73>=radius&&(a.x-w.x)**2+(a.z-w.z)**2<=(a.radius*.73-radius)**2)){
+    list.push(w);
+   }
+   if(group){
+    sweep(group,w);
+    clearPits(group.userData.cover,w);clearPits(group.userData.mid,w);
+   }
+  }
+ }
+ function sweep(group,w){
+  const {x,z,radius,seed}=w;
+  for(const mesh of group.children){
+   const a=mesh.instanceMatrix.array;
+   for(let i=0,k=12;i<mesh.count;i++,k+=16){
+    const dx=a[k]-x,dz=a[k+2]-z,d2=dx*dx+dz*dz;
+    if(d2>=radius*radius)continue;
+    const previous=mesh.userData.felled?.get(i);
+    if(previous){
+     // Overlapping pits can deepen the roots of a tree mid-fall.
+     if(previous.wave&&d2<.22*radius*radius){
+      previous.sink=craterHeight(a[k],a[k+2]);
+      if(!falling.has(previous))poseTree(previous);
+     }
+     continue;
+    }
+    const h=Math.sin(a[k]*2.33+a[k+2]*7.21+seed)*4317.1,rand=h-Math.floor(h);
+    const d=Math.sqrt(d2)/radius;
+    if(d>.73+.27*rand)continue;
+    const age=clock-w.time-1.1*d*d;
+    const direction=Math.atan2(dx,dz)+.42*(rand-.5);
+    topple(mesh,i,Math.sin(direction),Math.cos(direction),age,.38+.39*d+.27*rand,true);
+   }
+  }
+ }
  const treeKey=(x,z)=>Math.round(x*100)*10000000+Math.round(z*100);
  function bindTree(tree,mesh,index){
   tree.mesh=mesh;tree.index=index;
@@ -394,45 +463,65 @@ export function createForest(scene,renderer){
   if(j>=0){fine.setMatrixAt(j,matrix);fine.instanceMatrix.needsUpdate=true;}
  }
  function poseTree(t){
-  const u=Math.min(1,t.age/t.duration);
+  const u=THREE.MathUtils.clamp(t.age/t.duration,0,1);
   const bounce=Math.max(0,t.age-t.duration);
   const angle=t.angle*(.32*u+.68*u*u)-.12*Math.sin(bounce*10)*Math.exp(-bounce*5);
   tilt.setFromAxisAngle(t.axis,angle).multiply(t.rotation);
   if(!t.mesh)return;
+  if(t.wave){
+   // Anchor the root to the final bowl as the tree falls.
+   t.root.y=t.originalY+t.sink;
+  }
   writeTree(t,tilt);
  }
  function fell(hit,velocity){
   const e=hit.tree;
   if(!e||!e.mesh.parent?.userData.forestChunk||e.mesh.userData.felled?.has(e.index))return false;
   const speed=velocity.length();
-  if(speed<7||fallen.size>=64)return false;
+  if(speed<7||contacts>=64)return false;
   e.mesh.getMatrixAt(e.index,matrix);
-  const root=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3();
-  matrix.decompose(root,rotation,scale);
+  const root=position.setFromMatrixPosition(matrix);
   const dir=new THREE.Vector3(velocity.x,0,velocity.z);
   if(dir.lengthSq()<1)dir.set(root.x-hit.point.x,0,root.z-hit.point.z);
   if(dir.lengthSq()<.01)dir.set(1,0,0);
   dir.normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP,(Math.random()-.5)*.49);
-  const axis=new THREE.Vector3(dir.z,0,-dir.x);
-  const reach=scale.y*10;
-  const dy=heightAt(root.x+reach*dir.x,root.z+reach*dir.z)-root.y+1.55*scale.y;
-  const angle=THREE.MathUtils.clamp(Math.PI/2-Math.atan2(dy,reach),.78,2.25);
-  const tree={root,rotation,scale,axis,angle,age:0,duration:.49+Math.random()*.36+12/(speed+12)};
-  fallen.set(treeKey(root.x,root.z),tree);falling.add(tree);bindTree(tree,e.mesh,e.index);
+  contacts++;
+  topple(e.mesh,e.index,dir.x,dir.z,0,.49+Math.random()*.36+12/(speed+12),false);
   return true;
+ }
+ function topple(mesh,index,dx,dz,age,duration,wave){
+  mesh.getMatrixAt(index,matrix);
+  const root=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3();
+  matrix.decompose(root,rotation,scale);
+  const axis=new THREE.Vector3(dz,0,-dx);
+  const reach=scale.y*10;
+  const x=root.x+reach*dx,z=root.z+reach*dz;
+  const sink=wave?craterHeight(root.x,root.z):0;
+  const dy=heightAt(x,z)+craterHeight(x,z)-root.y-sink+1.55*scale.y;
+  const angle=THREE.MathUtils.clamp(Math.PI/2-Math.atan2(dy,reach),.78,2.25);
+  const tree={root,rotation,scale,axis,angle,age,duration,wave,originalY:root.y,sink};
+  fallen.set(treeKey(root.x,root.z),tree);
+  if(age<duration+1.1)falling.add(tree);
+  bindTree(tree,mesh,index);
  }
  function resetDamage(){
   sway.clear();
   for(const t of fallen.values()){
    if(!t.mesh)continue;
-   writeTree(t,t.rotation);
+   t.root.y=t.originalY;writeTree(t,t.rotation);
    t.mesh.userData.felled.delete(t.index);
   }
-  falling.clear();fallen.clear();
+  for(const key of waves.keys()){
+   const d=chunks.get(key)?.userData;
+   restoreCover(d?.cover);restoreCover(d?.mid);
+  }
+  falling.clear();fallen.clear();waves.clear();contacts=clock=0;
  }
  function advanceDamage(dt){
+  clock+=dt;
   for(const t of falling){
    t.age+=dt;
+   if(t.age<0)continue;
    poseTree(t);
    if(t.age>t.duration+1.1)falling.delete(t);
   }
@@ -474,6 +563,7 @@ export function createForest(scene,renderer){
    mesh.matrixAutoUpdate=false;mesh.computeBoundingSphere();mesh.receiveShadow=true;group.add(mesh);
    mesh.geometry=distant[species];mesh.material=light;
   }
+  if(waves.has(key))for(const w of waves.get(key))sweep(group,w);
   group.userData.ground=ground;
   group.userData.cx=(x+.5)*SIZE;group.userData.cz=(z+.5)*SIZE;
   group.userData.minGround=Infinity;
@@ -489,7 +579,10 @@ export function createForest(scene,renderer){
   beds.change(group,false);
   if(!replacing)streaming.leave(Math.floor(group.userData.cx/SIZE),Math.floor(group.userData.cz/SIZE));
   for(const mesh of group.children)if(mesh.userData.felled){
-   for(const t of mesh.userData.felled.values())if(t.mesh===mesh)t.mesh=null;
+   for(const t of mesh.userData.felled.values())if(t.mesh===mesh){
+    t.mesh=null;
+    if(t.wave){falling.delete(t);fallen.delete(treeKey(t.root.x,t.root.z));}
+   }
    mesh.userData.felled.clear();
   }
   for(const g of [group,group.userData.cover,group.userData.mid,group.userData.leaves,group.userData.fine])if(g){
@@ -551,5 +644,5 @@ export function createForest(scene,renderer){
   }
   return ()=>{for(const mesh of samples){scene.remove(mesh);if(mesh.geometry.attributes.aBend)disposeTreeGeometry(mesh,true);mesh.dispose();}};
  }
- return {prime,update,stats,dispose,fell,resetDamage,advanceDamage,advanceWash:sway.advance,get felled(){return fallen.size;}};
+ return {prime,update,stats,dispose,fell,shock,resetDamage,advanceDamage,advanceWash:sway.advance,get felled(){return fallen.size;}};
 }

@@ -811,19 +811,21 @@ export function createFX(scene,plane) {
     spawn(p.x,p.y,p.z,COL_SMOKE,.33,1.04,5.2,.39,
       .73*v.x+Math.random()*3-1.5,.73*v.y+1.6,.73*v.z+Math.random()*3-1.5);
   }
-  function burstAt(point,type){
+  function burstAt(point,type,event){
     const water=type==='water',shade=water?COL_SPRAY:type==='runway'?COL_SMOKE:point.y>660?powder:COL_DUST;
     const phase=Math.random()*6.28;
     if(water)strikeWater(point,jet.set(0,0,0),1);
-    for(let i=0;i<31;i++){
-      const a=phase+i*2.4,x=Math.cos(a),z=Math.sin(a),r=2+Math.random()*5;
-      const plume=i<13,v=plume?5+Math.random()*9:15+Math.random()*19;
+    const scale=event?.size??1,fan=event?.fan??1,tall=event?.tall??1;
+    const count=Math.floor(22*scale);
+    for(let i=0;i<count;i++){
+      const a=phase+i*2.4,x=Math.cos(a),z=Math.sin(a),r=(2+Math.random()*5)*scale;
+      const plume=i<count*.42,v=fan*(plume?5+Math.random()*9:15+Math.random()*19);
       const j=cursor;
       spawn(point.x+x*r,point.y+1,point.z+z*r,plume&&!water?COL_EXHAUST:shade,
         plume?1.1:.82,plume?6:3,plume?24:11,water?2.3:plume?4.8:2,
-        x*v,plume?(water?39:19)+Math.random()*17:3+Math.random()*7,z*v);
+        x*v,plume?tall*((water?39:19)+Math.random()*17):3+Math.random()*7,z*v);
       if(water)gravity[j]=plume?33:14;
-      if(!water&&i<14)spawnFlame(point.x+x*r,point.y+r*.49,point.z+z*r,1.41,
+      if(!water&&i<count*.44)spawnFlame(point.x+x*r,point.y+r*.49,point.z+z*r,1.41,
         5+Math.random()*7,19+Math.random()*8,.44+Math.random()*.54,x*6,7+Math.random()*14,z*6);
     }
   }
