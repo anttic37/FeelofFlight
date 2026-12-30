@@ -50,7 +50,7 @@ function bakeIslandMap() {
     g.translate(MAP_S / 2 + rw.x * s, MAP_S / 2 + rw.z * s);
     g.rotate(-rw.heading);
     const w = Math.max(2.4, rw.width * s), l = Math.max(9, rw.length * s);
-    g.fillStyle = 'rgba(255,255,255,0.92)';
+    g.fillStyle = rw.kind==='test'?'#ffab43':rw.kind==='military'?'#8be2ba':'rgba(255,255,255,0.92)';
     g.fillRect(-w / 2, -l / 2, w, l);
     g.restore();
   }

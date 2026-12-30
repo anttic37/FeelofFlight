@@ -25,49 +25,174 @@ export function buildCarrier(flyable=false){
   if(flyable)bind(airframe,91,3,null,null,{retainCore:true,density:19,hitPoints:155});
   const skinAlloy=skin();
   plane.sheetLoad=skinAlloy.userData.load;
-  const aluminium=paint(0xb9c2ca,.49,.43,skinAlloy),grey=paint(0x858d95,.45,.48,skinAlloy);
-  const dark=paint(0x141920,.33,.41),orange=paint(0xed501f,.21,.4),yellow=paint(0xffbd25);
+  const aluminium=paint(flyable?0x87919b:0xb9c2ca,.42,.49,skinAlloy),grey=paint(0x858d95,.45,.48,skinAlloy);
+  const dark=paint(0x141920,.33,.41),orange=paint(flyable?0x555f69:0xed501f,.21,.4),yellow=paint(0xffbd25);
   const lip=paint(0xd0d5d9,.74,.29),soot=paint(0x4b4c52,.63,.39);
-  // A continuous pressure shell under a raised flight deck. The solid sill
-  // goes right through the crown so no cut triangle can reveal the sky.
-  const glass=paint(0x243b51,.39,.13);
-  glass.transparent=true;glass.opacity=.68;glass.depthWrite=false;glass.side=T.DoubleSide;
-  const hull=loft(airframe,aluminium,[[-22.45,1.3,1.42],[-21.45,1.56,1.68],[-20,1.72,1.96],
-    [-17.2,1.8,2.18],[-15,1.82,2.25],[-8,1.82,2.25],[stratBay.front,1.82,2.25],[stratBay.aft,1.82,2.25],[11,1.62,1.99,.23],
-    [16,1.17,1.48,.65],[20,.84,1.02,1],[22.75,.58,.67,1.18],[23.52,.38,.48,1.24],[23.84,0,0,1.24]],40);
-  const pos=hull.geometry.attributes.position;
-  for(let i=0;i<pos.count;i++){
-    const z=pos.getZ(i),sill=1.38+1.1*T.MathUtils.smoothstep(z,-17.2,-14.9);
-    pos.setY(i,Math.min(sill,pos.getY(i)));
-  }
-  if(flyable)cutBay(hull,40,stratBay);
-  hull.geometry.computeVertexNormals();
-  loft(airframe,dark,[[-24.12,0,0],[-24.06,.389,.39],[-23.83,.765,.8],[-23.26,1.088,1.18],
-    [-22.42,1.311,1.438],[-22.36,1.321,1.44]],40);
+  // Horizontal waterlines from the nose centreline to the first full
+  // fuselage ring. Each pair is [z, half breadth]. The four windows and
+  // their frames share the actual openings in the pressure shell.
+  const glass=paint(0x244656,.26,.12);
+  glass.transparent=true;glass.opacity=.53;glass.depthWrite=false;glass.side=T.DoubleSide;
   const roof=bind(part(group,'Canopy'),38,1.3,null,null);
-  // Matching elliptical stations, measured from the cockpit floor upward.
-  const sill=[1.78,1.44,-21.12,-16.53],header=[2.5,1.27,-20.35,-16.89];
-  const surround=aluminium.clone();
-  surround.side=T.DoubleSide;
-  const cabin=(parent,m,rows)=>mesh(parent,rings(rows,32,([y,r,f,b],a)=>
-    [r*Math.cos(a),y,(b+f-(b-f)*Math.sin(a))*.5]),m);
-  cabin(airframe,surround,[[.8,1.47,-21.74,-14.7],[1.39,1.55,-21.6,-15.08],sill]);
-  cabin(airframe,glass,[sill,header]);
-  cabin(roof,surround,[header,[2.65,1.18,-20.18,-16.96],[2.78,.79,-19.94,-17.28],[2.83,0,-18.68,-18.68]]);
-  loft(airframe,aluminium,[[-17.85,1.09,.5,2.18],[-17.3,1.25,.56,2.13],
-    [-16.59,1.23,.52,2.09],[-15.17,.83,.31,2.04],[-13.55,.14,.08,2.14]]);
-  for(const s of [-1,1]){
-    const point=([y,r,f,b],i)=>[s*r*Math.sin(i*Math.PI/16),y,(b+f-(b-f)*Math.cos(i*Math.PI/16))*.5];
-    for(let i=0;i<12;i++){
-      if((i||s>0)&&i%2===0)rod(airframe,grey,point(sill,i),point(header,i),.052);
-      for(const row of [sill,header])rod(airframe,grey,point(row,i),point(row,i+1),.044);
+  const radome=paint(flyable?0x646e79:0x31383e,.24,.56);
+  const hull=loft(airframe,aluminium,[[-15,1.82,2.25],[-8,1.82,2.25],
+    [stratBay.front,1.82,2.25],[stratBay.aft,1.82,2.25],[11,1.62,1.99,.23],
+    [16,1.17,1.48,.65],[20,.84,1.02,1],[22.75,.58,.67,1.18],[23.52,.38,.48,1.24],[23.84,0,0,1.24]],40);
+  if(flyable)cutBay(hull,40,stratBay);
+  const lines=[
+    // height, nose, first break, second break, third, fourth, fifth
+    [-2.25,-16, -16,0, -16,0, -16,0, -16,0, -16,0],
+    [-2.12,-17.9, -17.78,.22,-17.55,.37,-17.35,.44,-17.1,.51,-16.78,.56],
+    [-1.82,-19.58,-19.4,.36,-19.12,.62,-18.68,.79,-18.2,.92,-17.45,1.01],
+    [-1.32,-21.04,-20.88,.5,-20.57,.82,-20.03,1.09,-19.45,1.25,-18.4,1.38],
+    [-.70,-22.37,-22.26,.48,-21.94,.88,-21.22,1.28,-20.21,1.53,-18.61,1.68],
+    [-.35,-22.99,-22.8,.61,-22.28,1.04,-21.56,1.37,-20.19,1.62,-18.6,1.76],
+    [0,-23.53,-23.26,.68,-22.28,1.25,-21.46,1.5,-20.1,1.7,-18.6,1.79],
+    [.35,-24.018,-23.65,.69,-22.28,1.26,-21.43,1.5,-20.1,1.69,-18.6,1.77],
+    [.58,-24.12,-23.76,.66,-22.28,1.19,-21.44,1.43,-20.1,1.63,-18.6,1.72],
+    [.78,-24.061,-23.7,.58,-22.28,1.05,-21.41,1.34,-20.1,1.55,-18.6,1.66],
+    [1.02,-23.76,-23.37,.52,-22.28,.79,-21.32,1.18,-20.08,1.44,-18.6,1.56],
+    [1.17,-23.16,-22.8,.38,-22.28,.52,-21.16,1.04,-20.06,1.36,-18.6,1.49],
+    [1.28,-21.73,-21.46,.79,-20.45,1.24,-19.72,1.37,-19,1.43,-18.3,1.47],
+    [1.87,-20.86,-20.64,.68,-20.37,.91,-19.77,1.01,-19.2,1.04,-18.3,1.05],
+    [2.04,-20.59,-20.38,.49,-20.23,.66,-19.74,.72,-19.18,.75,-18.3,.77],
+    [2.17,-20.24,-20.13,.26,-19.98,.37,-19.63,.43,-19.15,.45,-18.3,.47],
+    [2.25,-19.61,-19.54,0,-19.4,0,-19.28,0,-19.03,0,-18.3,0]
+  ];
+  // Insert the original circular stations at the join so the two skins
+  // have identical edges, including at the belly and the crown.
+  const levels=Array.from({length:21},(_,i)=>2.25*Math.sin((i-10)*Math.PI/20));
+  const rows=lines.map(([y,z,...p])=>{
+    const row=[[0,y,z]];
+    for(let i=0;i<p.length;i+=2)row.push([p[i+1],y,p[i]]);
+    row.push([1.82*Math.sqrt(1-(y/2.25)**2),y,-16]);return row;
+  });
+  const panels=new Map();
+  const eyebrow=paint(0x263645,.51,.19);
+  function quad(owner,m,a,b,c,d,flip){
+    if(!panels.has(m))panels.set(m,{owner,points:new Map(),pos:[],uv:[],idx:[]});
+    const {points,pos,uv,idx}=panels.get(m);
+    function vertex(p){
+      if(!points.has(p)){
+        points.set(p,pos.length/3);pos.push(...p);
+        uv.push(Math.atan2(p[0],p[1])/(2*Math.PI),p[2]*.052);
+      }
+      return points.get(p);
     }
-    rod(airframe,soot,point(sill,2),point(header,1),.019);
-    rod(airframe,dark,point(header,1),point(sill,1),.022);
-    sphere(airframe,dark,s*.53,1.63,-20.02,.47,.147,.31);
+    const i=vertex(a),j=vertex(b),k=vertex(c),l=vertex(d);
+    if(flip)idx.push(i,k,j);else idx.push(i,j,k);
+    if(k!==l){if(flip)idx.push(i,l,k);else idx.push(i,k,l);}
   }
-  box(airframe,dark,0,1.41,-18.95,1.84,.055,2.78);
-  box(airframe,grey,0,1.9,-17.81,2.31,1.14,.11);
+  const cap=paint(flyable?0x818b95:0xaeb9c4,.39,.51);
+  const frame=paint(flyable?0x78838f:0x9ca7b2,.33,.52);
+  for(const s of [-1,1]){
+    const face=rows.map(row=>row.map(([x,y,z])=>[s*x,y,z]));
+    // Zip the irregularly spaced waterlines to the aft loft without T-junctions.
+    const aft=levels.map((y,i)=>[s*1.82*Math.cos((i-10)*Math.PI/20),y,-15]);
+    for(let i=0,k=0;i<face.length-1||k<aft.length-1;){
+      const a=face[i][6],b=aft[k];
+      const next=(face[i+1]?.[6][1]??Infinity)<(levels[k+1]??Infinity)?face[++i][6]:aft[++k];
+      quad(airframe,aluminium,a,b,next,next,s>0);
+    }
+    // Round the radome between the measured waterlines. Keep its rear
+    // edge fixed against the pressure shell, including the upper seam.
+    let prev;
+    for(let j=4;j<11;j++){
+      const row=t=>{
+        const a=face[j],b=face[j+1];
+        const pts=[0,1,2].map(i=>a[i].map((x,k)=>{
+          const y=b[i][k],l=face[j-1][i][k],r=face[j+2][i][k];
+          if(i===2)return x+(y-x)*t;
+          return x+(y-x)*t+t*(1-t)*((1-t)*(x-(l+y)*.5)+t*(y-(x+r)*.5));
+        }));
+        const [p,q,e]=pts;
+        const arc=(a,b,c,u)=>a.map((v,k)=>v+u*(b[k]-v)+u*(1-u)*c[k]);
+        const mid=arc(p,q,[0,0,(p[2]-q[2])*.79],.5);
+        const outer=arc(q,e,[(e[0]-q[0])*.25,0,(q[2]-e[2])*.27],.5);
+        if((j===4&&t===0)||(j===10&&t===1)){
+          return [p,p.map((v,k)=>(v+q[k])*.5),q,q.map((v,k)=>(v+e[k])*.5),e];
+        }
+        return [p,mid,q,outer,e];
+      };
+      // Reuse vertices between adjacent stations for continuous lighting.
+      if(j===4)prev=row(0);
+      for(const t of [.333,.667,1]){
+        const next=row(t);
+        for(let i=0;i<4;i++)quad(airframe,radome,prev[i],prev[i+1],next[i+1],next[i],s>0);
+        prev=next;
+      }
+    }
+    for(let j=0;j<face.length-1;j++){
+      const lo=face[j],hi=face[j+1];
+      for(let i=0;i<6;i++){
+        const win=j===12&&i<4,top=j>=13&&i<5;
+        if(j>=4&&j<11&&i<2)continue;
+        const m=win?glass:top?cap:aluminium;
+        quad(top?roof:airframe,m,lo[i],lo[i+1],hi[i+1],hi[i],s>0);
+        if(!win)continue;
+        if(i||s>0)rod(airframe,frame,lo[i],hi[i],i===0?.054:.048);
+        for(const row of [lo,hi])rod(airframe,frame,row[i],row[i+1],.047);
+        if(i===3)rod(airframe,frame,lo[4],hi[4],.053);
+      }
+    }
+    const mix=(a,b,t)=>a.map((x,i)=>x+(b[i]-x)*t);
+    // Narrow overhead glazing follows the same crown facets.
+    const inset=(j,t,h)=>{
+      const p=mix(mix(face[j][0],face[j][1],t),mix(face[j+1][0],face[j+1][1],t),h);
+      p[1]+=.012;return p;
+    };
+    for(const j of [13,14]){
+      const low=j===13?.36:0,high=j===14?.68:1;
+      const a=inset(j,.22,low),b=inset(j,.88,low),c=inset(j,.88,high),d=inset(j,.22,high);
+      quad(roof,eyebrow,a,b,c,d,s>0);
+      rod(roof,frame,a,d,.018);rod(roof,frame,b,c,.018);
+      if(j===13)rod(roof,frame,a,b,.018);else rod(roof,frame,c,d,.018);
+    }
+    const at=(i,t,h)=>mix(mix(face[12][i],face[12][i+1],t),mix(face[13][i],face[13][i+1],t),h);
+    // Fillet the back corners of the quarter light and park the wipers.
+    for(const h of [0,1]){
+      const a=at(3,.43,h),b=at(3,.83,h?.87:.13),c=at(3,1,h?.54:.46);
+      quad(airframe,frame,a,b,c,at(3,1,h),(s>0)===!!h);
+      rod(airframe,frame,a,b,.032);rod(airframe,frame,b,c,.032);
+    }
+    const wiper=(t,h)=>{const a=at(0,t,h);a[2]-=.034;return a;};
+    rod(airframe,dark,wiper(.84,0),wiper(.43,.16),.017);
+    rod(airframe,dark,wiper(.16,.12),wiper(.77,.21),.014);
+    if(flyable){
+      // Streamlined cheek fairings and the pair of underslung sensor housings.
+      loft(airframe,frame,[[-21.81,0,0],[-21.69,.16,.13],[-21.42,.23,.18],
+        [-20.94,.24,.17],[-19.83,.13,.09],[-19.43,0,0]],18).position.set(s*1.52,.065,0);
+      loft(airframe,frame,[[-21.22,0,0,-.96],[-20.96,.28,.31,-1.22],[-20.61,.39,.43,-1.49],
+        [-20.33,.435,.494,-1.66],[-19.17,.43,.4,-1.86],[-17.63,.26,.19,-2],[-16.7,0,0,-2]],20).position.x=s*.65;
+      sphere(airframe,soot,s*.65,-1.816,-20.54,.317,.302,.276);
+      rod(airframe,soot,[s*1.44,.03,-21.69],[s*1.36,.03,-22.43],.032);
+      rod(airframe,grey,[s*1.44,-.84,-19.93],[s*1.68,-.84,-20.25],.026);
+    }
+  }
+  const lining=dark.clone();lining.side=T.BackSide;
+  // A dark lining gives the deck watertight inner walls without a second
+  // set of windows. Mirror normals across the centreline of each skin.
+  for(const [m,{owner,pos,uv,idx}] of panels){
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    g.setIndex(idx);g.computeVertexNormals();
+    const normals=g.attributes.normal;
+    for(let i=0;i<normals.count;i++)if(m!==eyebrow&&Math.abs(pos[i*3])<.0001){
+      const y=normals.getY(i),z=normals.getZ(i),len=Math.hypot(y,z);
+      if(len>0)normals.setXYZ(i,0,y/len,z/len);
+    }
+    mesh(owner,g,m);
+    if(m===aluminium||m===cap||m===radome){
+      mesh(owner,g.clone(),lining);
+    }
+  }
+  box(airframe,dark,0,.46,-19.8,2.18,.05,2.55);
+  box(airframe,dark,0,1.23,-18.59,1.94,1.42,.08);
+  box(airframe,dark,0,1.185,-20.84,1.83,.155,.57);
+  for(const s of [-1,1]){
+    rod(airframe,soot,[s*1.014,1.224,-20.71],[s*1.105,1.224,-18.68],.05);
+  }
   sphere(airframe,soot,0,1.26,23.53,.39,.45,.48);
   for(const z of [-12.5,-8.2,3.8,11])rod(airframe,dark,[0,2.1,z],[0,2.6,z+.23],.038);
 
@@ -83,9 +208,15 @@ export function buildCarrier(flyable=false){
   loft(fin,aluminium,[[10,.001,.001,2.1],[12,.42,.49,2.24],[16,.58,.52,1.99],
     [20,.49,.5,1.84],[21.52,.31,.285,1.76],[22.08,.01,.01,1.74]]);
   const ink='#212630';
-  const star=insignia(),label=lettering('U.S. AIR FORCE',ink),tail=lettering('008',ink);
+  const star=insignia(),label=lettering('U.S. AIR FORCE',ink),tail=lettering(flyable?'0004':'008',ink);
   const code=lettering('USAF',ink);
+  const serial=flyable?lettering('0004',ink):null;
+  const caution=flyable?decal(g=>{
+    g.fillStyle='#bd3527';g.beginPath();g.moveTo(20,30);g.lineTo(492,30);g.lineTo(256,475);g.fill();
+    g.fillStyle='#ece4cd';g.fillRect(152,113,208,29);
+  }):null;
   const flags=decal(g=>{
+    if(flyable){g.fillStyle=ink;g.font='bold 188px Arial';g.fillText('LA',256,266,465);return;}
     g.fillStyle='#ffbb16';g.fillRect(0,66,512,330);
     g.fillStyle='#27272b';g.font='bold italic 175px Arial';g.fillText('NASA',256,237,450);
   });
@@ -101,16 +232,15 @@ export function buildCarrier(flyable=false){
     const wing=bind(part(group,name+' wing'),53,3.75,'wing'+name,1);
     const tailplane=bind(part(group,name+' stabilizer'),30,2.55,'stabilizer'+name,1);
     const side=(m,x,y,z,w,h)=>mesh(m===tail||m===flags?fin:airframe,new T.PlaneGeometry(w,h),m,s*x,y,z).rotateY(s*Math.PI/2);
-    for(const z of [-16.95,-16.39,-12.1])sphere(airframe,dark,s*1.698,.85,z,.068,.216,.19);
-    rod(airframe,lip,[s*1.325,-.35,-21.96],[s*1.39,-.35,-23.32],.028);
-    rod(airframe,soot,[s*1.26,-.35,-22.05],[s*1.36,-.35,-22.21],.069);
-    for(const z of [-16.95,-16.39,-12.1]){
-      mesh(airframe,new T.TorusGeometry(.214,.026,5,16),grey,s*1.702,.85,z)
-        .rotateY(s*Math.PI/2).rotateX(-.32);
+    sphere(airframe,dark,s*1.685,.84,-13.02,.04,.14,.105);
+    if(flyable){
+      side(serial,1.833,.16,-17.61,1.46,1.09);
+      const rescue=side(caution,1.685,.912,-18.04,.37,.31);
+      rescue.rotateX(-s*.34);
     }
     side(star,1.83,.08,-9.6,3.35,3.35);
-    side(label,1.835,.19,-14.92,5.38,1.92);
-    side(marks,1.823,-.518,-16.19,2.04,.91);
+    side(label,1.835,.16,-14.19,4.78,1.64);
+    side(marks,1.814,-.44,-15.73,1.64,.77);
     side(tail,.38,7.36,18.55,2.35,2.31);
     side(flags,.291,9.69,19.37,2.53,1.59);
 

@@ -76,6 +76,27 @@ const ctx={arc(){},beginPath(){},fill(){},lineTo(){},moveTo(){},closePath(){},
 globalThis.document={createElement:()=>({getContext:()=>ctx})};
 const {buildCarrier,updatePlaneVisual}=await import('../src/b52.js');
 const bomber=buildCarrier(true);
+// Shoot through the real batched skins in both load paths. There must be a
+// solid nose below the sill, glass at eye level and a removable roof above.
+const {Raycaster,Vector3}=await import('three');
+for(const aircraft of [bomber,buildCarrier(false)]){
+  const root=aircraft.group,roof=root.getObjectByName('Canopy');
+  root.updateMatrixWorld(true);
+  const cast=(p,d)=>new Raycaster(new Vector3(...p),new Vector3(...d))
+    .intersectObject(root,true)[0];
+  for(const s of [-1,1]){
+    const eye=[s*.45,1.59,-19.86];
+    const pane=cast(eye,[0,0,-1]);
+    assert.ok(pane.object.material.transparent&&pane.distance>.8);
+    const top=cast(eye,[0,1,0]);
+    assert.equal(top.object.parent,roof);
+    assert.ok(top.point.y>2&&top.point.y<2.26);
+    for(const y of [-.6,0,.58,1.12]){
+      const hit=cast([s*.09,y,-26],[0,0,1]);
+      assert.ok(hit&&hit.point.z< -22.1&&!hit.object.material.transparent);
+    }
+  }
+}
 for(const gLoad of [-3,0,1,3])for(const rollSm of [-1,0,1]){
   updatePlaneVisual(bomber,{rollSm},{gLoad,flapTransit:1});
   for(const w of bomber.wings){

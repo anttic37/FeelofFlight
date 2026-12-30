@@ -2,6 +2,7 @@ import { fbm as fbm_, noise2 as noise2_, pnoise2 as pnoise2_ } from './noise.js'
 
 import {localAxes,alpineStrip,chooseBasin,basinHeight,inBasin} from './island-sites.js';
 export let BASIN=null;
+const ranges=[];
 
 // Every unsigned 32-bit seed uses the same procedural island generator.
 // Set the seed before sampling in the main thread and in each worker.
@@ -45,8 +46,10 @@ export function setTerrainSeed(seed) {
   SH_A4 = 0.05 + 0.12 * h01(SEED * 0.079 + 2.6); SH_P4 = Math.PI * 2 * h01(SEED * 0.083 + 4.1);
   SH_A5 = 0.03 + 0.08 * h01(SEED * 0.089 + 8.3); SH_P5 = Math.PI * 2 * h01(SEED * 0.097 + 1.9);
   BASIN=null;
+  ranges.length=0;
   generateIsland();
   alpineStrip(genTerrainHeight,RUNWAYS,PEAK,stripSupport);
+  addRanges();
   rebuildDerived();
   BASIN=chooseBasin(genTerrainHeight,RUNWAYS,PEAK,heightAt);
 }
@@ -210,6 +213,13 @@ function computePlatforms() {
     // strip on a 48-bearing ring, not per sample, so it costs nothing at runtime — and the
     // taper then finishes on dry land with its full smoothstep intact, which is why the shore
     // keeps its own shape and its own slope.
+    // The coastal ranges have their own surveyed shoulders. A circle
+    // around a 5 km runway would hit water long before reaching the ends.
+    if(r.kind==='test'||r.kind==='military'){
+      const pad=r.pad,reach=Math.hypot(hl,hw)+pad;
+      PLATFORMS.push({x:r.x,z:r.z,c:r._c,s:r._s,elev:r.elev,hl,hw,pad,r2:reach*reach});
+      continue;
+    }
     let toWater = Infinity;
     const span = r.pad + Math.hypot(hl, hw) + 200;
     for (let k = 0; k < 48; k++) {
@@ -390,7 +400,55 @@ function coastWarp(x, z) {
         + (noise2(x * 0.00330 + 63.2, z * 0.00330 + 51.8) - 0.5) * 0.18) * COAST_WARP * 1.35;
 }
 
-function genTerrainHeight(x, z) {
+// Find two clear coastal sectors after the original island is populated.
+// The low outer islands, paint, flight model and worker all use the same axes.
+function addRanges(){
+  for(const r of RUNWAYS)r.kind=r.alpine?'alpine':'civil';
+  const sites=[];
+  for(let i=0;i<4;i++){
+    const heading=i*Math.PI/2,c=Math.cos(heading),s=Math.sin(heading);
+    const x=6790*c,z=-6790*s;
+    let score=h01(SEED*.123+i);
+    for(const r of RUNWAYS){
+      const cross=Math.abs((r.x-x)*c-(r.z-z)*s);
+      if(cross<1800)score+=1800-cross;
+    }
+    for(let d=-3000;d<=3000;d+=300)
+      score+=Math.max(0,islandHeight(x+s*d,z+c*d)+16);
+    sites.push({x,z,heading,score});
+  }
+  sites.sort((a,b)=>a.score-b.score);
+  function range(kind,name,length,width,elev,site){
+    const {x,z,heading}=site;
+    ranges.push({kind,name,length,width,elev,x,z,heading,m:115,pad:235,
+      _c:Math.cos(heading),_s:Math.sin(heading)});
+  }
+  range('military','Viper AB',2000,46,22,sites[1]);
+  range('test','Meridian Range',5000,64,16,sites[0]);
+  RUNWAYS.splice(1,0,...ranges);
+}
+
+function genTerrainHeight(x,z){
+  const h=islandHeight(x,z);
+  if(Math.abs(x)<5600&&Math.abs(z)<5600)return h;
+  for(const r of ranges){
+    const dx=x-r.x,dz=z-r.z;
+    const u=dx*r._c-dz*r._s,v=dx*r._s+dz*r._c;
+    if(Math.abs(u)>1180||Math.abs(v)>r.length/2+1260)continue;
+    const shore=noise2(x*.0014+47,z*.0018)*.26+noise2(x*.005,z*.005)*.09;
+    const a=(u+120*Math.sin(v*.0021))/850,b=v/(r.length*.5+920);
+    const t=a*a+b*b*b*b;
+    // Return to the offshore shelf inside the terrain bake radius, even
+    // where a long strip runs tangentially to the outer coast.
+    const shelf=1-smooth(7370**2,7790**2,x*x+z*z);
+    const bank=shelf*(1-smooth(.39+shore,1+shore,t));
+    const dunes=noise2(x*.004,z*.004+14)*11;
+    return Math.max(h,-20+bank*(18+r.elev+dunes));
+  }
+  return h;
+}
+
+function islandHeight(x, z) {
   const r2 = x * x + z * z;
   if (r2 > SH_R2OUT) return -20;
   const rr = Math.sqrt(r2) + coastWarp(x, z);

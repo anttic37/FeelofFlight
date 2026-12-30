@@ -301,7 +301,6 @@ export function createRunways(scene) {
   yard.rotation.y = r0.heading;
   group.add(yard);
   groundPad(hx,hz,39,26,r0.heading,.56);
-  commitGround();
 
   const panel = new THREE.MeshStandardMaterial({ color: 0xb9bcb4, ...flat });   // corrugated metal
   const roofMet = new THREE.MeshStandardMaterial({ color: 0x53585c, ...flat });
@@ -439,6 +438,50 @@ export function createRunways(scene) {
   posts.instanceMatrix.needsUpdate = true;
   yard.add(posts);
 
+  // One static batch per range. Keep the two aprons inside the flat,
+  // vegetation-free shoulders, with the approach lanes clear at both ends.
+  for(const field of RUNWAYS){
+    const test=field.kind==='test';
+    if(!test&&field.kind!=='military')continue;
+    const parts=[],start=field.length/2-210;
+    const block=(hex,x,y,z,w,h,d)=>parts.push(tintPart(new THREE.BoxGeometry(w,h,d).translate(x,y,z),hex));
+    const base=field.width/2+32;
+    const point=(x,z)=>[field.x+x*field._c+z*field._s,field.z-x*field._s+z*field._c];
+    for(const z of [-48,0,48])groundPad(...point(-base+8,start+z),30,43,field.heading,.82);
+    if(test){
+      // A low glazed control room, a checkerboard timing station and a
+      // white tracking radome on its lattice pedestal.
+      block(0xebe4d6,-base,3.8,start,19,7.6,43);
+      block(0x244456,-base,6.35,start,19.5,2.1,43.4);
+      block(0xb53818,-base,7.76,start,21,.58,45);
+      for(let i=0;i<4;i++)for(let j=0;j<12;j++)
+        block((i+j)%2?0xe24720:0xeee9dc,-base+9.54,.65+1.3*i,start+1.3*j-7.15,.22,1.3,1.3);
+      for(const sign of [-1,1])for(const side of [-1,1])
+        block(0x56606a,-base+sign*3.6,6,start-43+side*3.6,.6,12,.6);
+      for(let j=1;j<=4;j++)block(0xd7d3c8,-base,j*3,start-43,8.5,.4,8.5);
+      parts.push(tintPart(new THREE.SphereGeometry(5.8,16,10).translate(-base,16.3,start-43),0xe5e6da));
+      for(const z of [-78,78])for(let i=0;i<8;i++)
+        block(i%2?0xd33c17:0xe9e9de,-base,i*2+1,start+z,.63,2,.63);
+    }else{
+      // Three arched revetments with recessed, ribbed blast doors.
+      for(const offset of [-49,0,49]){
+        const z=start+offset;
+        const vault=new THREE.CylinderGeometry(15,15,32,18,1,false,-Math.PI/2,Math.PI)
+          .rotateX(-Math.PI/2).rotateY(-Math.PI/2).scale(1,.75,1).translate(-base,0,z);
+        parts.push(tintPart(vault,0x656c50));
+        block(0x282f29,-base+16.06,3.4,z,.18,6.8,22);
+        for(let i=-5;i<=5;i++)if(i!==0||offset!==0)
+          block(0x494f40,-base+16.21,3.36,z+i*1.98,.16,6.72,1.92);
+        for(const sign of [-1,1])block(0xbfa54f,-base+16.36,3.4,z+sign*11.3,.24,6.8,.4);
+        block(0xdac99b,-base+16.34,7.38,z,.18,.67,5.6);
+      }
+    }
+    const batch=new THREE.Mesh(mergeGeometries(parts),fittings);
+    batch.name=field.name;batch.castShadow=batch.receiveShadow=true;
+    batch.position.set(field.x,field.elev,field.z);batch.rotation.y=field.heading;
+    group.add(batch);
+  }
+  commitGround();
   scene.add(group);
 
   function update(time) {

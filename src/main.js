@@ -373,6 +373,7 @@ function updateWingFlex(dt) {
 }
 
 const startSite=new URLSearchParams(location.search).get('start');
+const fieldStart=RUNWAYS.findIndex(r=>r.kind===startSite);
 const damStart=startSite==='dam';
 const portStart=startSite==='port'&&world.landmarks.sights?.port;
 function reset(message) {
@@ -421,6 +422,10 @@ function reset(message) {
   flightProbes = intactProbes ??= aircraftProbes(measureParts(plane));
   chase.snap(phys);
   trails.reset();
+  if(fieldStart>=0){
+    runwayCycle=fieldStart-1;
+    return runwayStart(isX15);
+  }
   if (message) hud.msg(message);
 }
 
@@ -618,7 +623,7 @@ function runwayStart(approach) {
   syncPlaneToPhysics();
   chase.snap(phys);
   trails.reset();
-  const name = (r.name || 'RUNWAY ' + (runwayCycle + 1)).toUpperCase();
+  const name = (r.name+' · '+r.kind+' · '+r.length+' M').toUpperCase();
   if(isX15)return hud.msg(name+' · GLIDE FINAL · S TO FLARE · SHIFT TO BRAKE',3300);
   if(isHarrier)return hud.msg(name+(approach?' · HOLD SHIFT + Z TO LAND':' · HOLD X FOR VERTICAL TAKEOFF'),3500);
   if(isHeli)return hud.msg(name+(approach?' · Z LOWER COLLECTIVE · SPACE HOVER':' · HOLD X TO LIFT OFF'),3800);
@@ -695,7 +700,7 @@ const markReady = () => {
   input.clearActions();
   // Only the camera controls fade. Keep the primary flight keys in Simulator.
   setTimeout(()=>ui.classList.add('quiet'),8800);
-  if(!hud.clean)hud.msg(isB52?'B-52 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA':isX15?'X-15  ·  SPACE TO RELEASE  ·  L FOR FINAL':isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
+  if(!hud.clean&&fieldStart<0)hud.msg(isB52?'B-52 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA':isX15?'X-15  ·  SPACE TO RELEASE  ·  L FOR FINAL':isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');

@@ -541,6 +541,7 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
       shader.fragmentShader=`uniform sampler2D uStripPaint;
         uniform vec4 uStripFrame[${count}],uStripSize[${count}];
         uniform vec2 uStripV;
+        uniform float uStripKind[${count}];
       `+shader.fragmentShader;
       shader.uniforms.uSeabed = uSeabed;
       for (const [name, key] of [['uCoastWet', 'wet'], ['uCoastDry', 'dry'], ['uCoastDeep', 'deep']]) {

@@ -5,7 +5,7 @@ const down=new T.Vector3(0,-1,0),up=new T.Vector3(0,1,0);
 export function createOccupant(scene,plane,pilot,phys,input,surfaceAt,world){
   const {harness,body,head,sides}=pilot;
   const flyer=phys.isFlyer;
-  const seat=new T.Vector3(...(phys.isHeli?[0,-.076,-.333]:flyer?[-.36,-.49,-.14]:phys.isB52?[-.55,1.56,-19.05]:phys.isX15?[0,.236,-4.32]:phys.isHarrier?[0,.52,-3.96]:phys.isJet?[0,.638,-4.889]:
+  const seat=new T.Vector3(...(phys.isHeli?[0,-.076,-.333]:flyer?[-.36,-.49,-.14]:phys.isB52?[-.45,.924,-19.78]:phys.isX15?[0,.236,-4.32]:phys.isHarrier?[0,.52,-3.96]:phys.isJet?[0,.638,-4.889]:
     phys.isHeavy?[-.45,.902,-5.068]:[0,.27,-.16]));
   const cabin=plane.cabin,eye=new T.Vector3();
   if(cabin)cabin.deck.position.copy(seat);

@@ -113,7 +113,7 @@ function faces(jet,heli){
 }
 
 export function createCockpit(plane,phys){
-  const heli=phys.isHeli,jet=phys.isJet,heavy=phys.isHeavy,flyer=phys.isFlyer;
+  const heli=phys.isHeli,jet=phys.isJet,heavy=phys.isHeavy||phys.isB52,flyer=phys.isFlyer;
   if(flyer)return null;
   if(!heli&&!jet&&!heavy)footwell(plane);
   const {part,rod,box,mesh,finish}=assembly(plane);
