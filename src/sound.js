@@ -18,6 +18,7 @@ export class SoundFX {
     this.braking = false;
     this.time = 0;
     this.nextImpact = -Infinity;
+    this.nextThunder = 0;
     this.impactVoices = new Set();
   }
 
@@ -302,7 +303,14 @@ export class SoundFX {
 
   cue(kind,distance=0,strength=1){
     const ctx=this.ctx;
-    if(!ctx||this.muted||distance>1500)return;
+    const heavy=kind==='thunder';
+    if(!ctx||this.muted||distance>(heavy?5600:1500))return;
+    if(heavy){
+      // A dense string of hits shares a rumbling tail. Limit overlapping
+      // voices when several impacts arrive in the same audio frame.
+      if(ctx.currentTime<this.nextThunder)return;
+      this.nextThunder=ctx.currentTime+.12;
+    }
     const [duration,hz,cut,gain,body]={
       eject:[.54,131,5400,.85,.39],release:[.23,308,3800,.34,.12],hatch:[.46,155,1210,.41,.19],
       booster:[.39,76,2750,.64,.26],rail:[.18,205,4700,.48,.29],
@@ -310,14 +318,18 @@ export class SoundFX {
       exit:[.39,186,3100,.41,.13],silk:[.29,186,5700,.54,.12],
       rip:[.48,370,8500,.99,.24],pilotChute:[.31,243,7600,.27,.03],canopy:[1.05,87,2850,.85,.27],
       land:[.34,97,830,.47,.29],splash:[1.21,76,2900,.74,.18],
-      drop:[.26,237,1350,.29,.12],boom:[1.72,119,1200,1.27,.62]
+      drop:[.26,237,1350,.29,.12],boom:[1.72,119,1200,1.27,.62],
+      thunder:[2.65,89+Math.random()*18,2400,1.18,.49]
     }[kind];
-    const t=ctx.currentTime,level=strength/(1+distance/204);
+    const t=ctx.currentTime,level=strength/(1+distance/(heavy?630:204));
     const src=ctx.createBufferSource(),tone=ctx.createOscillator(),filter=ctx.createBiquadFilter();
     src.buffer=this.noiseBuf;
-    filter.type='lowpass';filter.frequency.setValueAtTime(cut,t);
-    filter.frequency.exponentialRampToValueAtTime(cut*.15,t+duration);
+    if(heavy)src.loop=true;
+    filter.type='lowpass';filter.frequency.setValueAtTime(heavy?Math.max(390,cut/(1+distance/500)):cut,t);
+    if(heavy)filter.frequency.exponentialRampToValueAtTime(280,t+.15);
+    filter.frequency.exponentialRampToValueAtTime(heavy?65:cut*.15,t+duration);
     tone.frequency.setValueAtTime(hz,t);
+    if(heavy)tone.frequency.exponentialRampToValueAtTime(47,t+.125);
     tone.frequency.exponentialRampToValueAtTime(33,t+duration*.42);
     const play=(node,volume,len)=>{
       const env=ctx.createGain();
@@ -327,7 +339,8 @@ export class SoundFX {
       if(node===src)node.connect(filter).connect(env);else node.connect(env);
       env.connect(this.master);
       node.onended=()=>{node.disconnect();env.disconnect();if(node===src)filter.disconnect();};
-      node.start(t);node.stop(t+len);
+      if(heavy&&node===src)node.start(t,Math.random());else node.start(t);
+      node.stop(t+len);
     };
     play(src,gain,duration);play(tone,body,duration*.67);
   }
@@ -600,6 +613,7 @@ export class SoundFX {
   }
 
   resetImpacts() {
+    this.nextThunder=0;
     if(this.pop){
       const t=this.ctx.currentTime;
       this.pop.gain.gain.cancelScheduledValues(t);

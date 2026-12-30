@@ -262,6 +262,10 @@ sound.isHeli=isHeli;
 if(isJet)sound.turbines=plane.sides;
 const pulses=!isB52&&isJet&&!isX15&&!isU2&&!isHarrier ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
 const drops=isHeavy||isB52?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera):null;
+// Include the instanced salvo and impact materials in the startup render.
+drops?.root.traverse(o=>{
+  if(o.isMesh){effectWarmup.push([o,false]);o.visible=true;}
+});
 const abandoned=new Unpiloted();
 const jump=createBailout(scene,camera,plane,phys,input,sound,surfaceAt,collisionWorld,fx,chase,()=>abandoned.release(phys,input));
 // Warm the loose pilot too. Hidden cockpit legs and the airborne suit
@@ -688,7 +692,7 @@ const markReady = () => {
   input.clearActions();
   // Only the camera controls fade. Keep the primary flight keys in Simulator.
   setTimeout(()=>ui.classList.add('quiet'),8800);
-  if(!hud.clean)hud.msg(isB52?'B-52 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA':isX15?'X-15  ·  SPACE TO RELEASE  ·  L FOR FINAL':isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
+  if(!hud.clean)hud.msg(isB52?'B-52 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA':isX15?'X-15  ·  SPACE TO RELEASE  ·  L FOR FINAL':isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');
@@ -740,15 +744,16 @@ const draw = () => {
   camera.updateMatrixWorld();
   const capture=camera.userData;
   const view=jump.active?jump.view:chase.view;
-  capture.focus=jump.active?jump.focus:phys.pos;
+  const dropView=!jump.active&&drops?.following;
+  capture.focus=jump.active?jump.focus:dropView?drops.focus:phys.pos;
   capture.radius=jump.active?jump.radius:isB52?32:isHeli?3.7:phys.isHeavy||isU2?17:phys.isJet?9.8:6.5;
-  capture.helmet=view===3&&chase.director==='off'&&!chase.free;
+  capture.helmet=!dropView&&view===3&&chase.director==='off'&&!chase.free;
   const inside=capture.helmet&&!jump.active&&!phys.crashed;
   // At 21 km the normal 50 cm near plane can quantize sea and bed
   // to the same depth. Use the empty space behind the aircraft in chase.
   const distance=camera.position.distanceTo(capture.focus);
   const tracking=chase.director!=='off'&&!chase.free&&(jump.active||!phys.crashed);
-  const near=tracking ? trackingNear(distance,capture.radius)
+  const near=dropView ? .5 : tracking ? trackingNear(distance,capture.radius)
     : inside ? .16 : jump.active||chase.free||phys.crashed ? .5
     : .5+THREE.MathUtils.clamp(distance-19,0,12)*THREE.MathUtils.smoothstep(camera.position.y,3000,12000);
   const far=tracking?Math.max(45000,distance+1500):45000;
