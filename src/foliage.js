@@ -2,6 +2,7 @@ import * as T from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {ATMO} from './atmosphere.js';
 import {forestUniforms,forestFadeGLSL} from './woodland-coverage.js';
+import {treeGeometry,bendShader} from './tree-wash.js';
 
 // Cutout branch fans on the outside of each crown. One reusable texture
 // per species, no sorting, no shadow pass and no per-tree animation on CPU.
@@ -77,11 +78,12 @@ export function crownDetail(){
  tex.wrapS=tex.wrapT=T.RepeatWrapping;
  return tex;
 }
-export function foliage(){
+export function foliage(clock){
  const wind={value:new T.Vector3()},models=[0,1,2,3].map(canopy);
  for(const m of models){
   m.material=new T.MeshStandardMaterial({map:m.tex,alphaTest:.43,side:T.DoubleSide,roughness:1});
   m.material.onBeforeCompile=s=>{
+   bendShader(s,clock,true);
    Object.assign(s.uniforms,ATMO,forestUniforms,{breeze:wind});
    s.vertexShader=forestFadeGLSL+'uniform vec3 breeze; varying float vLeafWeight;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
     vec3 base=instanceMatrix[3].xyz;
@@ -100,7 +102,7 @@ export function foliage(){
   const out=new T.Group();out.name='Wind in the crowns';
   for(const trees of group.children){
    const {geometry,material}=models[trees.userData.species];
-   const mesh=new T.InstancedMesh(geometry,material,trees.count);
+   const mesh=new T.InstancedMesh(treeGeometry(geometry,trees.geometry.attributes.aBend),material,trees.count);
    mesh.instanceMatrix=trees.instanceMatrix;mesh.instanceColor=trees.instanceColor;
    mesh.receiveShadow=true;mesh.boundingSphere=trees.boundingSphere.clone();
    mesh.boundingSphere.radius+=geometry.boundingSphere?.radius??20;out.add(mesh);

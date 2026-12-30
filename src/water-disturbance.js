@@ -12,6 +12,11 @@ const axis=new Vector3(),tilt=new Euler();
 // Jet contact points in world XZ, surface elevation and local pressure.
 const hits=Array.from({length:4},()=>new Vector4(0,0,0,0));
 const origin=new Vector3();
+// Keep the rays above the surface too. A tall crown can be in the slipstream
+// even when the air has completely dispersed by the time it reaches ground.
+export const airJets=Array.from({length:4},()=>({
+  from:new Vector3(),slope:new Vector3(),power:0,rotor:false
+}));
 export const rotorFX={uRotorWash:{value:wash},uRotorRing:{value:ring},
   uJetHits:{value:hits},uJetWash:{value:false}};
 export const waterFX={...rotorFX,uWake:{value:wake},uFlow:{value:flow},uSplash:{value:splash},uDrift:{value:drift}};
@@ -24,6 +29,7 @@ function clearJets(){
 
 export function clearWaterFX(){
   wake.w=splash.w=ring.y=0;
+  for(const ray of airJets)ray.power=0;
   clearJets();
 }
 
@@ -39,16 +45,20 @@ function advanceRotor(dt,m){
   let strength=0;
   if(m.isHeli&&!m.crashed&&m.surfaces.propeller&&m.rotorRPM>60){
     const h=Math.max(0,m.altitude);
-    if(h<14){
+    if(h<55){
       axis.set(0,1,0).applyEuler(tilt.set(m.discPitch,0,m.discBank,'YXZ')).applyQuaternion(m.quat);
       const rpm=m.rotorRPM/590;
       const travel=(h+1.16)/Math.max(9,(12+9*m.throttle)*rpm*axis.y);
       const x=pos.x+travel*(wind.x-.72*vel.x)-axis.x*(h+1.16);
       const z=pos.z+travel*(wind.z-.72*vel.z)-axis.z*(h+1.16);
       const airspeed=Math.hypot(vel.x-wind.x,vel.z-wind.z);
-      const reach=1-MathUtils.smoothstep(h,1,14);
-      strength=Math.min(1,rpm*rpm*(.12+1.37*m.throttle))*reach*
+      const ray=airJets[0];
+      ray.rotor=true;
+      ray.from.copy(pos);ray.from.y+=1.16;
+      ray.slope.set((x-pos.x)/(h+1.16),0,(z-pos.z)/(h+1.16));
+      ray.power=Math.min(1,rpm*rpm*(.12+1.37*m.throttle))*
         MathUtils.smoothstep(axis.y,.23,.87)*(1-.88*MathUtils.smoothstep(airspeed,6,36));
+      strength=ray.power*(1-MathUtils.smoothstep(h,1,14));
       if(strength>.001){
         // No streak joining distant points after a reset or teleport.
         const k=!wash.w||(x-wash.x)**2+(z-wash.y)**2>144?1:1-Math.exp(-dt*13);
@@ -67,28 +77,32 @@ function advanceRotor(dt,m){
 // the same impacts, including when only one pair is over water.
 function advanceJets(dt,m,ducts){
   const power=m.crashed?0:m.throttle**2*m.powerFactor*m.surfaces.propeller;
-  const near=power>.015&&m.altitude<26;
+  const altitude=power>.015?m.altitude:Infinity;
   let peak=0,cx=0,cz=0,sum=0;
   for(let i=0;i<4;i++){
     const hit=hits[i],{mouth,rear}=ducts[i];
     if(!m.crashed)mouth.updateWorldMatrix(true,false);
     let target=0;
-    if(near){
+    if(altitude<65){
       axis.set(0,0,1).transformDirection(mouth.matrixWorld);
       if(axis.y<-.15){
         origin.setFromMatrixPosition(mouth.matrixWorld);
-        const slope=-1/axis.y;
-        let range=(origin.y-Math.max(0,m.surfaceAt(origin.x,origin.z).h))*slope;
+        const slope=-1/axis.y,ray=airJets[i],delay=1/(65+95*power);
+        ray.rotor=false;
+        ray.from.copy(origin);
+        ray.slope.set((axis.x+(m.wind.x-.4*m.vel.x)*delay)*slope,0,
+          (axis.z+(m.wind.z-.4*m.vel.z)*delay)*slope);
+        ray.power=Math.min(1.35,power)*(rear?1.18:1.04)*MathUtils.smoothstep(-axis.y,.15,.86);
+        let range=altitude<26?(origin.y-Math.max(0,m.surfaceAt(origin.x,origin.z).h))*slope:0;
         if(range>0&&range<26){
           // Correct the intersection for sloping ground below a tilted duct.
           const ground=m.surfaceAt(origin.x+axis.x*range,origin.z+axis.z*range);
           range=(origin.y-Math.max(0,ground.h))*slope;
-          target=Math.min(1.35,power)*(rear?1.18:1.04)*MathUtils.smoothstep(-axis.y,.15,.86)*
+          target=ray.power*
             MathUtils.smoothstep(range,0,.36)*(1-MathUtils.smoothstep(range,2,24));
           if(target>.002){
-            const travel=range/(65+95*power);
-            const x=origin.x+axis.x*range+(m.wind.x-.4*m.vel.x)*travel;
-            const z=origin.z+axis.z*range+(m.wind.z-.4*m.vel.z)*travel;
+            const x=origin.x-axis.y*range*ray.slope.x;
+            const z=origin.z-axis.y*range*ray.slope.z;
             if((x-hit.x)**2+(z-hit.y)**2>100)hit.w=0;
             hit.set(x,z,Math.max(0,ground.h),hit.w);
           }else target=0;
@@ -108,6 +122,7 @@ function advanceJets(dt,m,ducts){
 }
 
 export function advanceWaterFX(dt,phys,ducts){
+  for(const ray of airJets)ray.power=0;
   if(phys.isHarrier&&ducts)advanceJets(dt,phys,ducts);
   else{
     if(rotorFX.uJetWash.value)clearJets();

@@ -1,5 +1,6 @@
 import {isPlant,plantMaterial,plantPatch,updateUnderstory} from './understory.js';
 import {foliage,crownDetail} from './foliage.js';
+import {treeWash,bendShader,treeGeometry,disposeTreeGeometry} from './tree-wash.js';
 import {createStoneBeds,isStone,stoneGeometry,stoneMaterial} from './stone-beds.js';
 import {grainSite,groundWearAt,assetGroundVersion,groundChanged} from './asset-ground.js';
 import {indexExact} from './index-exact.js';
@@ -13,7 +14,7 @@ const SIZE=320,RADIUS=1780,MAX_CHUNKS=112;
 // Adjacent LODs use opposite sides of the same coverage test. Both meshes
 // write normal depth, so there is no sorting pass or double-dark blend.
 const NEAR=405,FAR=610;
-function treeMaterial(fine){
+function treeMaterial(fine,clock){
  const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
  const pattern=fine?crownDetail():null;
  if(pattern)mat.addEventListener('dispose',()=>pattern.dispose());
@@ -36,6 +37,7 @@ function treeMaterial(fine){
     float threshold=fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
     if(${fine?'threshold<vTreeFade.x':'threshold>=vTreeFade.x'} || threshold>=vTreeFade.y)discard;`);
   if(pattern){
+   bendShader(shader,clock);
    shader.uniforms.uCrownPattern={value:pattern};
    shader.vertexShader='varying vec4 vCrown;\n'+shader.vertexShader.replace(
     '#include <begin_vertex>',`#include <begin_vertex>
@@ -191,10 +193,12 @@ function groundPatch(kind){
 export function createForest(scene,renderer){
  const off=new URLSearchParams(location.search).get('trees')==='0';
  const chunks=new Map(),pending=new Set(),queue=[],geometries=[0,1,2,3].map(s=>geometry(s));
- const material=treeMaterial(true),light=treeMaterial(false);
+ const sway=treeWash();
+ const material=treeMaterial(true,sway.clock),light=treeMaterial(false);
  // Fade shadow casters per root, including the first frames after loading.
  const shadow=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
  shadow.onBeforeCompile=shader=>{
+  bendShader(shader,sway.clock);
   Object.assign(shader.uniforms,forestUniforms);
   shader.vertexShader=forestFadeGLSL+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
    vec3 root=instanceMatrix[3].xyz;
@@ -202,7 +206,7 @@ export function createForest(scene,renderer){
  };
  const streaming=off?null:streamWoodland(getTerrainSeed());
  const distant=geometries.map((_,s)=>geometry(s,true));
- const crowns=foliage();
+ const crowns=foliage(sway.clock);
  const patches=[0,1,2,3,4,5,6,7,8,9,10].map(groundPatch);
  const beds=createStoneBeds(renderer),granite=stoneMaterial();
  const palette=[[0x697f38,0xc0ad66],[0x516934,0x94a457],[0x655f54,0x968e78],
@@ -278,14 +282,15 @@ export function createForest(scene,renderer){
   const layer=new THREE.Group();layer.name='Near woodland';
   for(const src of group.children){
    const species=src.userData.species;
-   const mesh=new THREE.InstancedMesh(geometries[species],material,src.count);
+   const bend=new THREE.InstancedBufferAttribute(new Float32Array(src.count*3),3).setUsage(THREE.DynamicDrawUsage);
+   const mesh=new THREE.InstancedMesh(treeGeometry(geometries[species],bend),material,src.count);
    mesh.instanceColor=src.instanceColor.clone();
    mesh.customDepthMaterial=shadow;
    mesh.onBeforeShadow=shadowStart;mesh.onAfterShadow=shadowEnd;
    mesh.userData={species,band:new Uint8Array(src.count).fill(255),slot:new Int32Array(src.count).fill(-1)};
    src.userData.detailMesh=mesh;
    mesh.receiveShadow=true;mesh.matrixAutoUpdate=false;
-   mesh.boundingSphere=src.boundingSphere.clone();layer.add(mesh);
+   mesh.boundingSphere=src.boundingSphere.clone();mesh.boundingSphere.radius+=7;layer.add(mesh);
   }
   scene.add(layer);return layer;
  }
@@ -314,6 +319,7 @@ export function createForest(scene,renderer){
    for(let k=0;k<3;k++)out[j*3+k]=c[i*3+k];
   }
   mesh.instanceColor.needsUpdate=mesh.instanceMatrix.needsUpdate=true;
+  sway.repack(src,mesh);
  }
  function detail(group,range){
   const data=group.userData;
@@ -416,6 +422,7 @@ export function createForest(scene,renderer){
   return true;
  }
  function resetDamage(){
+  sway.clear();
   for(const t of fallen.values()){
    if(!t.mesh)continue;
    writeTree(t,t.rotation);
@@ -485,7 +492,13 @@ export function createForest(scene,renderer){
    for(const t of mesh.userData.felled.values())if(t.mesh===mesh)t.mesh=null;
    mesh.userData.felled.clear();
   }
-  for(const g of [group,group.userData.cover,group.userData.mid,group.userData.leaves,group.userData.fine])if(g){scene.remove(g);for(const m of g.children)m.dispose();}
+  for(const g of [group,group.userData.cover,group.userData.mid,group.userData.leaves,group.userData.fine])if(g){
+   scene.remove(g);
+   for(const m of g.children){
+    if(g===group.userData.leaves||g===group.userData.fine)disposeTreeGeometry(m,g===group.userData.fine);
+    m.dispose();
+   }
+  }
  }
  function update(pos,time=0,wind){
   crowns.update(time,wind);updateUnderstory(crowns.wind.value);
@@ -522,20 +535,21 @@ export function createForest(scene,renderer){
   candidates.sort((a,b)=>a.d-b.d);
   for(const c of candidates){if(pending.size+queue.length>=3||chunks.size+pending.size+queue.length>=MAX_CHUNKS)break;pending.add(c.key);worker.postMessage(c);}
  }
- function stats(){return {coverage:woodlandStats(),off,ready:streaming?.ready??false,fading:streaming?.fading??0,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
- function dispose(){disposed=true;worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();streaming?.dispose();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();light.dispose();shadow.dispose();groundMat.dispose();for(const m of plants)m?.dispose();granite.dispose();beds.dispose();crowns.dispose();}
+ function stats(){return {coverage:woodlandStats(),off,swaying:sway.size,ready:streaming?.ready??false,fading:streaming?.fading??0,chunks:chunks.size,trees:[...chunks.values()].reduce((n,g)=>n+g.userData.treeCount,0),pending:pending.size,queued:queue.length,loaded,failed};}
+ function dispose(){disposed=true;sway.clear();worker?.terminate();for(const group of chunks.values())remove(group);chunks.clear();streaming?.dispose();for(const g of [...geometries,...distant,...patches])g.dispose();material.dispose();light.dispose();shadow.dispose();groundMat.dispose();for(const m of plants)m?.dispose();granite.dispose();beds.dispose();crowns.dispose();}
  // A high-altitude start may not stream any trees until the camera tilts
  // down on bailout. Compile both instanced variants with the aircraft.
  function prime(){
   const samples=[];
   if(!off)for(const fine of [false,true]){
-   const mesh=new THREE.InstancedMesh(fine?geometries[0]:distant[0],fine?material:light,1);
+   const geo=fine?treeGeometry(geometries[0],new THREE.InstancedBufferAttribute(new Float32Array(3),3)):distant[0];
+   const mesh=new THREE.InstancedMesh(geo,fine?material:light,1);
    mesh.setColorAt(0,new THREE.Color());
    mesh.frustumCulled=false;mesh.receiveShadow=true;
    if(fine){mesh.castShadow=true;mesh.customDepthMaterial=shadow;}
    samples.push(mesh);scene.add(mesh);
   }
-  return ()=>{for(const mesh of samples){scene.remove(mesh);mesh.dispose();}};
+  return ()=>{for(const mesh of samples){scene.remove(mesh);if(mesh.geometry.attributes.aBend)disposeTreeGeometry(mesh,true);mesh.dispose();}};
  }
- return {prime,update,stats,dispose,fell,resetDamage,advanceDamage,get felled(){return fallen.size;}};
+ return {prime,update,stats,dispose,fell,resetDamage,advanceDamage,advanceWash:sway.advance,get felled(){return fallen.size;}};
 }

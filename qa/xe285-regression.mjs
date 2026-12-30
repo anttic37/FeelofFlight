@@ -213,6 +213,57 @@ assert.ok(wash.w<strength*.2&&wash.y>3,'fast pass trails and weakens');
 reset(20);
 washFor(3);
 assert.equal(wash.w,0);
+// The ground is out of reach, but the rotor is still over the tree tops.
+{
+const {treeForce,treeWash,treeGeometry}=await import('../src/tree-wash.js');
+const {createCollisionWorld}=await import('../src/collision-world.js');
+const gust=new THREE.Vector3();
+assert.ok(treeForce(gust,3,15,0,1).x>.4);
+assert.ok(treeForce(gust,-3,15,0,1).x<-.4);
+assert.equal(treeForce(gust,0,23,0,1).length(),0);
+assert.equal(treeForce(gust,25,15,0,1).length(),0);
+const scene=new THREE.Scene(),stand=new THREE.Group();
+stand.userData.forestChunk='0:0';
+scene.add(stand);
+const trees=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial(),2);
+const pose=new THREE.Matrix4().makeRotationY(Math.PI/2);
+trees.setMatrixAt(0,pose.setPosition(3,0,0));
+trees.setMatrixAt(1,pose.setPosition(-30,0,0));
+const offsets=new THREE.InstancedBufferAttribute(new Float32Array(6),3);
+const fine={geometry:treeGeometry(trees.geometry,offsets),userData:{slot:[0,1]}};
+trees.userData.species=1;trees.userData.detailMesh=fine;
+stand.add(trees);
+const collisions=createCollisionWorld(scene),sway=treeWash();
+collisions.refresh(1);
+function bendFor(seconds,hz=60){
+  for(let i=0;i<seconds*hz;i++)sway.advance(1/hz,collisions);
+}
+bendFor(1);
+assert.equal(sway.size,1);
+const bent=offsets.getY(0);
+assert.ok(bent>.4&&Math.abs(offsets.getX(0))<.001,'tree yaw preserves world direction');
+assert.equal(offsets.getZ(1),0);
+assert.equal(trees.instanceMatrix.array[12],3,'collision position stays fixed');
+sway.clear();
+bendFor(1,30);
+assert.ok(Math.abs(offsets.getY(0)-bent)<.06);
+fine.userData.slot=[1,0];
+sway.repack(trees,fine);
+assert.equal(offsets.getZ(0),0);
+assert.ok(offsets.getY(1)>.4);
+clearWaterFX();
+sway.advance(1/60,collisions);
+assert.ok(offsets.getY(1)>.3,'spring does not snap back');
+bendFor(3);
+assert.equal(sway.size,0);
+assert.ok(offsets.array.every(v=>v===0));
+washFor(.5);
+bendFor(.5);
+trees.userData.felled=new Map([[0,true]]);
+sway.advance(1/60,collisions);
+assert.equal(sway.size,0);
+assert.equal(offsets.getZ(1),0);
+}
 reset(2);
 washFor(.5);
 p.crashed=true;

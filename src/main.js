@@ -316,6 +316,7 @@ const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
 input.reduceMotion=reduceMotion.matches;
 reduceMotion.addEventListener('change',()=>{input.reduceMotion=reduceMotion.matches;});
 function updateFlightFX(dt){
+  if(isHeli||isHarrier)world.forest.advanceWash(dt,collisionWorld);
   drops?.update(dt,phys,input.primary,jump.active);
   if(jump.active){
     jump.update(dt);
