@@ -1033,30 +1033,34 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     if(!resolve.fragmentShader.includes(hook))throw Error('Missing cloud velocity hook');
     resolve.fragmentShader=resolve.fragmentShader.replace(hook,
       'vec4 depthVelocity = texelFetch(depthVelocityBuffer, coord, 0);');
-    // Filter the undersampled illumination in premultiplied space.
-    // Preserve the cloud silhouette and never blend across the aircraft.
+    // Four bilinear taps cover a 3x3 footprint. Keep colour and opacity
+    // premultiplied together, including when a wisp crosses an empty texel.
+    // Neighbourhood bounds also limit history after a camera cut.
     const color='vec4 currentColor = texelFetch(colorBuffer, coord, 0);';
     if(!resolve.fragmentShader.includes(color))throw Error('Missing cloud filter hook');
     resolve.fragmentShader=resolve.fragmentShader.replace(color,color+`
-      if(currentColor.a > .05){
-        vec4 neighbours = textureOffset(colorBuffer, vUv, ivec2(-1,0))
-                        + textureOffset(colorBuffer, vUv, ivec2(1,0))
-                        + textureOffset(colorBuffer, vUv, ivec2(0,-1))
-                        + textureOffset(colorBuffer, vUv, ivec2(0,1));
-        vec4 local = neighbours + currentColor * 2.;
-        currentColor.rgb = local.rgb * (currentColor.a / local.a);
-      }`);
-    // Allow more history in the interior while keeping the tighter
-    // variance bounds at edges and after abrupt opacity changes.
+      vec2 d = .585 / vec2(textureSize(colorBuffer,0));
+      vec4 nw = textureLod(colorBuffer,vUv+d,0.);
+      vec4 se = textureLod(colorBuffer,vUv-d,0.);
+      vec4 ne = textureLod(colorBuffer,vUv+vec2(d.x,-d.y),0.);
+      vec4 sw = textureLod(colorBuffer,vUv+vec2(-d.x,d.y),0.);
+      vec4 local = .25 * (nw+se+ne+sw);
+      vec4 spread = max(max(nw,se),max(ne,sw))-min(min(nw,se),min(ne,sw));
+      float depth = texelFetch(depthVelocityBuffer, coord, 0).r;
+      float amount = smoothstep(100.,520.,depth);
+      currentColor = mix(currentColor,local,amount*.96);`);
+    // The original RGB variance clip snapped transparent samples back to
+    // the unfiltered centre. Use bounds from the same footprint instead.
     const blend='outputColor = mix(clippedColor, currentColor, temporalAlpha);';
-    if(!resolve.fragmentShader.includes(blend))throw Error('Missing cloud blend hook');
-    resolve.fragmentShader=resolve.fragmentShader.replace(blend,`
-      float stable = smoothstep(.3,.88,currentColor.a)
-                   * (1.-smoothstep(.035,.19,abs(historyColor.a-currentColor.a)));
-      vec3 residual = historyColor.rgb - clippedColor.rgb;
-      vec3 tolerance = .08 * max(currentColor.rgb,vec3(.12));
-      clippedColor.rgb += stable * clamp(residual,-tolerance,tolerance);
-      outputColor = mix(clippedColor, currentColor, temporalAlpha);`);
+    const clip='vec4 clippedColor = varianceClipping(colorBuffer, coord, currentColor, historyColor);';
+    if(!resolve.fragmentShader.includes(blend)||!resolve.fragmentShader.includes(clip))
+      throw Error('Missing cloud blend hook');
+    resolve.fragmentShader=resolve.fragmentShader.replace(clip,'').replace(blend,`
+      vec4 limit = min(.55*spread + .012*currentColor,vec4(.19,.19,.19,.17));
+      vec4 residual = clamp(historyColor-currentColor,-limit,limit);
+      float trust = (1.-smoothstep(.17,.55,abs(historyColor.a-currentColor.a)))
+                  * (1.-smoothstep(.018,.09,length(velocity)));
+      outputColor = currentColor+residual*(trust*amount*(1.-temporalAlpha));`);
     resolve.needsUpdate=true;
   }
   clouds.shadow.temporalPass = !NO_HISTORY;
