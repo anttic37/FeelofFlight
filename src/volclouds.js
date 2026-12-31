@@ -1024,11 +1024,18 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // AFTER the effect is attached to a composer, so switching the mode resizes render
   // targets that actually have a size — set before this and it reallocates 0x0 ones.
   clouds.temporalUpscale = !NO_HISTORY;
+  // A cut can leave almost zero motion at the centre of the frame even
+  // when the volume behind it has changed completely (e.g. a zoom).
+  const historyValid = { value: false };
+  const lastEye = new THREE.Vector3();
+  const lastOrientation = new THREE.Quaternion();
+  let lastFov = 0;
   if(NO_HISTORY){
     // Full-frame rendering still runs Takram's temporal AA pass. Reproject
     // each cloud with its own velocity. Nearest-depth dilation here otherwise
     // steals motion from the plane or a different bank at every edge.
     const resolve=clouds.cloudsPass.resolveMaterial;
+    resolve.uniforms.ffHistoryValid = historyValid;
     const hook='vec4 depthVelocity = getClosestFragment(coord);';
     if(!resolve.fragmentShader.includes(hook))throw Error('Missing cloud velocity hook');
     resolve.fragmentShader=resolve.fragmentShader.replace(hook,
@@ -1053,14 +1060,25 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
     // the unfiltered centre. Use bounds from the same footprint instead.
     const blend='outputColor = mix(clippedColor, currentColor, temporalAlpha);';
     const clip='vec4 clippedColor = varianceClipping(colorBuffer, coord, currentColor, historyColor);';
-    if(!resolve.fragmentShader.includes(blend)||!resolve.fragmentShader.includes(clip))
+    const uniform='uniform float temporalAlpha;';
+    if(![blend,clip,uniform,'vec4 textureCatmullRom('].every(hook=>resolve.fragmentShader.includes(hook)))
       throw Error('Missing cloud blend hook');
-    resolve.fragmentShader=resolve.fragmentShader.replace(clip,'').replace(blend,`
-      vec4 limit = min(.55*spread + .012*currentColor,vec4(.19,.19,.19,.17));
+    // Bilinear reprojection alone progressively erases thin wisps in a
+    // bank. Recover part of the detail with the existing cubic sampler.
+    // Allow genuine edge motion inside the footprint, but reject cuts,
+    // fast pans and disocclusions before they can leave a trail.
+    resolve.fragmentShader=resolve.fragmentShader
+      .replace(uniform,uniform+' uniform bool ffHistoryValid;')
+      .replace(clip,`
+        vec4 cubic = textureCatmullRom(colorHistoryBuffer, prevUv);
+        historyColor = mix(historyColor, max(vec4(0.), cubic), .25);`)
+      .replace(blend,`
+      vec4 limit = min(1.45*spread + .18*currentColor,vec4(.3));
       vec4 residual = clamp(historyColor-currentColor,-limit,limit);
-      float trust = (1.-smoothstep(.17,.55,abs(historyColor.a-currentColor.a)))
-                  * (1.-smoothstep(.018,.09,length(velocity)));
-      outputColor = currentColor+residual*(trust*amount*(1.-temporalAlpha));`);
+      float trust = (1.-smoothstep(.30,.55,abs(historyColor.a-currentColor.a)))
+                  * (1.-smoothstep(.025,.11,length(velocity)));
+      outputColor = ffHistoryValid ? currentColor + residual*(trust*amount*(1.-temporalAlpha)) : currentColor;
+      outputColor.a = clamp(outputColor.a,0.,1.);`);
     resolve.needsUpdate=true;
   }
   clouds.shadow.temporalPass = !NO_HISTORY;
@@ -1158,12 +1176,20 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
       // Compile under the loading screen even for an offshore launch.
       localAir.enabled=prepareAtmosphere>0||eye.y<44000&&eye.x*eye.x+eye.z*eye.z<60000**2;
       if(prepareAtmosphere>0)prepareAtmosphere--;
+      if(NO_HISTORY){
+        historyValid.value = lastFov > 0 && Math.abs(camera.fov-lastFov) < 5
+          && lastEye.distanceToSquared(eye) < 250*250
+          && Math.abs(lastOrientation.dot(camera.quaternion)) > .995;
+        lastFov = localAir.enabled ? camera.fov : 0;
+        lastEye.copy(eye);
+        lastOrientation.copy(camera.quaternion);
+      }
       const veil=localAir.enabled?clouds.atmosphereOverlay?.map:null;
       rays.update(sunDir,camera,veil);
       photo.update(camera,sunDir,stableDepth,veil);
       composer.render(dt);
     },
-    setSize: (w, h) => composer.setSize(w, h),
+    setSize: (w, h) => { lastFov = 0; composer.setSize(w, h); },
     dispose: () => { photo.dispose(); procedural.forEach(p => p.dispose && p.dispose()); composer.dispose(); },
   };
 }
