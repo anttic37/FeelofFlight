@@ -8,19 +8,29 @@ const supportTrees=new WeakMap();
 // meshes this is exact at every rotation, not a simplified collision shape.
 // Deforming meshes still use their current posed vertices.
 export async function prepareAirframe(plane){
-  const meshes=[];plane.group.traverse(o=>{if(o.isMesh&&!o.isSkinnedMesh)meshes.push(o);});
-  for(let n=0;n<meshes.length;n++){
-    const geometry=meshes[n].geometry,attribute=geometry?.attributes.position;
-    if(!attribute||attribute.count<64||supportIndices.has(geometry))continue;
-    if(meshes[n].morphTargetInfluences?.length){
-      if(!supportTrees.has(geometry))supportTrees.set(geometry,buildSupportTree(geometry));
-      await new Promise(requestAnimationFrame);continue;
+  // Prepare only parts used by the contact queries. A wing and its
+  // separate control surfaces can reach the same mesh through two roots.
+  const meshes=new Set();
+  for(const part of collisionRoots(plane))part?.traverse(o=>{
+    if(o.isMesh&&!o.isSkinnedMesh&&!separatePart(o,part))meshes.add(o);
+  });
+  let deadline=performance.now()+5;
+  for(const mesh of meshes){
+    const geometry=mesh.geometry,attribute=geometry?.attributes.position;
+    if(!attribute||attribute.count<64||supportIndices.has(geometry)||supportTrees.has(geometry))continue;
+    // Yield on elapsed work, rather than losing a frame per morph mesh.
+    if(performance.now()>=deadline){
+      await new Promise(requestAnimationFrame);
+      deadline=performance.now()+5;
+    }
+    if(mesh.morphTargetInfluences?.length){
+      supportTrees.set(geometry,buildSupportTree(geometry));
+      continue;
     }
     const points=[];for(let i=0;i<attribute.count;i++){const p=new THREE.Vector3().fromBufferAttribute(attribute,i);p.sourceIndex=i;points.push(p);}
     const hull=new ConvexHull().setFromPoints(points),indices=new Set();
     for(const face of hull.faces){let edge=face.edge;do{indices.add(edge.head().point.sourceIndex);edge=edge.next;}while(edge!==face.edge);}
     if(indices.size>=4)supportIndices.set(geometry,[...indices]);
-    if(n%12===0)await new Promise(requestAnimationFrame);
   }
 }
 
@@ -86,6 +96,10 @@ function isAttached(obj, group) {
   return false;
 }
 
+function collisionRoots(plane){
+  return Array.isArray(plane.collisionParts)?plane.collisionParts:PARTS.map(name=>plane.group.getObjectByName(name));
+}
+
 function separatePart(mesh,part){
   for(let node=mesh;node!==part;node=node.parent)if(node.userData.separateCollider)return true;
   return false;
@@ -135,8 +149,7 @@ export function measureParts(plane) {
   g.updateWorldMatrix(true, false);
   _inv.copy(g.matrixWorld).invert();
   const out = [];
-  const objects = Array.isArray(plane.collisionParts)
-    ? plane.collisionParts : PARTS.map(name => g.getObjectByName(name));
+  const objects=collisionRoots(plane);
   const seen = new Set();
   for (const obj of objects) {
     if (!obj || seen.has(obj) || !isAttached(obj, g)) continue;
@@ -159,7 +172,7 @@ export function measureParts(plane) {
 // Axis and diagonal extrema catch wing, canopy and tail contact as the wreck tumbles.
 export function measureContacts(plane, samePoseSnapshot=null) {
   const group=plane.group;group.updateWorldMatrix(true,true);_inv.copy(group.matrixWorld).invert();
-  const objects=Array.isArray(plane.collisionParts)?plane.collisionParts:PARTS.map(name=>group.getObjectByName(name));
+  const objects=collisionRoots(plane);
   const directions=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
   for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])directions.push([x,y,z]);
   const unique=new Map(),seen=new Set(),byPart=new Map();

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {fitBay,cutBay,stratBay} from './bomber-bay.js';
-import {rings,assembly,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
+import {rings,assembly,compressorGeometry,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
 
 
 function lettering(text,color='#e7e4d7'){
@@ -366,10 +366,7 @@ export function buildCarrier(flyable=false){
         }
         tube(engine,dark,.647,-1.34,.04).position.x=at;
         const fan=part(engine,'Compressor',at,0,-1.42);fans.push(fan);
-        for(let i=0;i<22;i++){
-          const a=Math.PI*i/11;
-          box(fan,soot,.389*Math.cos(a),.389*Math.sin(a),0,.454,.066,.059).rotation.set(.4,0,a+.27,'ZXY');
-        }
+        mesh(fan,compressorGeometry(22,.17,.616),soot);
         loft(engine,lip,[[-1.88,.01,.01],[-1.82,.108,.108],[-1.63,.179,.179],[-1.397,.192,.192]],20).position.x=at;
         // Scalloped exhaust ejector, recessed turbine and dark annular throat.
         pod(soot,[[2.33,.674,.665],[2.75,.609,.61],[3.235,.519,.518],
@@ -425,7 +422,7 @@ export function buildCarrier(flyable=false){
       rod(airframe,soot,[5.14+s*.37,-.91,-2.46],[5.14+s*.54,.64,-2.88],.055);
     }
   }
-  finish(true);
+  finish();
   // Cache the undeformed skin after batching. All parts use the same local
   // span coordinate, so both sides of each hinge bend by the same amount.
   for(const w of plane.wings){

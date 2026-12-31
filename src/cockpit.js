@@ -121,7 +121,7 @@ export function createCockpit(plane,phys){
   const black=paint(0x171e22,.15,.73),metal=paint(heli?0x677583:jet?0x47535d:0x565c43,.28,.59);
   const ivory=paint(0xfaf2d8),amber=paint(0xd58335);
   const half=heavy?.985:phys.isX15?.39:jet?.49:.348,offset=heavy?.45:0;
-  const sill=heavy?.286:phys.isX15?.225:jet?.309:.273;
+  const sill=heavy?.286:phys.isX15?.225:phys.isU2?.25:jet?.309:.273;
   const pedals=[],controls=[],needles=[],horizons=[],hands=[new T.Vector3(),new T.Vector3()];
   const chair=makeSeat(deck,jet,heavy,heli);
   const panel=faces(jet,heli);
@@ -173,6 +173,16 @@ export function createCockpit(plane,phys){
   if(phys.isX15){
     box(deck,black,0,.222,-.915,.69,.083,.32);
     box(deck,black,0,.287,.628,.77,.13,.244);
+  }else if(phys.isU2){
+    // The U-2's sloped coaming fits below the forward glass.
+    const hood=box(deck,black,0,.26,-1.035,.85,.063,.436);
+    const p=hood.geometry.attributes.position;
+    for(let i=0;i<p.count;i++)if(p.getZ(i)<0){
+      p.setX(i,p.getX(i)*.67);
+      p.setY(i,p.getY(i)-.131);
+    }
+    hood.geometry.computeVertexNormals();
+    box(deck,black,0,.243,.685,.87,.129,.358);
   }else if(heavy||jet){
     box(deck,metal,offset,.292,-1.055,heavy?1.32:2*half-.14,.091,jet?.73:.41);
     box(deck,metal,offset,.35,.711,2*half,.176,.43);

@@ -59,6 +59,10 @@ function geometry(species,far=false){
  const pine=species===1,birch=species===2,scots=species===3;
  const pieces=[];
  function add(g,color,x,y,z,sx=1,sy=1,sz=1){
+  // Unit crown lobes share radial normals, so indexExact can weld corners
+  // across faces. Scale afterwards to keep ellipsoid lighting correct.
+  if(g.type==='IcosahedronGeometry')
+   g.attributes.normal.copyArray(g.attributes.position.array);
   g=g.index?g.toNonIndexed():g;g.scale(sx,sy,sz);g.translate(x,y,z);
   const c=new THREE.Color(color),data=new Float32Array(g.attributes.position.count*3);
   const pos=g.attributes.position;
@@ -338,9 +342,10 @@ export function createForest(scene,renderer){
    const x=Math.max(0,min.x-focus.x,focus.x-max.x);
    const y=Math.max(0,min.y-focus.y,focus.y-max.y);
    const z=Math.max(0,min.z-focus.z,focus.z-max.z);
-   const closest=Math.max(Math.hypot(x,z),.84*Math.hypot(x,y,z));
+   const horizontal=x*x+z*z;
+   const closestSq=Math.max(horizontal,.84*.84*(horizontal+y*y));
    // Margin covers the 34 m phase offset and the scheduling interval.
-   const far=closest>FAR+46;
+   const far=closestSq>(FAR+46)**2;
    const fine=data.fine?.children[i];
    if(fine){
     if(!far)compact(m,fine);
@@ -352,9 +357,10 @@ export function createForest(scene,renderer){
     const u=Math.max(max.x-focus.x,focus.x-min.x);
     const v=Math.max(max.y-focus.y,focus.y-min.y);
     const w=Math.max(max.z-focus.z,focus.z-min.z);
-    both=Math.max(Math.hypot(u,w),.84*Math.hypot(u,v,w))>NEAR-46;
+    const span=u*u+w*w;
+    both=Math.max(span,.84*.84*(span+v*v))>(NEAR-46)**2;
    }
-   m.visible=closest<1505&&(far||both);
+   m.visible=closestSq<1505**2&&(far||both);
   }
   const near=gap<430;
   const addMid=!data.mid&&data.ground.length&&gap<850;

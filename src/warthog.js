@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { assembly, paint, heatMap, skin, insignia, decal, updateSkin } from './aircraft-art.js';
+import { assembly, compressorGeometry, tyreGeometry, paint, heatMap, skin, insignia, decal, updateSkin } from './aircraft-art.js';
 import {openDeck} from './cockpit.js';
 
 export async function loadPlane(){
@@ -26,7 +26,7 @@ export async function loadPlane(){
   });
   const graphite=paint(0x47535d,.59,.42),faded=paint(0x80939e,.36,.57,map);
   const red=paint(0xbd3825),white=paint(0xebeada);
-  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,finish}=assembly(plane);
+  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,wingMark,finish}=assembly(plane);
   const hull=bind(part(root,'Fuselage shell'),89,2.7,null,null,{retainCore:true,density:24,hitPoints:154});
   const shell=loft(hull,grey,[[-8.23,.001,.001,-.24],[-8.09,.34,.33,-.21],[-7.75,.57,.53,-.16],
     [-7.12,.72,.69,-.12],[-6.3,.77,.78,-.06],[-5.25,.78,.85],[-4,.81,.94,.06],
@@ -97,7 +97,7 @@ export async function loadPlane(){
     box(leg,light,x<0?-.15:.15,-.25,0,.063,.62,.53);
     box(leg,trim,0,-.41,.18,.07,.69,.08).rotation.x=-.57;
     const axle=wheelY-pivotY+r;
-    mesh(leg,new T.CylinderGeometry(r,r,.31,22),rubber,0,axle,0).rotateZ(Math.PI/2);
+    mesh(leg,tyreGeometry(r,.31),rubber,0,axle,0).rotateZ(Math.PI/2);
     mesh(leg,new T.CylinderGeometry(r*.55,r*.55,.327,18),alloy,0,axle,0).rotateZ(Math.PI/2);
     mesh(leg,new T.CylinderGeometry(r*.23,r*.23,.339,12),trim,0,axle,0).rotateZ(Math.PI/2);
     plane.gear.push(leg);
@@ -106,7 +106,7 @@ export async function loadPlane(){
   for(const s of [-1,1]){
     const side=s<0?'Port':'Starboard',title=s<0?'Left ':'Right ';
     const wing=bind(part(root,title+'wing',0,-.29,0),17,2.68,'wing'+side,1);
-    foil(wing,grey,s,[[.42,0,-1.69,1.78,.35],[2.67,0,-1.56,1.75,.264],
+    const wingSkin=foil(wing,grey,s,[[.42,0,-1.69,1.78,.35],[2.67,0,-1.56,1.75,.264],
       [5,.16,-1.21,1.71,.211],[8.65,.53,-.72,1.63,.118],[8.74,.56,-.63,1.56,.061],[8.76,.56,-.6,1.52,0]]);
     foil(wing,slate,s,[[8.22,.487,-.814,1.67,.147],[8.48,.514,-.78,1.66,.14]]);
     foil(wing,yellow,s,[[8.43,.507,-.793,1.675,.152],[8.51,.516,-.781,1.66,.146]]);
@@ -119,8 +119,7 @@ export async function loadPlane(){
     for(const d of [1.32,2.06,2.88,3.62]){
       box(wing,slate,s*d,.198,.72,.066,.081,1.44).rotation.x=.062;
     }
-    if(s<0)mesh(wing,new T.PlaneGeometry(2.04,2.04),badge,s*6.58,.497,.13)
-      .rotation.set(-Math.PI/2,0,-.091,'ZXY');
+    if(s<0)wingMark(wingSkin,badge,-6.58,.13,2.04);
     const tip=part(wing,title+'tip',8.687*s,.56,.52);
     plane[s<0?'tipL':'tipR']=tip;
     mesh(tip,new T.SphereGeometry(.076,8,6),new T.MeshBasicMaterial({color:s<0?0xff4433:0x42ff9b}),0,0,-.77);
@@ -149,11 +148,9 @@ export async function loadPlane(){
     loft(engine,alloy,[[1.4,.856,.856],[1.04,.854,.854],[.986,.907,.907],[1.046,.964,.964],[1.2,1.016,1.016]],36);
     tube(engine,ink,.88,1.45,.097);
     const fan=part(engine,title+'fan',0,0,1.357);
-    for(let i=0;i<18;i++){
-      const a=i*Math.PI/9;
-      box(fan,trim,.53*Math.cos(a),.53*Math.sin(a),0,.587,.072,.042).rotation.z=a+.18;
-    }
-    loft(engine,alloy,[[1.09,.04,.04],[1.24,.19,.19],[1.42,.235,.235]],18);
+    mesh(fan,compressorGeometry(24,.216,.851),trim);
+    loft(engine,alloy,[[1.075,0,0],[1.088,.071,.071],[1.136,.135,.135],
+      [1.24,.19,.19],[1.344,.224,.224],[1.42,.235,.235]],24);
     loft(engine,trim,[[4.39,.89,.89],[4.7,.852,.852],[4.96,.79,.79],[4.96,.697,.697],[4.6,.68,.68]],36);
     const core=ink.clone();
     core.emissiveMap=heat;

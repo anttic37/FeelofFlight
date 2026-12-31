@@ -12,10 +12,14 @@ function building(kind,width,depth){
   const wood=0xefe3c9,trim=0x56493a,window=0x25394a;
   const a=width/2,b=depth/2,h=barn?5.7:inn?6.6:small?3.2:4.1;
   const peak=h+(barn?4.6:small?3.45:inn?3.6:3.1);
-  const verts=[],colors=[],finishes=[],c=new THREE.Color(),walls=[];
+  const verts=[],colors=[],finishes=[],indices=[],c=new THREE.Color(),walls=[];
   function face(col,A,B,C,D){
     c.setHex(col);
-    for(const v of D?[A,B,C,A,C,D]:[A,B,C]){
+    // Share the diagonal within a face, never across wall/roof edges.
+    const n=finishes.length;
+    indices.push(n,n+1,n+2);
+    if(D)indices.push(n,n+2,n+3);
+    for(const v of D?[A,B,C,D]:[A,B,C]){
       verts.push(...v);colors.push(c.r,c.g,c.b);finishes.push(col===window?1:col===slate?2:col===wall?3:0);
     }
   }
@@ -177,6 +181,7 @@ function building(kind,width,depth){
     g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
     g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
     g.setAttribute('finish',new THREE.Float32BufferAttribute(finishes,1));
+    g.setIndex(indices);
     g.computeVertexNormals();
     return g;
   }

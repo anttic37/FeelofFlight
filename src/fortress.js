@@ -11,7 +11,7 @@ export async function loadPlane(){
       main:[3.58,-3.09,-1.7],tail:[0,-1.27,10.38],mainHalfTrack:3.58,bellyHeight:1.55,
       mainPort:[-3.58,-3.09,-1.7],mainStarboard:[3.58,-3.09,-1.7]}};
   const tools=assembly(plane);
-  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,finish}=tools;
+  const {part,bind,mesh,box,loft,tube,foil,rod,sphere,hingedFoil,wingMark,finish}=tools;
   const texture=skin();
   plane.sheetLoad=texture.userData.load;
   const olive=paint(0x7c805b,.29,.45,texture),dark=paint(0x535940,.26,.51,texture),
@@ -150,7 +150,7 @@ export async function loadPlane(){
   for(const s of [-1,1]){
     const side=s<0?'Port':'Starboard',title=s<0?'Left ':'Right ';
     const wing=bind(part(root,title+'wing',0,-.27,0),24,3.8,'wing'+side,1,{density:12});
-    foil(wing,olive,s,[[.75,0,-2.61,1.74,.691],[3.58,.17,-2.542,1.71,.535],
+    const wingSkin=foil(wing,olive,s,[[.75,0,-2.61,1.74,.691],[3.58,.17,-2.542,1.71,.535],
       [7.28,.431,-2.183,1.608,.425],[11,.737,-1.629,1.516,.277],
       [14.65,1.073,-1.025,1.452,.17],[15.34,1.136,-.75,1.443,.134],
       [15.72,1.159,-.365,1.316,.099],[15.82,1.162,.123,1.087,.014],[15.825,1.162,.445,.527,.003]]);
@@ -160,16 +160,7 @@ export async function loadPlane(){
       box(wing,black,s*x,.065*x-.077,f,.94,.13,.106).rotation.y=-s*.09;
       for(let j=-2;j<3;j++)box(wing,metal,s*(x+j*.161),.065*x-.077,f-.06,.017,.127,.02);
     }
-    if(s<0){
-      const o=mesh(wing,new T.PlaneGeometry(3.21,3.21,8,12),star,s*12.69,0,0);
-      const p=o.geometry.attributes.position;
-      for(let i=0;i<p.count;i++){
-        const x=12.69-p.getX(i),z=-p.getY(i),f=-1.63+(x-11)*.164;
-        const u=T.MathUtils.clamp((z-f)/(1.516-(x-11)*.017-f),0,1);
-        p.setXYZ(i,p.getX(i),.751+(x-11)*.092+(.28-(x-11)*.029)*Math.sqrt(4*u*(1-u))*(1.26-u),z);
-      }
-      o.geometry.computeVertexNormals();
-    }
+    if(s<0)wingMark(wingSkin,star,-12.69,0,3.21);
     const tip=part(wing,title+'tip',15.736*s,1.16,.52);
     plane[s<0?'tipL':'tipR']=tip;
     sphere(tip,new T.MeshBasicMaterial({color:s<0?0xff3f32:0x50ffa6}),0,.01,0,.088,.085,.136);
@@ -192,9 +183,21 @@ export async function loadPlane(){
       loft(engine,dark,[[-.032,.675,.667],[.057,.89,.893],[.96,.882,.872],[1.28,.855,.843]],28);
       loft(engine,red,[[-.072,.708,.708],[-.016,.86,.86],[.136,.899,.899]],28);
       tube(engine,black,.733,.025,.089);
+      // Single-row nine-cylinder radial. Keep the pushrods behind the
+      // propeller sweep and batch them with the other metalwork.
+      for(let i=0;i<9;i++){
+        const a=i*2*Math.PI/9,b=Math.cos(a),c=Math.sin(a);
+        const barrel=mesh(engine,new T.CylinderGeometry(.123,.091,.37,10,1,true),
+          metal,.475*b,.475*c,-.061);
+        barrel.rotation.z=a-Math.PI/2;
+        box(engine,metal,.624*b,.624*c,-.077,.104,.257,.197).rotation.z=a;
+        for(const q of [-1,1]){
+          rod(engine,rim,[.246*b-q*.037*c,.246*c+q*.037*b,-.171],
+            [.616*b-q*.087*c,.616*c+q*.087*b,-.178],.013);
+        }
+      }
       for(let i=0;i<14;i++){
         const a=i*Math.PI/7,b=Math.cos(a),c=Math.sin(a);
-        box(engine,metal,.504*b,.504*c,-.044,.37,.116,.067).rotation.z=a;
         box(engine,dark,.867*b,.867*c,1.09,.1,.325,.353).rotation.z=a;
       }
       sphere(engine,metal,0,0,-.082,.312,.312,.194);
@@ -227,7 +230,7 @@ export async function loadPlane(){
     const elevator=hinge(stab,'elevator','elevator',.539,0,10.55,5.641,1.11,.124);
     plane.sides.push({s,wing,flap,aileron,elevator});
   }
-  finish(true);
+  finish();
   updatePlaneVisual(plane,{},{gearTransit:1});
   return plane;
 }

@@ -60,7 +60,7 @@ export async function loadPlane(){
     flexMeshes:[],exhaustPorts:[],wings:[],ducts:[],legs:[],sides:[{s:0,spool:0,surge:0,phase:0}],
     groundContact:{tricycle:true,main,mainPort:port,mainStarboard:main,mainHalfTrack:.175,tail:nose,
       bellyHeight:.84,supportPoints:{mainPort:[port,[-3.29,-1.55,.97]],mainStarboard:[main,[3.29,-1.55,.97]],tail:[nose]}}};
-  const {part,bind,mesh,box,loft,tube,rod,sphere,foil,hingedFoil,finish}=assembly(plane);
+  const {part,bind,mesh,box,loft,tube,rod,sphere,foil,hingedFoil,wingMark,finish}=assembly(plane);
   const surface=airframeFinish();
   plane.sheetLoad=surface.userData.load;
   const coat=paint(0x909ca4,.16,.69,surface),dark=paint(0x687782,.13,.68,surface);
@@ -236,20 +236,7 @@ export async function loadPlane(){
     foil(tail,coat,s,[[.155,0,-1.054,.646,.134],[2.27,-.595,.45,1.017,.061]]);
     const elevator=bind(part(tail,side+' elevator',s*.155,0,.63),12,.94,'elevator'+side,0);
     foil(elevator,dark,s,[[0,0,0,.562,.058],[2.115,-.595,.369,.693,.032]]);
-    if(s<0){
-      // Project the marking onto the curved upper skin, including its sweep.
-      const badge=wingSkin.geometry.clone();
-      const {position,uv}=badge.attributes;
-      const faces=badge.index.array,upper=[];
-      for(let i=0;i<position.count;i++)
-        uv.setXY(i,.5+(position.getX(i)+2.61)/1.05,.5-(position.getZ(i)-.507)/1.05);
-      for(let i=0;i<faces.length;i+=3){
-        const a=faces[i],b=faces[i+1],c=faces[i+2];
-        if(badge.attributes.normal.getY(a)>.1)upper.push(a,b,c);
-      }
-      badge.setIndex(upper);
-      mesh(wing,badge,star).castShadow=false;
-    }
+    if(s<0)wingMark(wingSkin,star,-2.61,.507,1.05);
     plane.wings.push({s,wing,flap,aileron,tail,elevator});
   }
   function gear(parent,name,x,y,z,drop,r,track,sign){

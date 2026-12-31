@@ -95,7 +95,7 @@ export function assembly(plane){
   function sphere(o,m,x,y,z,w,h,d){
     const obj=mesh(o,new T.SphereGeometry(1,20,12),m,x,y,z);obj.scale.set(w,h,d);return obj;
   }
-  function finish(indexed=false){
+  function finish(){
     // Combine fixed fittings locally. Hinges and breakaway roots stay independent.
     for(const parent of batches){
       const groups=new Map();
@@ -104,9 +104,9 @@ export function assembly(plane){
         groups.get(o.material).push(o);
       }
       for(const [m,objects] of groups)if(objects.length>1){
-        // Keep shared vertices for deforming bomber panels and fixed fittings.
+        // Keep shared vertices on curved panels and fittings across the fleet.
         // Mixed batches (e.g. extruded fins) still require a uniform layout.
-        const retain=indexed&&objects.every(o=>o.geometry.index);
+        const retain=objects.every(o=>o.geometry.index);
         const gs=objects.map(o=>{
           o.updateMatrix();o.removeFromParent();
           const g=!retain&&o.geometry.index?o.geometry.toNonIndexed():o.geometry;
@@ -116,7 +116,61 @@ export function assembly(plane){
       }
     }
   }
-  return {part,bind,mesh,box,loft,tube,foil,hingedFoil,rod,sphere,finish};
+  // Reuse the actual upper skin, including its triangulation. Only copy
+  // triangles under the badge so we don't submit another complete wing.
+  function wingMark(skin,material,x,z,size){
+    const g=skin.geometry,{position:p,normal:n}=g.attributes;
+    const pos=[],norm=[],uv=[],index=[],used=new Map();
+    const u=i=>.5+(p.getX(i)-x)/size,v=i=>.5-(p.getZ(i)-z)/size;
+    for(let i=0;i<g.index.count;i+=3){
+      const ids=g.index.array.subarray(i,i+3);
+      if(ids.every(j=>u(j)<0)||ids.every(j=>u(j)>1)||
+         ids.every(j=>v(j)<0)||ids.every(j=>v(j)>1))continue;
+      const [a,b,c]=ids;
+      if(n.getY(a)+n.getY(b)+n.getY(c)<=0)continue;
+      for(const j of ids){
+        if(!used.has(j)){
+          used.set(j,pos.length/3);
+          pos.push(p.getX(j),p.getY(j),p.getZ(j));
+          norm.push(n.getX(j),n.getY(j),n.getZ(j));
+          uv.push(u(j),v(j));
+        }
+        index.push(used.get(j));
+      }
+    }
+    const badge=new T.BufferGeometry();
+    badge.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    badge.setAttribute('normal',new T.Float32BufferAttribute(norm,3));
+    badge.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    badge.setIndex(index);
+    mesh(skin.parent,badge,material).castShadow=false;
+  }
+  return {part,bind,mesh,box,loft,tube,foil,hingedFoil,rod,sphere,finish,wingMark};
+}
+
+// One rotor mesh. The blade tips sweep back and pitch flattens outboard.
+export function compressorGeometry(count,hub,tip){
+  const pos=[],indices=[],pitch=2*Math.PI/count;
+  for(let i=0;i<count;i++)for(let row=0;row<=3;row++){
+    const t=row/3,r=hub+(tip-hub)*t;
+    for(let j=-1;j<=1;j++){
+      const a=pitch*(i+j*(.45-.06*t))+.29*t*t;
+      const k=pos.length/3;
+      pos.push(r*Math.cos(a),r*Math.sin(a),tip*(.048*j*(1.3-.67*t)+.019*j*j));
+      if(row&&j>-1)indices.push(k-4,k-3,k-1,k-3,k,k-1);
+    }
+  }
+  const rotor=new T.BufferGeometry();
+  rotor.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+  rotor.setIndex(indices);rotor.computeVertexNormals();
+  return rotor;
+}
+
+// Local axle along X. Preserve contact radius and wheel-well clearance.
+export function tyreGeometry(radius,width){
+  const profile=[[.49,-.38],[.69,-.5],[.86,-.46],[.97,-.34],[1,-.16],
+    [1,.16],[.97,.34],[.86,.46],[.69,.5],[.49,.38]];
+  return new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(radius*r,width*y)),24);
 }
 
 // One live load vector per aircraft shared by all its panel materials.
@@ -222,8 +276,8 @@ export function decal(draw){
 
 export function insignia(){
   return decal(g=>{
-    g.fillStyle='#17293e';g.fillRect(6,202,500,108);g.beginPath();g.arc(256,256,141,0,Math.PI*2);g.fill();
-    g.fillStyle='#f7f1df';g.fillRect(19,215,97,82);g.fillRect(396,215,97,82);
+    g.fillStyle='#17293e';g.fillRect(16,202,480,108);g.beginPath();g.arc(256,256,141,0,Math.PI*2);g.fill();
+    g.fillStyle='#f7f1df';g.fillRect(29,215,87,82);g.fillRect(396,215,87,82);
     g.beginPath();
     for(let j=0;j<10;j++){
       const a=j*Math.PI/5-Math.PI/2,r=j%2?53:133;

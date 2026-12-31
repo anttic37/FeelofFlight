@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {assembly,paint,heatMap,skin,decal,updateSkin} from './aircraft-art.js';
+import {assembly,rings,tyreGeometry,paint,heatMap,skin,decal,updateSkin} from './aircraft-art.js';
 import {openDeck} from './cockpit.js';
 
 // U-2S, metres. Forward is -Z. Both the pilot and canopy leave through
@@ -47,10 +47,29 @@ export async function loadPlane(){
   for(const z of [.55,2.2,4.2])box(hull,frame,0,z>4?.787:.975,z,.046,.286,.275).rotation.x=.45;
   const canopy=bind(part(group,'Canopy'),24,1.3,null,null,{density:9});
   glass.transparent=true;glass.opacity=.53;glass.depthWrite=false;
-  const hood=loft(canopy,glass,[[-6.56,.014,.017,.687],[-6.15,.423,.389,.72],
-    [-5.64,.558,.648,.796],[-5.13,.572,.739,.81],[-4.51,.563,.71,.82],[-4.04,.498,.586,.79]]);
+  // The glass, gasket and shoulder share one set of stations. The collar
+  // tucks inside the nose at both ends and stays behind on ejection.
+  const stations=[[-6.56,.028,.012,.681],[-6.3,.35,.231,.761],
+    [-6.09,.486,.397,.818],[-5.79,.556,.539,.887],[-5.64,.565,.618,.908],
+    [-5.13,.582,.673,.913],[-4.51,.574,.651,.908],[-4.29,.552,.616,.884],[-4.04,.499,.55,.824]];
+  const collar=mesh(hull,rings(stations,16,([z,w,h,y],a)=>{
+    // Four samples from the widest cross section up to the centreline.
+    const step=Math.round(a*8/Math.PI),side=Math.cos(a)<0?-1:1;
+    const j=Math.min(step,8-step);
+    const shoulder=.315+.52*w;
+    const [x,b]=step>8
+      ? [shoulder*Math.abs(Math.cos(a)),.52+.42*Math.sin(a)]
+      : [[shoulder,.52],[w*.81+.112,y-.094],[w,y],[w*.66,y+.006],[0,y+.016]][j];
+    return [side*x,b,z];
+  }),black);
+  openDeck(collar,16,-5.79,-4.29,2);
+  for(const s of [-1,1])for(let i=1;i<stations.length;i++){
+    const [a,u,,b]=stations[i-1],[z,w,,y]=stations[i];
+    rod(hull,frame,[s*u,b,a],[s*w,y,z],.022);
+  }
+  const hood=loft(canopy,glass,stations);
   openDeck(hood,28,-7,-3,7,true);
-  for(const [z,y,w,h] of [[-5.64,.796,.56,.65],[-4.065,.79,.51,.595]]){
+  for(const [z,y,w,h] of [[-5.64,.908,.57,.625],[-4.065,.83,.512,.56]]){
     const bow=loft(canopy,frame,[[z-.033,w,h,y],[z+.033,w,h,y]]);
     openDeck(bow,28,-7,-3,7,true);
   }
@@ -82,7 +101,6 @@ export async function loadPlane(){
     const side=s<0?'Port':'Starboard';
     const mark=mesh(fin,new T.PlaneGeometry(1.02,1.04),stencil,2.16,-s*.119,2.32);
     mark.quaternion.copy(fin.quaternion).invert().multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),s*Math.PI/2));
-    rod(hull,frame,[s*.49,.708,-6.22],[s*.525,.813,-4.02],.041);
     const scoop=part(hull,side+' intake',s*.777,.023,-3.89);
     loft(scoop,edge,[[0,.374,.582],[.09,.414,.622],[.68,.434,.65],
       [2.4,.281,.477],[3.45,.117,.274],[4,.01,.04]]);
@@ -124,8 +142,10 @@ export async function loadPlane(){
     rod(leg,steel,[0,0,0],[0,axle,0],.068);
     rod(leg,frame,[0,0,.381],[0,axle+.11,0],.04);
     for(const s of [-1,1]){
-      mesh(leg,new T.CylinderGeometry(r,r,track*1.35,24),boot,s*track,axle,0).rotateZ(Math.PI/2);
-      mesh(leg,new T.CylinderGeometry(r*.56,r*.56,track*1.4,18),steel,s*track,axle,0).rotateZ(Math.PI/2);
+      mesh(leg,tyreGeometry(r,track*1.35),boot,s*track,axle,0).rotateZ(Math.PI/2);
+      mesh(leg,new T.CylinderGeometry(r*.56,r*.56,track*1.23,18),steel,s*track,axle,0).rotateZ(Math.PI/2);
+      mesh(leg,new T.CylinderGeometry(r*.33,r*.33,track*1.26,16),frame,s*track,axle,0).rotateZ(Math.PI/2);
+      mesh(leg,new T.CylinderGeometry(r*.15,r*.15,track*1.39,12),steel,s*track,axle,0).rotateZ(Math.PI/2);
     }
     plane.legs.push(leg);
   }

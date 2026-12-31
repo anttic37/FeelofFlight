@@ -291,7 +291,7 @@ export async function loadPlane(){
     for(const o of [...p.children]){
       if(!o.isMesh)continue;
       o.updateMatrix();o.removeFromParent();
-      const geo=o.geometry.index?o.geometry.toNonIndexed():o.geometry;
+      const geo=o.geometry;
       if(!batches.has(o.material))batches.set(o.material,[]);
       batches.get(o.material).push(geo.applyMatrix4(o.matrix));
     }
