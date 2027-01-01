@@ -130,7 +130,7 @@ export class Input {
 
   _key(...codes) { return codes.some(c => this.keys.has(c)) ? 1 : 0; }
 
-  update(dt) {
+  update(dt,forwardFlight=false) {
     // keyboard: flight-sim convention — S/Down = pull up, W/Up = nose down (flip with I)
     // FREE CAMERA TAKES THE STICK. It flies on the same WASD/QE keys, so without this
     // every camera move also feeds the aeroplane — pressing W to fly forward would put
@@ -173,7 +173,10 @@ export class Input {
     this.vector=vectorJet&&!fc?this._key("Period")-this._key("Comma"):0;
     if(rotor||vectorJet){
       const rate=rotor?1.32:1;
-      pitch=travel(this.pitchHold=stroke(this.pitchHold,pitch,dt*rate));
+      // In fast jet flight, a short pull must register before the key
+      // is released. Keep the fine cyclic response for hovering.
+      const pitchRate=vectorJet&&forwardFlight?2.45:rate;
+      pitch=travel(this.pitchHold=stroke(this.pitchHold,pitch,dt*pitchRate));
       roll=travel(this.rollHold=stroke(this.rollHold,roll,dt*rate));
       this.liftHold=stroke(this.liftHold,Math.sign(thrRate),dt);
       thrRate*=.37+.89*Math.min(1,Math.abs(this.liftHold)/.42);

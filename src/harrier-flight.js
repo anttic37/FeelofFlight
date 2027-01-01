@@ -62,20 +62,25 @@ export class HarrierFlight extends FlightModel {
     // Normal conversion has a lift-preserving intermediate stop. The manual
     // lever bypasses the schedule, including the over-centre braking range.
     this.hoverAssist=!!c.brake&&!this.grounded;
-    if(this.hoverAssist)this.vectorMode='hover';
-    else if(c.vector){
+    // A brake tap in fast flight only borrows the nozzles. Latch hover
+    // once the aircraft has actually slowed onto the jets, so releasing
+    // Shift near a landing pad never commands forward flight.
+    if(this.hoverAssist&&this.nozzle>=65&&speed<45)this.vectorMode='hover';
+    if(!this.hoverAssist&&c.vector){
       if(this.vectorMode!=='manual')this.nozzleTarget=this.nozzle;
       this.vectorMode='manual';
       this.nozzleTarget=clamp(this.nozzleTarget+c.vector*44*dt,0,98);
     }
     const conversion=smoothstep(forward,25,81);
     if(this.vectorMode==='flight'){
-      this.nozzleTarget=this.grounded?0:Math.min(this.nozzle,58*(1-conversion));
-    }else if(this.vectorMode==='hover'){
-      this.nozzleTarget=90+(this.hoverAssist?clamp(track*1.1,-8,8):0);
-    }
+      // Nose-up attitude adds to nozzle angle. Keep the thrust vector
+      // tilted forward through conversion even with the stick pulled.
+      const tilt=clamp(pitch/rad,0,16)*smoothstep(this.throttle,.94,.995);
+      this.nozzleTarget=this.grounded?0:Math.min(this.nozzle,(58-tilt)*(1-conversion));
+    }else if(this.vectorMode==='hover')this.nozzleTarget=90;
+    const nozzleDemand=this.hoverAssist?90+clamp(track*1.1,-8,8):this.nozzleTarget;
     const old=this.nozzle;
-    this.nozzle=approach(old,this.nozzleTarget,52*dt);
+    this.nozzle=approach(old,nozzleDemand,52*dt);
     this.vectorSpeed=Math.abs(this.nozzle-old)/dt;
     const angle=this.nozzle*rad,up=Math.sin(angle),aft=Math.cos(angle);
     const vertical=smoothstep(this.nozzle,12,78);
@@ -164,7 +169,10 @@ export class HarrierFlight extends FlightModel {
     // On a rolling departure a held stick used to command ~50 deg/s as
     // soon as the wheels unloaded. Ease out of the rotation attitude as
     // the tail clears the runway, then blend back to normal pitch authority.
-    let pitchRate=(targetPitch+.37*c.pitch-pitch)*jet*2.7+blend*aeroPitch*tail;
+    const converting=this.vectorMode==='flight'&&!this.hoverAssist;
+    // Avoid pitching the thrust straight up when accelerating out of a hover.
+    const jetPitch=converting?.24:.37;
+    let pitchRate=(targetPitch+jetPitch*c.pitch-pitch)*jet*2.7+blend*aeroPitch*tail;
     if(this.rollingDeparture){
       const clearance=height-this.groundHeight();
       if(this.grounded||clearance>=9||v.y<0||vertical>=.5)this.rollingDeparture=false;

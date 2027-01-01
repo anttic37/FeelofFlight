@@ -313,6 +313,14 @@ function supportHull(points){
   }
   return [...hull];
 }
+function syncAssistThrottle(){
+  // Don't overwrite the pilot's throttle during a brief brake input at speed.
+  if(!jump.active&&(isHeli&&phys.hoverAssist||isHarrier&&input.brake&&(phys.grounded||phys.vectorMode==='hover')))
+    input.throttle=phys.grounded?0:phys.throttle;
+}
+function updateControls(dt){
+  input.update(dt,isHarrier&&!phys.grounded&&phys.nozzle<25&&phys.airspeed>75);
+}
 function flightControls(){
   return jump.active ? abandoned : {pitch:input.pitchSm,roll:input.rollSm,yaw:input.yawSm,
     vector:input.vector,lift:input.lift,throttle:input.throttle,brake:input.brake,overdrive:input.overdrive};
@@ -1104,7 +1112,7 @@ window.__ff = {
   heightAt, surfaceAt, RUNWAYS, seed: terrainSeed, planeBlob,
   updatePlaneVisual, measureParts, measureContacts, setPaused,
   step(dt) {
-    input.update(dt);
+    updateControls(dt);
     prepareCrash();
     const controls = flightControls();
     // free cam and pause freeze the sim, as in the real loop. This has to be its OWN
@@ -1116,6 +1124,7 @@ window.__ff = {
       if (!phys._wreck) beginWreck();
       else { wreckStep(dt); wreckImpact(); }
     }
+    syncAssistThrottle();
     syncPlaneToPhysics();
     if (!chase.free && !paused) {
       updateWingFlex(dt);
@@ -1144,7 +1153,7 @@ const clock = new THREE.Clock();
 let simTime = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
-  input.update(dt);
+  updateControls(dt);
   prepareCrash();
 
   // The free camera FREEZES the simulation. An inspection camera you have to chase a
@@ -1167,7 +1176,7 @@ renderer.setAnimationLoop(() => {
   if (!frozen && !phys.crashed) flightStep(dt, controls);
 
   if (!frozen) airDamage();
-  if(!jump.active&&(isHeli&&phys.hoverAssist||isHarrier&&input.brake))input.throttle=phys.grounded?0:phys.throttle;
+  syncAssistThrottle();
 
   if (phys.justGearMoved) {
     phys.justGearMoved = false;

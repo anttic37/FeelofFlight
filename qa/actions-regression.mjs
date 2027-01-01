@@ -31,6 +31,14 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
   pad.buttons[7].value=1;hold(163);assert.equal(input.overdrive,1);
   pad.buttons[7].value=0;step();assert.equal(input.overdrive,.5);
   input.resetFlight();assert.equal(input.overdrive,0);
+  if(input.isHarrier){
+    down('KeyS');hold(12);
+    const hoverPitch=input.pitchSm;
+    input.resetFlight();down('KeyS');
+    for(let i=0;i<12;i++)input.update(1/60,true);
+    assert.ok(input.pitchSm>hoverPitch*1.35&&input.pitchSm<1,'responsive partial pull in wing-borne flight');
+    input.resetFlight();
+  }
   const edge=id==='b17'||id==='harrier';
   assert.equal(flightActions(id).primary==='assist',!special);
   down('KeyU');step();assert.equal(input.primary,false);up('KeyU');

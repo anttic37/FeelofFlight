@@ -626,7 +626,7 @@ export function initGroundFX(renderer) {
 }
 
 
-// The worker packs runoff and heath into BA. Break the 16 m cell edges
+// The worker packs heath into alpha. Break the 16 m cell edges
 // with the same small-scale variation used for the ground's base colour.
 const WILD_GLSL = `
 {
@@ -637,21 +637,15 @@ const WILD_GLSL = `
    float jitter=(cover-.5)*.24+(g2-.5)*.19*f2;
    float scrub=smoothstep(.525,.693,districtMap.a+jitter);
    float coast=1.-smoothstep(5.,17.,h+3.*jitter);
-   vec2 drift=vec2(cover-.5,g3-.5)*12.+vec2(g2-.5,beds-.5)*3.;
-   float flow=textureLod(uFields,assetUV+drift/16384.,0.).b;
-   float bed=smoothstep(.38,.72,flow+jitter*.82);
-   float bank=smoothstep(.13,.5,flow+jitter*.5);
-   float heath=max(scrub,bank*.77)*(1.-smoothstep(.066,.21,incline));
+   float heath=scrub*(1.-smoothstep(.066,.21,incline));
    vec3 moss=mix(vec3(.047,.078,.031),vec3(.183,.191,.063),g3*.55+cover*.45);
    vec3 base=mix(diffuseColor.rgb,moss,heath*.79);
    float fault=smoothstep(.025,.16,incline+.055*(g3-.5));
    float shelf=smoothstep(.43,.64,beds*.39+districtMap.a*.45+cover*.16+jitter*.47);
    float ledge=shelf*max(fault,.6*smoothstep(.01,.058,incline)*smoothstep(.6,.9,g3));
-   float gravel=max(bed,ledge);
    vec3 stone=mix(vec3(.105,.099,.085),vec3(.365,.322,.252),.48*g3+.52*g2);
    stone*=.77+.46*beds-.22*fissure;
-   base=mix(base,stone,max(.81*ledge,.65*bed));
-   base*=1.-.17*bank*(1.-bed)-.09*bed;
+   base=mix(base,stone,.81*ledge);
    if(coast>.01){
      float marram=smoothstep(.38,.6,districtMap.a+jitter)*smoothstep(2.4,6.1,h);
      float lip=smoothstep(.27,.78,g3+.24*(cover-.5));
@@ -660,7 +654,7 @@ const WILD_GLSL = `
      gBeach=max(gBeach,coast*wild*(1.-marram));
    }
    diffuseColor.rgb=mix(diffuseColor.rgb,base,wild);
-   gCrag=max(gCrag,gravel*wild);
+   gCrag=max(gCrag,ledge*wild);
  }
 }
 `;
