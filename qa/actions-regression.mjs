@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {guideGroups} from '../src/controls.js';
 import {Input,flightActions} from '../src/input.js';
 
 const events={};
@@ -8,7 +9,7 @@ const pad={axes:[0,0],buttons:Array.from({length:8},()=>({pressed:false,value:0}
 Object.defineProperty(navigator,'getGamepads',{value:()=>[pad]});
 const down=(code,extra)=>events.keydown({code,preventDefault(){},...extra});
 const up=code=>events.keyup({code});
-for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
+for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier','b52','x15']){
   const input=new Input(id);
   input.isHeli=id==='xe285';
   input.isHarrier=id==='harrier';
@@ -20,7 +21,23 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
   input.onDeploy=()=>opens++;
   input.onHelp=()=>guides++;
   input.onJump=()=>{exits++;input.jumping=true;input.resetFlight(0);};
-  const special=['a10','b17','harrier'].includes(id);
+  const special=['a10','b17','harrier','b52','x15'].includes(id);
+  const rows=(ctx={},pad=false)=>new Map(guideGroups(id,ctx,pad).flatMap(g=>g.rows));
+  const keys=rows();
+  assert.ok(keys.has('F2')&&!keys.has('/'));
+  assert.equal(keys.has('G'),!['xe285','flyer'].includes(id));
+  assert.equal(keys.has('O'),['b17','b52'].includes(id));
+  assert.equal(keys.has('U'),id==='x15');
+  assert.equal(keys.has(', .'),id==='harrier');
+  assert.ok(keys.has(special?'Space':'Space / Shift'));
+  assert.ok(rows({},true).has(special?'X':'X / A'));
+  assert.equal(rows({free:true}).get('B'),'Exit free camera');
+  const chute=jump=>rows({jump});
+  assert.equal(chute({opening:-1}).get('Space'),'Open main parachute');
+  assert.equal(chute({opening:1,fill:1}).get('Y'),'Cut away main');
+  assert.equal(chute({opening:-1,cut:true}).get('Space'),'Open reserve');
+  assert.ok(!chute({opening:-1,cut:true,spent:true}).has('Space'));
+  assert.ok(!chute({opening:1,fill:1,end:'Landed'}).has('Y'));
   const hold=n=>{for(let i=0;i<n;i++)step();};
   input.resetFlight(1);
   down('KeyX');hold(70);assert.equal(input.overdrive,.5);
@@ -39,7 +56,7 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
     assert.ok(input.pitchSm>hoverPitch*1.35&&input.pitchSm<1,'responsive partial pull in wing-borne flight');
     input.resetFlight();
   }
-  const edge=id==='b17'||id==='harrier';
+  const edge=special&&id!=='a10';
   assert.equal(flightActions(id).primary==='assist',!special);
   down('KeyU');step();assert.equal(input.primary,false);up('KeyU');
   down('Space');step();down('Space',{repeat:true});step();
@@ -60,10 +77,10 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
   assert.equal(opens,1);assert.equal(taps,3*edge);
   up('KeyY');down('KeyY');down('KeyY',{repeat:true});up('KeyY');
   assert.equal(cuts,1);
-  down('Slash');assert.equal(guides,1);
-  down('ShiftLeft');down('Digit7',{shiftKey:true,key:'/'});step();
-  assert.equal(guides,2);assert.equal(input.secondary,false);
-  down('Slash',{key:'-'});assert.equal(guides,2);
+  down('Slash');down('Digit7',{shiftKey:true,key:'/'});assert.equal(guides,0);
+  down('KeyH');down('KeyH',{repeat:true});up('KeyH');assert.equal(guides,1);
+  let clean=0;input.onCleanView=()=>clean++;
+  down('F2');up('F2');assert.equal(clean,1);assert.equal(guides,1);
   down('ShiftLeft');step();assert.equal(input.pitch,1);
   input.jumping=false;input.resetFlight();
   for(const field of ['paused','freeCam']){
@@ -85,4 +102,4 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier']){
   pad.buttons[0].pressed=true;step();assert.equal(input.pitch,1);
   for(const b of pad.buttons)b.pressed=false;
 }
-console.log('All seven aircraft passed keyboard, gamepad, focus, exit and deployment checks');
+console.log('All nine aircraft passed keyboard, gamepad, focus, exit and deployment checks');

@@ -1,0 +1,125 @@
+/* Shared shortcut language from aircraft selection through touchdown. */
+kbd {
+  display:inline-flex; align-items:center; justify-content:center;
+  min-width:24px; height:23px; padding:0 6px; box-sizing:border-box;
+  background:linear-gradient(#263e52,#1b3144); color:#f1f7fc; border:1px solid #536e84;
+  border-radius:5px; box-shadow:0 2px 0 #071625;
+  font:600 12px/1 ui-monospace,Consolas,monospace; letter-spacing:0; vertical-align:middle;
+}
+#controls-toggle,#msg,#jump-strip,#paused,#camera-tools {
+  background:#091b2cea; color:#e7f2fc; font:500 13px/1.35 system-ui,sans-serif;
+  letter-spacing:0; border:1px solid #b1dbff47; border-radius:10px; box-shadow:0 4px 18px #01112422;
+}
+#controls-toggle {
+  position:absolute; top:14px; left:16px; pointer-events:auto; padding:7px 12px 8px 8px;
+  cursor:pointer; display:flex; gap:9px; align-items:center; z-index:2;
+}
+#controls-toggle:hover,#controls-toggle:focus-visible { background:#173952; border-color:#ffce80; }
+#controls-toggle kbd,#msg kbd,#jump-strip kbd,#help section:first-child .binding:first-of-type kbd {
+  background:linear-gradient(#ffdc98,#f8bf61); color:#132537; border-color:#ffe2ab; box-shadow:0 2px 0 #915d2e;
+}
+#paused {padding:8px 12px; white-space:nowrap; top:14px}
+#ui { --notice:207px }
+@media(max-width:1120px){#ui{--notice:181px}}
+@media(max-width:900px){#ui{--notice:146px}}
+@media(max-width:700px){#ui{--notice:119px}}
+#ui.minimal{--notice:90px}
+#ui.clean{--notice:30px}
+#msg,#jump-strip {
+  position:fixed; bottom:var(--notice,24px); left:50%; transform:translateX(-50%);
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:10px;
+  padding:10px 15px; width:max-content; max-width:85vw; text-align:center;
+  pointer-events:none; font-size:14px; opacity:0; transition:opacity .2s;
+}
+#boost:not([hidden]) ~ #msg {bottom:calc(var(--notice) + 42px)}
+#jump-strip {opacity:1;z-index:6;font:600 13px/1.6 ui-monospace,Consolas,monospace; font-variant-numeric:tabular-nums}
+#jump-strip span+span {display:flex;align-items:center;gap:8px;font:500 14px system-ui}
+#jump-strip[hidden],#ui.jumping #msg {display:none!important}
+#camera-tools {opacity:0;visibility:hidden;pointer-events:none;transition:opacity .22s,visibility 0s .22s}
+#camera-tools.revealed {opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}
+#camera-tools .camera-label {display:flex;align-items:center;justify-content:space-between;font:600 13px system-ui;letter-spacing:0;color:white}
+#camera-tools button {font:500 11px system-ui;background:#1a3043}
+#camera-tools button:hover {background:#33566f}
+#camera-tools kbd {height:17px;min-width:17px;padding:0 3px;font-size:10px}
+#camera-tools .camera-hint {font:11px system-ui}
+@media(max-height:650px){#camera-tools{top:12px;right:175px;max-height:80vh;overflow:auto}}
+@media(max-width:600px){
+  #controls-toggle{top:8px;left:8px;padding:5px 8px}
+  #paused{top:54px}
+  #camera-tools{top:min(144px,25vh);right:8px;max-height:68vh;overflow:auto}
+  #jump-strip{font-size:11px}
+}
+body:has(#help[open]) :is(#ui,#jump-strip) {visibility:hidden}
+#help {
+  --gold:#ffd08a; --muted:#a8bed0;
+  color:#edf5fc; font:14px/1.4 system-ui,sans-serif; padding:0;
+  width:min(880px,94vw); max-width:none; max-height:92dvh; overflow:auto;
+  border-radius:18px; border:1px solid #7398b57a; background:#0c1c2b;
+  box-shadow:0 28px 100px #020e1cb3; scrollbar-color:#44617a #0b1b2b;
+  overscroll-behavior:contain;
+}
+#help::backdrop {background:#02101e85;backdrop-filter:blur(5px)}
+#help header {
+  position:relative; isolation:isolate; padding:24px 32px 22px; overflow:hidden;
+  background:linear-gradient(108deg,#11273a 35%,transparent),radial-gradient(ellipse at 75% 30%,#295473,#132b42 75%);
+}
+#guide-art {
+  position:absolute;inset:0 0 0 40%; z-index:-1;
+  background-image:linear-gradient(#a5d6ef12 1px,transparent 1px),linear-gradient(90deg,#a5d6ef12 1px,transparent 1px);
+  background-size:21px 21px;mask-image:linear-gradient(90deg,transparent,#000 35%,#000 85%,transparent)
+}
+#guide-art svg {position:absolute;height:106%;width:82%;right:5%;top:-3%;color:#96cce9}
+#help .guide-id,#guide-mode,#help h2,#guide-status {
+  font:600 11px/1.4 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:1.75px;
+}
+#help .guide-id {color:var(--gold);display:flex;gap:9px;align-items:center}
+#help .guide-id::before {content:"";width:20px;height:10px;transform:skewX(-25deg);background:repeating-linear-gradient(90deg,var(--gold) 0 4px,transparent 4px 7px)}
+#help h1 {margin:5px 0 7px;font-size:clamp(23px,3vw,34px);line-height:1.16;font-weight:600;letter-spacing:-.04em}
+#guide-mode {color:#b4d2e5;letter-spacing:1.15px}
+#help button {background:none;border:0;color:inherit;font:inherit;cursor:pointer}
+#guide-title:focus {outline:none}
+#help button:focus-visible {outline:2px solid #ffcf79;outline-offset:-2px}
+#help #guide-close {position:absolute;right:18px;top:18px;width:32px;height:32px;border:1px solid #b2d8fa55;font:22px/1 system-ui;border-radius:8px}
+#help #guide-close:hover {background:#fff2}
+.guide-devices {display:flex;gap:26px;padding:0 32px;border-block:1px solid #99bede30;background:#102337}
+#help .guide-devices button {display:flex;align-items:center;gap:8px;color:var(--muted);padding:13px 0;border-bottom:2px solid transparent;font-size:13px;font-weight:600}
+#help .guide-devices button:hover {color:white}
+#help .guide-devices button[aria-pressed=true] {border-color:var(--gold);color:var(--gold)}
+#help :is(h2,button) svg {width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}
+#guide-body {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 44px;padding:22px 32px}
+#help h2 {margin:0 0 5px;color:#88c9f3;display:flex;align-items:center;gap:9px}
+.binding {display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:33px;font-size:13px}
+.binding+.binding {border-top:1px solid #98bdd314}
+.binding b {display:flex;align-items:center;gap:4px;white-space:nowrap}
+#guide-body p {grid-column:1/-1;color:var(--muted);font-size:12px;margin:0}
+#help footer {display:flex;justify-content:space-between;align-items:center;padding:13px 32px 15px;color:var(--muted);background:#091725;border-top:1px solid #99bede30;font-size:12px}
+#guide-status {letter-spacing:1px;display:flex;align-items:center;gap:9px}
+#guide-status::before {content:"";width:3px;height:11px;border-inline:3px solid var(--gold)}
+@media(max-height:970px){
+  #help header{padding-block:15px}
+  #help h1{font-size:27px}
+  #guide-body{gap:15px 40px;padding-block:16px}
+  .binding{min-height:29px}
+  #help footer{padding-block:10px}
+  #help .guide-devices button{padding-block:10px}
+}
+@media(min-width:681px) and (max-height:875px){
+  #help{max-height:96dvh}
+  #help header{padding-block:11px}
+  #help h1{font-size:24px;margin-block:3px}
+  #guide-body{gap:12px 34px;padding-block:12px}
+  .binding{min-height:26px}
+  #help kbd{height:20px;min-width:22px}
+  #help footer{padding-block:8px}
+  #help .guide-devices button{padding-block:8px}
+}
+@media(max-width:680px){
+  #help header{padding:18px 52px 18px 18px}
+  #help h1{font-size:23px}
+  #guide-art{opacity:.22}
+  #guide-body{grid-template-columns:1fr;padding:18px;gap:22px}
+  .guide-devices,#help footer{padding-inline:16px;gap:14px}
+  #help .guide-devices button{font-size:12px;gap:4px}
+  #guide-status{letter-spacing:0;font-size:10px}
+}
+@media(prefers-reduced-motion:reduce){#camera-tools,#msg{transition:none}}

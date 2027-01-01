@@ -6,7 +6,7 @@ import {createCockpit} from './cockpit.js';
 import {makeExit} from './exit.js';
 import {densityRatio} from './physics.js';
 import {Glide,CANOPY_LIMIT_PA} from './glide.js';
-import {CameraMotion,clearSight,lens,shots} from './flight-camera.js';
+import {CameraMotion,clearSight,lens} from './flight-camera.js';
 import {SUN_DIR} from './atmosphere.js';
 import {strikeWater} from './water-disturbance.js';
 const {clamp,smoothstep,damp}=T.MathUtils;
@@ -92,7 +92,22 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   rig.name='Skydiver';
   rig.visible=false;scene.add(rig);
   const bar=document.createElement('div');bar.id='jump-strip';bar.hidden=true;
+  const readout=document.createElement('span');
+  bar.append(readout);
   document.body.append(bar);
+  let lastCue='';
+  function cue(key,label){
+    if(lastCue===key+label)return;
+    lastCue=key+label;
+    clearTimeout(cue.timer);
+    bar.replaceChildren(readout);
+    if(!key)return;
+    const hint=document.createElement('span'),cap=document.createElement('kbd');
+    cap.textContent=key;
+    hint.append(cap,label);
+    bar.append(hint);
+    cue.timer=setTimeout(()=>hint.remove(),4500);
+  }
   const entry=document.documentElement.dataset.plane;
   const escape=makeExit(scene,plane,phys,entry,sound,fx,surfaceAt);
   // Retain the wing's momentum even once the boots have stopped.
@@ -196,7 +211,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     rig.position.copy(pos);
     escape.pose(rig,g,false);
     const ui=document.getElementById('ui');
-    ui.classList.remove('guide');
+    cue('','');
     ui.classList.add('jumping');
     sound.pulseTone(false);
     input.resetFlight(0);
@@ -368,12 +383,16 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
     if(!wasDown&&wing.touched&&!touchdown.wet)sound.cue('silk',0,.23+.17*g.fill);
     frame(dt);
     sound.jumpSpeed=end?0:vel.distanceTo(wind);
-    const text=end ? end+'   ·   R  RESTART    N  HANGAR'
-      : state+'   ·   '+Math.round(Math.max(0,height))+' M AGL   ·   '+Math.abs(vel.y).toFixed(1)+' M/S '+(vel.y>0?'↑':'↓')+'   ·   '+
-        (g.opening<0?Math.round(g.airspeed*3.6)+' KM/H  ·  '+(spent?'NO CANOPY':(g.pressure>CANOPY_LIMIT_PA?'HIGH LOAD  ·  ':'')+(cutAt>=0?'SPACE OPEN RESERVE':queued?'OPEN QUEUED':'SPACE OPEN')):
-          Math.round(g.airspeed*3.6)+' KM/H   ·   A/D TURN    W DIVE    S / SHIFT BRAKE'+(g.fill>=.9&&cutAt<0?'    Y CUT AWAY':''));
-    const label=text+'\nV '+shots[view]+'   ·   K GROUND   ·   J CINEMA   ·   C '+chase.feelName+'   ·   / HELP';
-    if(label!==display){bar.textContent=label;display=label;}
+    const waiting=g.opening<0&&!spent;
+    const warning=spent?' · NO CANOPY':queued?' · OPEN QUEUED':
+      waiting&&g.pressure>CANOPY_LIMIT_PA?' · HIGH LOAD':'';
+    const text=end||state+' · '+Math.round(Math.max(0,height))+' M AGL · '+
+      Math.abs(vel.y).toFixed(1)+' M/S '+(vel.y>0?'↑':'↓')+' · '+Math.round(g.airspeed*3.6)+' KM/H'+warning;
+    if(text!==display){readout.textContent=text;display=text;}
+    if(end)cue('R','Restart');
+    else if(waiting&&!queued)cue('Space',cutAt<0?'Open parachute':'Open reserve');
+    else if(g.fill>=.9)cue('Shift','Hold to flare');
+    else cue('','');
   }
   function frame(dt){
     blendTime+=dt;
@@ -538,7 +557,7 @@ export function createBailout(scene,camera,plane,phys,input,sound,surfaceAt,obst
   return {prime,endPrime,exit,deploy,cutaway,reset,update,occupant,pos,vel,orbit,zoom,recenter,frame,get active(){return !!state;},
     setView,get view(){return view;},get focus(){return aim;},
     get radius(){return 1.4+5.4*Math.max(g.lines,g.fill);},
-    stats:()=>({state,end,height,spent,pressure:g.pressure,span,queued,cut:cutAt>=0,seat:escape.seatAttached,exitPhase:state?escape.phase:'',fallBank:g.fallBank,spin:g.spin,
+    stats:()=>({state,end,opening:g.opening,height,spent,pressure:g.pressure,span,queued,cut:cutAt>=0,seat:escape.seatAttached,exitPhase:state?escape.phase:'',fallBank:g.fallBank,spin:g.spin,
       swingRate:g.swingRate,sideG:g.sideG,swingSpeed:swingVelocity.length(),fill:g.fill,turn:g.turn,bank:g.bank,speed:g.speed,swing:g.swing,torso:g.torso,pitch:g.pitch,
       pitchRate:g.pitchRate,stroke:g.stroke,airspeed:g.airspeed,front:g.front,foilPitch:g.foilPitch,sink:g.sink,heading:g.heading,landingSpeed,range,yaw,tilt,
       left:g.left,right:g.right,slider:g.slider,lines:g.lines,flare:g.flare})};

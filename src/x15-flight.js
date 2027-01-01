@@ -58,13 +58,13 @@ export class X15Flight extends FlightModel {
   get phase(){
     if(this.crashed)return 'IMPACT';
     if(this.grounded)return 'SKIDS';
-    if(this.attached)return 'B-52  ·  SPACE RELEASE';
+    if(this.attached)return 'B-52 ATTACHED';
     if(this.releaseTime<.85)return 'SEPARATION';
     if(this.lit)return this.assist?'BOOST AUTO':'BOOST';
     if(!this.engineHealth||!this.surfaces.propeller)return 'ENGINE OUT';
-    if(this.fuel>0)return 'COAST  ·  SPACE IGNITE';
+    if(this.fuel>0)return 'COAST';
     const stage=this.pos.y>35000?(this.vel.y>0?'COAST':'ENTRY'):'GLIDE';
-    return stage+(this.assist?' AUTO':'')+(this.canWarp?' · U '+this.warp+'×':'');
+    return stage+(this.assist?' AUTO':'')+(this.canWarp?' · '+this.warp+'×':'');
   }
   primary(){
     if(this.crashed||this.grounded||!this.fuel||!this.engineHealth||!this.surfaces.propeller)return false;

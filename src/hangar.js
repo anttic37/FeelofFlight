@@ -1,4 +1,4 @@
-import {flightActions} from './input.js';
+
 const url=new URL(location.href);
 const aircraft=url.searchParams.get('plane');
 let loading=false;
@@ -7,31 +7,7 @@ function fly(id){
   loading=true;
   document.getElementById('hangar')?.remove();
   document.documentElement.dataset.plane=id;
-  const {primary,label,assist,exit}=flightActions(id);
-  const main=document.getElementById('primary-key'),secondary=document.getElementById('secondary-key');
-  main.innerHTML='<kbd>Space</kbd> '+(primary==='assist'?'or <kbd>Shift</kbd> ':'Primary · ')+label;
-  secondary.hidden=primary==='assist';
-  if(!secondary.hidden)secondary.innerHTML='<kbd>Shift</kbd> Secondary · '+assist;
-  document.getElementById('exit-key').innerHTML='<kbd>Y</kbd> '+exit;
-  const special=document.getElementById('special-key');
-  special.hidden=id!=='b17'&&id!=='b52'&&id!=='harrier';
-  if(id==='b17'||id==='b52')special.innerHTML='<kbd>O</kbd> Drop camera';
-  if(id==='harrier')special.innerHTML='<kbd>,</kbd><kbd>.</kbd> Nozzles';
-  if(id==='x15'){
-    special.hidden=false;
-    special.innerHTML='<kbd>X</kbd><kbd>Z</kbd> Thrust 40–100% · Hold X 125/150%  ·  <kbd>U</kbd> Auto coast 1/4/12×';
-    for(const key of document.querySelectorAll('#help kbd')){
-      if(key.textContent==='T')key.parentElement.lastChild.textContent=' Next final';
-      if(key.textContent==='L')key.parentElement.lastChild.textContent=' Main final';
-    }
-  }
-  if(id==='xe285'){
-    const labels={W:' Cyclic',A:' Bank',Q:' Pedals',X:' Collective +/−'};
-    for(const key of document.querySelectorAll('#help > .keys span.flight-keys')){
-      const label=labels[key.querySelector('kbd')?.textContent];
-      if(label)key.lastChild.textContent=label;
-    }
-  }
+  document.documentElement.dataset.aircraftName=fleet.find(([key])=>key===id)[1];
   function back(){
     url.searchParams.delete('plane');
     location.replace(url.href);
@@ -43,20 +19,20 @@ function fly(id){
   import('./main.js').catch(error=>{
     console.error(error);
     const status=document.getElementById('prep-status');
-    if(status)status.textContent='Flight could not start · N to return';
+    if(status)status.innerHTML='Flight could not start · <kbd>N</kbd> Return';
   });
 }
 
 const fleet=[
   ['mustang','P-51D Mustang','Single prop  ·  Agile'],
-  ['a10','A-10 Warthog','Twin jet  ·  Hold Space to fire'],
+  ['a10','A-10 Warthog','Twin jet  ·  Close air support'],
   ['flyer','Wright Flyer','Kitty Hawk  ·  1903'],
-  ['b17','B-17 Flying Fortress','Four props  ·  Space to drop'],
+  ['b17','B-17 Flying Fortress','Four props  ·  Heavy bomber'],
   ['u2','Lockheed U-2S','Dragon Lady  ·  70,000 ft'],
   ['xe285','Mosquito XE285','Helicopter  ·  Single seat'],
   ['harrier','AV-8B Harrier II','Jump jet  ·  Vertical takeoff'],
-  ['x15','North American X-15','Rocket  ·  Space to release'],
-  ['b52','B-52 Stratofortress','Eight jets  ·  Space to drop']
+  ['x15','North American X-15','Rocket  ·  Air launch'],
+  ['b52','B-52 Stratofortress','Eight jets  ·  Heavy bomber']
 ];
 if(fleet.some(([id])=>id===aircraft))fly(aircraft);
 else{
@@ -68,7 +44,7 @@ else{
       radial-gradient(ellipse at 50% 35%,#203f56 0%,transparent 73%),linear-gradient(180deg,#0b1928,#060e17);
       font:16px system-ui,Arial,sans-serif}
     #hangar section{margin:auto;width:min(1320px,94%,157vh);padding:36px 0}
-    #hangar header,#hangar small,#hangar footer,#hangar kbd{font:600 12px ui-monospace,Consolas,monospace;letter-spacing:1.75px}
+    #hangar header,#hangar small,#hangar footer{font:600 12px ui-monospace,Consolas,monospace;letter-spacing:1.75px}
     #hangar header{display:flex;align-items:center;gap:14px;color:#ffcf77;letter-spacing:4px}
     #hangar header:after{content:'';flex:1;height:1px;background:#a2c6e441}
     #hangar h1{font-size:clamp(28px,4.2vw,52px);font-weight:550;letter-spacing:-.043em;margin:19px 0 30px}
@@ -79,8 +55,7 @@ else{
       overflow:hidden}
     #hangar .art:before{content:'';position:absolute;inset:0;background-image:linear-gradient(#c0d8e210 1px,transparent 1px),linear-gradient(90deg,#c0d8e210 1px,transparent 1px);background-size:38px 38px}
     #hangar :is(img,canvas){position:relative;width:100%;aspect-ratio:138/78;object-fit:contain;display:block;filter:drop-shadow(3px 16px 10px #06152280);transition:transform .35s ease}
-    #hangar kbd{position:absolute;top:15px;left:15px;background:#0a1c2eb3;border:1px solid #cce3f970;color:#f7fbff;
-      padding:6px 9px;border-radius:6px;letter-spacing:0}
+    #hangar .art kbd{position:absolute;top:12px;left:12px}
     #hangar .meta{display:block;padding:24px 6%;position:relative}
     #hangar strong{display:block;font:600 clamp(17px,1.32vw,21px) system-ui;letter-spacing:-.025em}
     #hangar small{display:block;font-size:11px;color:#bad3e9;margin-top:8px;letter-spacing:.6px}
@@ -115,7 +90,7 @@ else{
         <span class="art">${(id==="b52"||id==="x15"||id==="xe285"||id==="harrier") ? '<canvas width="690" height="390" aria-hidden="true"></canvas>' : `<img src="./assets/hangar-${id}.${id==="u2"?"png":"webp"}" alt="">`}<kbd>${i+1}</kbd></span>
         <span class="meta"><strong>${name}</strong><small>${desc.toUpperCase()}</small><span class="go" aria-hidden="true">→</span></span>
       </button>`).join('')}</div>
-      <footer>Space primary  ·  Shift brake / hover  ·  Y exit aircraft  ·  Space open parachute  ·  N hangar</footer>
+      <footer><kbd>1</kbd> – <kbd>9</kbd> Choose aircraft &nbsp; · &nbsp; <kbd>H</kbd> Controls in flight</footer>
     </section>`;
   document.body.append(menu);
   import('./mosquito.js').then(m=>m.preview(menu.querySelector('[data-plane=xe285] canvas'))).catch(console.warn);

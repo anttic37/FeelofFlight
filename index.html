@@ -32,30 +32,11 @@
             font-size: 15px; letter-spacing: 6px; color: #9ecbff; padding: 5px 14px 6px;
             background: rgba(8,16,26,0.5); border: 1px solid rgba(160,210,255,0.3); border-radius: 6px;
             text-shadow: 0 1px 6px rgba(0,0,0,0.6); }
-  #paused span { font-size: 10px; letter-spacing: 2px; color: rgba(190,215,240,0.55); }
   #stall { position: absolute; top: 32%; left: 50%; transform: translate(-50%, -50%); font-size: 30px; letter-spacing: 8px; color: #ff5a4d; text-shadow: 0 0 18px rgba(255,60,40,0.8); display: none; animation: blink 0.45s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0.15; } }
   #gearwarn { position: absolute; top: 24%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; letter-spacing: 6px; color: #ff5a4d; text-shadow: 0 0 16px rgba(255,60,40,0.85); display: none; animation: pulsewarn 0.7s ease-in-out infinite; }
   @keyframes pulsewarn { 50% { opacity: 0.35; transform: translate(-50%, -50%) scale(1.09); } }
   #overspd { position: absolute; top: 39%; left: 50%; transform: translate(-50%, -50%); font-size: 16px; letter-spacing: 5px; color: #ff5a4d; text-shadow: 0 0 12px rgba(255,60,40,0.8); display: none; animation: pulsewarn 0.55s ease-in-out infinite; }
-  #msg { position: absolute; top: 44%; left: 50%; transform: translate(-50%, -50%); font-size: 20px; letter-spacing: 3px; color: #ffe9b0; text-shadow: 0 1px 8px rgba(0,0,0,0.7); opacity: 0; transition: opacity 0.3s; }
-  #help { position:absolute; top:14px; left:16px; max-width:calc(100vw - 202px); box-sizing:border-box;
-    padding:9px 13px; background:rgba(8,21,34,.74); font-size:12px; line-height:1.55; color:#d5e6f3; }
-  #help .keys { display:flex; flex-wrap:wrap; gap:5px 16px; }
-  #help .keys + .keys { margin-top:6px; }
-  #help span { white-space:nowrap; }
-  #help kbd { background:#98c7ed21; border:1px solid #b6dafe47; border-radius:4px;
-    padding:1px 5px; font:inherit; color:white; }
-  #help kbd + kbd { margin-left:2px; }
-  #help .more kbd,#help .actions kbd:first-child { color:#ffd58b; border-color:#ffd58b70; }
-  #help .actions { color:#fff1cf; }
-  #ui:not(.jumping) #help .jump-keys, #ui.jumping #help .flight-keys,
-  #ui.free #help .flight-keys, #ui:not(.free) #help .free-keys { display:none; }
-  #ui:not(.guide) #help .extra, #ui.guide #help .more,
-  html:is([data-plane="flyer"],[data-plane="xe285"]) #help .retractable { display:none; }
-  #help .extra { border-top:1px solid #b6dafe38; margin-top:8px; padding-top:8px; }
-  #camera-tools { transition:opacity .55s; }
-  #ui.quiet:not(.guide) #camera-tools:not(:hover):not(:focus-within) { opacity:0; }
   #ui.clean :is(#stall,#gearwarn,#overspd,#boost) { display:none !important; }
   #boost { position:absolute; left:50%; transform:translateX(-50%); bottom:207px;
     white-space:nowrap; padding:6px 12px; border-radius:5px; background:#0a1a29df; color:#ffda8b;
@@ -66,7 +47,7 @@
   @media(max-width:700px) { #boost { bottom:119px; } }
   #ui.minimal #boost { bottom:90px; }
   #compact { display:none; }
-  #ui.minimal #panel,#ui.minimal #brand,#ui.minimal:not(.guide) :is(#help,#camera-tools) { display:none; }
+  #ui.minimal #panel,#ui.minimal #brand,#ui.minimal #camera-tools { display:none; }
   #ui.minimal #minimap { top:16px; }
   #ui.minimal:not(.clean) #compact { display:flex; position:absolute; left:50%; transform:translateX(-50%); bottom:22px;
     background:linear-gradient(125deg,#0b1825da,#14232ccd); padding:11px 0; border-radius:10px;
@@ -75,32 +56,15 @@
   #compact span+span { border-left:1px solid #9bbad044; }
   #compact b { font-size:21px; font-weight:500; color:white; letter-spacing:0; }
   #compact span:last-child b { color:#ffd58b; }
-  #ui.clean :is(#help,#panel,#minimap,#brand,#camera-tools) { display:none; }
-  #msg { width:max-content; max-width:88vw; text-align:center; font-size:clamp(13px,1.3vw,20px); line-height:1.55; top:17%; }
+  #ui.clean :is(#controls-toggle,#panel,#minimap,#brand,#camera-tools) { display:none; }
   #chips .chip { background:rgba(9,19,30,.66); color:#c0d2df; }
-  @media(max-width:900px), (max-height:620px) {
-    #help { top:8px; left:8px; font-size:11px; padding:6px 8px; }
-    #help .keys { gap:3px 9px; }
-    #help kbd { padding:0 3px; }
-    #help .keys + .keys { margin-top:3px; }
-  }
   @media(max-width:600px) {
     #panel { width:calc(100vw - 12px); transform:translateX(-50%); }
     #panel #gauges { width:100%!important; height:auto!important; }
-    #help { max-width:calc(100vw - 126px); font-size:10px; }
     #brand { font-size:9px; letter-spacing:1px; }
-    #ui.guide #help { max-width:calc(100vw - 16px); }
-    #ui.guide :is(#minimap,#brand) { display:none; }
-    #ui #camera-tools { display:none; }
     #minimap { width:92px; height:92px; }
   }
-  #paused { top: 130px; }
-  #ui.jumping > :not(#paused,#help), #ui.jumping:not(.guide) #help {display:none!important}
-  #ui.guide #msg {display:none}
-  #jump-strip {position:fixed;bottom:max(4vh,18px);left:50%;transform:translateX(-50%);z-index:6;
-    color:#fff1cf;background:#0b1c2ce0;border:1px solid #aac7df57;letter-spacing:.7px;
-    font:600 clamp(11px,1.15vw,15px)/1.8 ui-monospace,Consolas,monospace;text-align:center;
-    width:max-content;max-width:86vw;white-space:pre-wrap;padding:10px 18px;border-radius:12px;pointer-events:none}
+  #ui.jumping > :not(#paused,#controls-toggle,#msg) {display:none!important}
   #camera-tools { position: absolute; right: 16px; top: 196px; width: 234px; padding: 10px; pointer-events: auto; }
   #camera-tools .camera-label { font-size: 10px; letter-spacing: 2px; color: #b5cce1; margin-bottom: 7px; }
   #camera-tools .camera-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 5px; }
@@ -158,6 +122,7 @@
   #prep .status::after { content: ""; animation: prep-dots 1.4s steps(4) infinite; }
   @keyframes prep-dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 </style>
+<link rel="stylesheet" href="./src/controls.css">
 <script type="importmap">
 { "imports": {
   "three": "./assets/three-r164/build/three.module.min.js",
@@ -191,63 +156,15 @@
     <div id="chips"><span id="gear-chip" class="chip">GEAR UP</span><span id="flap-chip" class="chip">FLAPS UP</span><span id="brake-chip" class="chip">BRAKE</span></div>
     <canvas id="gauges"></canvas>
   </div>
-  <div id="paused">PAUSED &nbsp;<span>ESC</span></div>
+  <div id="paused">Paused &nbsp;<kbd>Esc</kbd></div>
   <div id="stall">STALL</div>
   <div id="gearwarn">GEAR!</div>
   <div id="overspd">OVERSPEED</div>
   <div id="boost" hidden></div>
-  <div id="msg"></div>
-  <div id="help" class="panel" role="group" aria-label="Flight controls">
-    <div class="keys actions flight-keys">
-      <span id="primary-key"></span><span id="secondary-key"></span><span id="exit-key"></span>
-      <span id="special-key" hidden></span>
-    </div>
-    <div class="keys free-keys">
-      <span><kbd>WASD</kbd> Move</span><span><kbd>Q</kbd><kbd>E</kbd> Down / up</span>
-      <span><kbd>Shift</kbd> Fast</span><span><kbd>Z</kbd> Slow</span><span><kbd>B</kbd> Exit camera</span>
-    </div>
-    <div class="keys jump-keys">
-      <span><kbd>Space</kbd> Open main / reserve</span><span><kbd>Y</kbd> Cut away main</span><span><kbd>Shift</kbd> Brake / flare</span>
-      <span><kbd>A</kbd><kbd>D</kbd> Turn</span><span><kbd>W</kbd> Dive</span><span><kbd>S</kbd> Brake</span>
-    </div>
-    <div class="keys">
-      <span class="flight-keys"><kbd>W</kbd><kbd>S</kbd> Pitch</span>
-      <span class="flight-keys"><kbd>A</kbd><kbd>D</kbd> Roll</span><span class="flight-keys"><kbd>Q</kbd><kbd>E</kbd> Rudder</span>
-      <span class="flight-keys"><kbd>X</kbd><kbd>Z</kbd> Throttle +/−</span>
-      <span class="flight-keys retractable"><kbd>G</kbd> Gear</span><span class="flight-keys retractable"><kbd>F</kbd> Flaps</span>
-      <span><kbd>R</kbd> Reset</span><span class="more"><kbd>/</kbd> Help</span>
-    </div>
-    <div class="extra">
-      <div class="keys">
-        <span><kbd>T</kbd> Next runway</span><span><kbd>L</kbd> Landing practice</span>
-        <span><kbd>N</kbd> Aircraft</span>
-        <span class="flight-keys"><kbd>Space</kbd> Open after exit</span>
-        <span class="flight-keys"><kbd>X</kbd> Hold for 125%, keep holding for 150% · 5s before damage</span>
-      </div>
-      <div class="keys">
-        <span><kbd>V</kbd> Camera</span><span><kbd>C</kbd> Chase feel</span><span class="flight-keys"><kbd>B</kbd> Free cam</span>
-        <span><kbd>K</kbd> Ground camera</span><span><kbd>H</kbd> Clean view</span>
-      </div>
-      <div class="keys">
-        <span class="flight-keys"><kbd>J</kbd> Simulator / minimal / cinema</span>
-        <span class="jump-keys"><kbd>J</kbd> Cinema</span><span class="free-keys">Drag to look · Wheel for speed</span>
-        <span class="flight-keys">Drag to orbit · Wheel or <kbd>+</kbd><kbd>−</kbd> to zoom</span>
-        <span class="jump-keys">Drag to orbit · Wheel or <kbd>+</kbd><kbd>−</kbd> to zoom</span>
-      </div>
-      <div class="keys">
-        <span><kbd>Esc</kbd> Pause</span><span class="flight-keys"><kbd>I</kbd> Invert</span><span><kbd>M</kbd> Mute</span>
-        <span class="flight-keys"><kbd>P</kbd> Tuning</span><span><kbd>/</kbd> Close</span>
-      </div>
-      <div class="keys flight-keys">
-        <span>Gamepad · X primary · A secondary · B exit</span><span class="retractable">Y gear</span>
-      </div>
-      <div class="keys jump-keys">
-        <span>Gamepad · X open · B cut away · A brake · Left stick to steer</span>
-      </div>
-    </div>
-  </div>
+  <div id="msg" role="status"></div>
+  <button id="controls-toggle" aria-keyshortcuts="H" aria-haspopup="dialog" type="button"><kbd>H</kbd> Controls</button>
   <div id="camera-tools" class="panel" aria-label="Camera controls">
-    <div class="camera-label">CAMERA · V TO CYCLE</div>
+    <div class="camera-label">Camera <kbd>V</kbd></div>
     <div class="camera-row">
       <button type="button" data-camera-view="0" aria-pressed="true">Chase</button>
       <button type="button" data-camera-view="1" aria-pressed="false">Close</button>
@@ -259,8 +176,8 @@
       <button type="button" data-camera-view="5" aria-pressed="false">Telephoto</button>
     </div>
     <div class="camera-row">
-      <button type="button" id="camera-closer" title="Move camera closer (+)">+ Closer</button>
-      <button type="button" id="camera-farther" title="Move camera farther away (−)">− Farther</button>
+      <button type="button" id="camera-closer" title="Move camera closer (+)"><kbd>+</kbd> Closer</button>
+      <button type="button" id="camera-farther" title="Move camera farther away (−)"><kbd>−</kbd> Farther</button>
       <button type="button" id="camera-frame" title="Restore this view's default distance and angle">Reframe</button>
     </div>
     <div class="camera-row" aria-label="Flight displays">
@@ -268,12 +185,27 @@
       <button type="button" data-display="1" aria-pressed="false">Minimal</button>
       <button type="button" data-display="2" aria-pressed="false">Cinema</button>
     </div>
-    <button id="hangar-back" type="button" style="width:100%;margin-top:5px">Change aircraft · N</button>
+    <button id="hangar-back" type="button" style="width:100%;margin-top:5px">Change aircraft &nbsp;<kbd>N</kbd></button>
     <div class="camera-hint">Drag to orbit · Scroll to change distance</div>
   </div>
   <div id="gvign"></div>
   <div id="gvign-red"></div>
 </div>
+<dialog id="help" aria-labelledby="guide-title">
+  <header>
+    <div class="guide-id">Flight controls</div>
+    <h1 id="guide-title" autofocus tabindex="-1"></h1>
+    <div id="guide-mode"></div>
+    <div id="guide-art" aria-hidden="true"></div>
+    <button id="guide-close" type="button" aria-label="Close controls">×</button>
+  </header>
+  <div class="guide-devices" role="group" aria-label="Input device">
+    <button type="button" aria-pressed="true" data-pad="0"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 9h1m2 0h1m2 0h1m2 0h1m2 0h1M5 12h1m2 0h1m2 0h1m2 0h1m2 0h1M8 15h8"/></svg>Keyboard &amp; mouse</button>
+    <button type="button" aria-pressed="false" data-pad="1"><svg viewBox="0 0 24 24"><path d="M7 6h10q4 0 5 11c0 3-3 3-6-1H8c-3 4-6 4-6 1Q3 6 7 6Z M5 11h5m-2.5-2.5v5M15 12h.2M18 10h.2"/></svg>Gamepad</button>
+  </div>
+  <div id="guide-body"></div>
+  <footer><span id="guide-status"></span><span><kbd>H</kbd> / <kbd>Esc</kbd> Close</span></footer>
+</dialog>
 <script type="module" src="./src/hangar.js"></script>
 </body>
 </html>

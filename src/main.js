@@ -45,6 +45,7 @@ import { createFX } from './fx.js';
 import { createWreckage } from './wreckage.js';
 import { SoundFX } from './sound.js';
 import { Input } from './input.js';
+import { setupControls } from './controls.js';
 import { HUD } from './hud.js';
 import {localPoint} from './island-sites.js';
 import { BASIN,setTerrainSeed, islandInfo } from './heightcore.js';
@@ -453,9 +454,9 @@ function setDisplay(next,ground=false){
   chase.direct(ground?'ground':next===2?'auto':'off');
   ui.classList.toggle('clean',hud.clean);
   ui.classList.toggle('minimal',hud.minimal);
-  ui.classList.remove('guide');
+
   for(const button of ui.querySelectorAll('[data-display]'))button.setAttribute('aria-pressed',String(+button.dataset.display===next));
-  if(!phys.crashed&&!hidden)hud.msg(ground?'GROUND CAMERA · K TO RETURN':['SIMULATOR','MINIMAL','CINEMA · J TO RETURN'][next],1200);
+  if(!phys.crashed&&!hidden)hud.msg(ground?'Return from ground camera':['Simulator','Minimal','Exit cinema'][next],1400,ground?'K':next===2?'J':'');
 }
 input.onDisplay=()=>{hidden=false;setDisplay(jump.active?(display===2?returnDisplay:2):(display+1)%3);};
 input.onCleanView=()=>{
@@ -465,10 +466,6 @@ input.onCleanView=()=>{
 input.onGroundCamera=()=>{
   hidden=false;
   setDisplay(chase.director==='ground'?returnDisplay:2,chase.director!=='ground');
-};
-input.onHelp=()=>{
-  if(hud.clean){hidden=false;setDisplay(0);}
-  ui.classList.toggle('guide');
 };
 for(const button of ui.querySelectorAll('[data-display]')){
   button.addEventListener('click',()=>{hidden=false;setDisplay(+button.dataset.display);button.blur();});
@@ -483,7 +480,7 @@ const syncCameraButtons = () => {
     const button = document.getElementById(id); if (button) button.disabled = chase.free;
   }
   const hint = document.querySelector('#camera-tools .camera-hint');
-  if (hint) hint.textContent = chase.free ? 'Free: WASD move · Scroll changes speed' :
+  if (hint) hint.textContent = chase.free ? 'Drag to look · Scroll for speed' :
     chase.view===3?'Drag to look around · Scroll to zoom':'Drag to orbit · Scroll to zoom';
 };
 const selectCamera = (index) => {
@@ -516,11 +513,12 @@ const setPaused = (v) => {
   input.paused = v;
   document.querySelector('#paused').style.display = v ? 'block' : 'none';
 };
+setupControls({input,jump,chase,phys,setPaused,ready:()=>readyFired});
 const inFlight=()=>readyFired&&!paused&&!chase.free&&!jump.active;
 input.onJump=()=>{
   if(!inFlight())return;
   if(phys.crashed||phys.grounded)return hud.msg('JUMP AVAILABLE IN FLIGHT');
-  if(phys.attached)return hud.msg('SPACE TO RELEASE FIRST');
+  if(phys.attached)return hud.msg('Release from B-52 first',2200,'Space');
   if(isX15){phys.ignition=false;phys.assist=false;}
   jump.exit();
 };
@@ -530,16 +528,15 @@ input.onPrimary=()=>{
   if(isX15&&inFlight()){
     if(phys.primary()){
       if(phys.releaseTime===0)sound.cue('release');
-      hud.msg(phys.releaseTime===0?'RELEASE  ·  AUTO CLIMB  ·  STEER TO TAKE CONTROL':phys.ignition?'XLR-99 RESTART':'ENGINE CUTOFF',2200);
+      hud.msg(phys.releaseTime===0?'RELEASE  ·  AUTO CLIMB  ·  STEER TO TAKE CONTROL':phys.ignition?'XLR-99 RESTART':'Reignite engine',2200,phys.ignition?'':'Space');
     }
     return;
   }
   if(isHarrier&&inFlight()&&!phys.crashed){
-    if(input.brake&&!phys.grounded)return hud.msg('RELEASE SHIFT OR PAD A BEFORE TRANSITION',1600);
+    if(input.brake&&!phys.grounded)return hud.msg('Release hover assist first',1600);
     phys.toggleVector();
-    const forwardHint=phys.grounded?'ROLLING TAKEOFF · X POWER · S NOSE UP':'FORWARD · HOLD X THROUGH TRANSITION';
-    hud.msg(phys.vectorMode==='flight'?forwardHint:'VECTOR DOWN · HOLD SHIFT TO HOVER',2600);
-    return;
+    if(phys.vectorMode==='flight')hud.msg(phys.grounded?'Hold for rolling takeoff':'Hold through transition',2600,'X');
+    else hud.msg('Hold to hover',2600,'Shift');
   }
   if(inFlight()&&!phys.grounded&&!phys.crashed)drops?.tap();
 };
@@ -550,7 +547,7 @@ if(isX15)input.onWarp=()=>{
   hud.msg('SIM TIME ×'+phys.warp,1300);
 };
 input.onFollowDrop=()=>{
-  if(drops&&inFlight())hud.msg(drops.toggle()?'DROP CAMERA ON · SPACE TO DROP':'DROP CAMERA OFF',1500);
+  if(drops&&inFlight())hud.msg(drops.toggle()?'Drop camera on':'Drop camera off',1500);
 };
 input.onPause = () => { setPaused(!paused); pausedByPanel = false; };
 // Returning to a backgrounded tab must not reveal an unattended crash.
@@ -567,15 +564,14 @@ input.onTweak = () => {
   // watch it fly with the new numbers.
   if (open && !paused) { setPaused(true); pausedByPanel = true; }
   else if (!open && pausedByPanel) { setPaused(false); pausedByPanel = false; }
-  hud.msg(open ? 'TUNING PANEL — PAUSED · ESC TO FLY' : 'TUNING PANEL CLOSED', 1400);
+  hud.msg(open ? 'Tuning panel open' : 'TUNING PANEL CLOSED', 1400);
 };
 input.onFreeCam = () => {
   input.clearActions();
   const on = chase.toggleFree(phys);
   input.freeCam = on;
   syncCameraButtons();
-  hud.msg(on ? 'FREE CAM — WASD MOVE · Q/E DOWN/UP · SHIFT FAST · Z SLOW · WHEEL SPEED · B EXIT'
-             : 'FREE CAM OFF', on ? 4200 : 1200);
+  hud.msg(on?'Exit free camera':'Free camera off',2000,on?'B':'');
 };
 function runwayStart(approach) {
   world.forest.resetDamage();
@@ -633,11 +629,15 @@ function runwayStart(approach) {
   chase.snap(phys);
   trails.reset();
   const name = (r.name+' · '+r.kind+' · '+r.length+' M').toUpperCase();
-  if(isX15)return hud.msg(name+' · GLIDE FINAL · S TO FLARE · SHIFT TO BRAKE',3300);
-  if(isHarrier)return hud.msg(name+(approach?' · HOLD SHIFT + Z TO LAND':' · HOLD X FOR VERTICAL TAKEOFF'),3500);
-  if(isHeli)return hud.msg(name+(approach?' · Z LOWER COLLECTIVE · SPACE HOVER':' · HOLD X TO LIFT OFF'),3800);
-  hud.msg(name + (isFlyer ? (approach ? ' · 1.1 KM FINAL · SKIDS' : ' · FULL POWER · GENTLY PULL AT 43 KM/H')
-    : approach ? ' · 1.1 KM FINAL · GEAR DOWN' : isB52 ? ' · HOLD X · PULL S AT 185 KM/H' : isHeavy ? ' · HOLD X · PULL S AT 120 KM/H' : isU2 ? ' · FULL POWER · GENTLY PULL AT 145 KM/H' : ' — FULL THROTTLE, S TO ROTATE'), 3800);
+  if(approach){
+    if(isHarrier)return hud.msg(name+' · Hold to descend',3500,'Shift + Z');
+    if(isHeli)return hud.msg(name+' · Lower collective',3500,'Z');
+    if(isX15)return hud.msg(name+' · Flare',3500,input.invertY?'W':'S');
+    return hud.msg(name+' · Final approach',3500);
+  }
+  if(isHarrier||isHeli)return hud.msg(name+' · Hold to lift off',3500,'X');
+  const speed=isB52?185:isHeavy?120:isU2?145:isFlyer?43:0;
+  hud.msg(name+' · Hold for takeoff power'+(speed?' · Rotate at '+speed+' km/h':''),3800,'X');
 }
 input.onRunwaySpawn = () => runwayStart(isX15);
 input.onApproach = () => {if(isX15)runwayCycle=-1;runwayStart(true);};
@@ -707,9 +707,15 @@ const prepStatus = (t) => { const el = document.getElementById('prep-status'); i
 const markReady = () => {
   if (readyFired) return; readyFired = true;
   input.clearActions();
-  // Only the camera controls fade. Keep the primary flight keys in Simulator.
-  setTimeout(()=>ui.classList.add('quiet'),8800);
-  if(!hud.clean&&fieldStart<0)hud.msg(isB52?'B-52 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA':isX15?'X-15  ·  SPACE TO RELEASE  ·  L FOR FINAL':isHarrier?'X LIFT OFF  ·  SPACE TRANSITION  ·  SHIFT HOVER':isHeli?'XE285  ·  X/Z COLLECTIVE  ·  HOLD SPACE TO HOVER':isU2?'U-2S  ·  R RESET  ·  T RUNWAY  ·  L FINAL':isHeavy?'B-17 · SPACE DROP / HOLD FOR SALVO · O DROP CAMERA · SHIFT BRAKE':pulses?'A-10 · HOLD SPACE TO FIRE · SHIFT BRAKE':isFlyer?'WRIGHT FLYER · 1903 · FIXED SKIDS':portStart?'WESTHAVEN · J TO CHANGE VIEW':damStart?'HIGHWATER · J TO CHANGE VIEW':'G GEAR · T RUNWAY · L LANDING PRACTICE', 2800);
+  if(!hud.clean&&fieldStart<0){
+    if(isX15)hud.msg('Release from B-52',3200,'Space');
+    else if(phys.grounded)hud.msg('Hold to lift off',3200,'X');
+    else if(isHarrier)hud.msg(phys.vectorMode==='hover'?'Switch to forward flight':'Switch to hover',3000,'Space');
+    else if(isHeli)hud.msg('Hold to hover',3000,'Space');
+    else if(drops)hud.msg('Drop bombs · Hold for salvo',3000,'Space');
+    else if(pulses)hud.msg('Hold to fire',3000,'Space');
+    else hud.msg('Next runway',2800,'T');
+  }
   const el = document.getElementById('prep');
   if (!el) return;
   el.classList.add('gone');
@@ -1205,7 +1211,7 @@ renderer.setAnimationLoop(() => {
     // no screen flash: a full-screen white wash is the one thing that reads as a rendering
     // fault rather than an impact, and it hides the crash you actually want to watch
     const reason = typeof phys.crashed === 'string' ? phys.crashed.toUpperCase() : '';
-    hud.msg(reason ? `CRASHED — ${reason} · R TO RESTART` : 'CRASHED · R TO RESTART', 8000);
+    hud.msg(reason ? `Restart · ${reason}` : 'Restart', 8000,'R');
   } else if (phys.crashed) {
     wreckStep(dt);
     wreckImpact();

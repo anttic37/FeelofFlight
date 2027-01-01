@@ -62,12 +62,7 @@ export class Input {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isControl(e.target)) return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
-      if(e.key==='/'||e.key==='?'||(!e.key&&e.code==='Slash')){
-        // On some layouts slash needs Shift. Release the secondary action.
-        e.preventDefault();
-        if(e.shiftKey){this.keys.delete('ShiftLeft');this.keys.delete('ShiftRight');}
-        this.onHelp?.();return;
-      }
+      if(e.code==='KeyH'){e.preventDefault();this.onHelp?.();return;}
       if(e.code==='Space'||e.code==='KeyY'){
         if(this.paused||this.freeCam||!this._focused)return;
         if(e.code==='KeyY'){
@@ -80,7 +75,7 @@ export class Input {
       }
       this.keys.add(e.code);
       if(this.jumping){
-        if(!['KeyR','KeyT','KeyL','KeyM','KeyV','KeyC','KeyK','KeyJ','KeyH','Escape','Pause'].includes(e.code))return;
+        if(!['KeyR','KeyT','KeyL','KeyM','KeyV','KeyC','KeyK','KeyJ','F2','Escape','Pause'].includes(e.code))return;
       }
       if(e.code==='KeyU')this.onWarp?.();
       if(e.code==='KeyO')this.onFollowDrop?.();
@@ -95,7 +90,7 @@ export class Input {
       if (e.code === 'KeyL') this.onApproach?.();
       if(e.code==='KeyJ')this.onDisplay?.();
       if(e.code==='KeyK')this.onGroundCamera?.();
-      if (e.code === 'KeyH') this.onCleanView?.();
+      if (e.code === 'F2') {e.preventDefault();this.onCleanView?.();}
       if (e.code === 'KeyB' && this.onFreeCam) this.onFreeCam();
       if (e.code === 'KeyP' && this.onTweak) this.onTweak();
       if ((e.code === 'Escape' || e.code === 'Pause') && this.onPause) this.onPause();

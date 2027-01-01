@@ -327,8 +327,14 @@ export class HUD {
     g.fillText(ws > 0.05 ? ws.toFixed(1) + ' m/s' : 'CALM', 32, MAP_S - 15);
   }
 
-  msg(text, ms = 2200) {
-    this.msgEl.textContent = text;
+  msg(text, ms = 2200, key = '') {
+    this.msgEl.replaceChildren();
+    if(key){
+      const cap=document.createElement('kbd');
+      cap.textContent=key;
+      this.msgEl.append(cap);
+    }
+    this.msgEl.append(text);
     this.msgEl.style.opacity = 1;
     clearTimeout(this._msgTimer);
     this._msgTimer = setTimeout(() => { this.msgEl.style.opacity = 0; }, ms);

@@ -35,14 +35,15 @@ opening a browser. `fly.bat -PreferredPort 18080` changes the preferred port.
 | `Y` then `Space` | Leave the aircraft, then press Space again to deploy. Under canopy use `A` / `D` to turn, `W` to dive and `S` or `Shift` to brake. |
 | `O` | B-17 / B-52 drop camera. Follows the impact sequence while you hold Space. |
 | `,` / `.` | Harrier nozzles forward / down |
-| `?` or `/` | Show controls for the current mode |
+| `H` | Open or close controls for the current mode. Flight pauses while the guide is open. Esc also closes it. |
 | `T` | spawn parked on a runway — press again to cycle the island's available strips |
 | `L` / `N` | landing practice / return to hangar |
 | `R` | reset to air spawn |
 | `M` | mute |
 | `V` | cycle camera views |
-| `K` / `H` / `J` | ground camera / clean view / change display mode |
+| `K` / `F2` / `J` | ground camera / clean view / change display mode |
 | `C` | cycle chase-camera response |
+| Mouse movement | Show camera buttons in Simulator mode |
 | Mouse drag / wheel or `+`/`-` | orbit / zoom |
 | `B` | toggle free camera; WASD moves, Q/E lowers/raises, Shift speeds up |
 | `P` | tuning panel (pauses flight) |
