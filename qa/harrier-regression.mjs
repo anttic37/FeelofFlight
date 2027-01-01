@@ -97,6 +97,32 @@ for(const overdrive of [0,1]){
   assert.ok(!p.grounded&&!p.crashed&&p.clearance>=10,'full stick rolling departure');
   assert.ok(!p.rollingDeparture,'restore full pitch authority once clear');
 }
+// Start airborne to isolate normal flight from runway rotation and hover.
+function pitchTrial(speed,bank,pitch,overdrive){
+  p.resetTo({x:0,z:0,y:1650,yaw:0,speed,grounded:false,gearDown:false});
+  p.throttle=1;
+  p.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),bank*Math.PI/180));
+  const attitude=()=>new THREE.Euler().setFromQuaternion(p.quat,'YXZ').x*180/Math.PI;
+  let peak=0;
+  for(let i=1;i<=300;i++){
+    fly(1/60,{pitch:pitch*Math.min(1,i/36),overdrive});
+    peak=Math.max(peak,Math.abs(p.gLoad));
+  }
+  const angle=attitude(),climb=p.vel.y;
+  fly(2,{overdrive});
+  assert.ok(!p.crashed&&!p.pendingAirDamage&&peak<6.5,'ordinary pull within structural limit');
+  return {angle,climb,released:attitude()};
+}
+const pull=pitchTrial(250,0,1,.5);
+assert.ok(pull.angle>35&&pull.climb>125,'sustained climb at 900 km/h and 125% power');
+assert.ok(pull.released>pull.angle-10&&pull.released<pull.angle+5,'release should ease out of the pull');
+const turn=pitchTrial(270,30,1,.5);
+assert.ok(turn.angle>26&&turn.climb>95,'pitch authority in a fast banked turn');
+const partial=pitchTrial(250,0,.4,.5);
+assert.ok(partial.angle>9&&partial.angle<pull.angle*.65,'proportional pitch response');
+assert.ok(pitchTrial(185,0,1,0).angle>35,'climb at normal power');
+assert.ok(pitchTrial(185,0,-.5,0).angle< -12,'forward stick lowers the nose');
+assert.ok(Math.abs(pitchTrial(250,0,0,0).climb)<3,'neutral stick in level flight');
 reset(42);
 fly(.4,{vector:1});
 checkOutlets(98);

@@ -113,7 +113,9 @@ export class HarrierFlight extends FlightModel {
     if(speed>.01)force.addScaledVector(air,-.6125*sigma*speed*this.wingArea*drag);
     const side=local.x*(65+sigma*(11*Math.abs(local.x)+forward*12));
     force.addScaledVector(t.torque.set(1,0,0).applyQuaternion(this.quat),-side);
-    force.y-=v.y*(vertical*910+Math.abs(v.y)*11);
+    // In forward flight drag already follows the airspeed vector. Apply
+    // extra heave damping only while supported by the vectored jets.
+    force.y-=vertical*v.y*(910+Math.abs(v.y)*11);
     this.gLoad=(lift+up*this.thrust)/weight;
     v.addScaledVector(force,dt/this.mass);
 
@@ -126,10 +128,37 @@ export class HarrierFlight extends FlightModel {
     // Lean into steady lateral drag as the hover brake settles.
     const windTrim=clamp(-side/weight,-.06,.06)*(1-blend);
     const targetBank=this.hoverAssist?clamp(drift*.08+windTrim,-.32,.32):0;
-    const trimWeight=weight/Math.max(.63,Math.cos(bank));
-    const trim=clamp((Math.max(0,trimWeight-this.thrust*up)/Math.max(q,1)-bias)/this.clSlope,-.08,.208);
+    // In wing-borne flight the stick requests normal acceleration.
+    // Fade out vertical-speed damping as the wings take over.
     const alpha=clamp(a,-.52,.62);
-    const aeroPitch=clamp((trim-alpha)*3.9-.045*(v.y-(this.hoverAssist?(c.lift||0)*3:0))*(this.hoverAssist?1:.14),-1.2,1.2)+c.pitch*clamp(83/Math.max(1,forward),.24,.87);
+    const cosBank=Math.cos(bank);
+    const wingControl=this.hoverAssist?0:(1-vertical)*smoothstep(forward,64,100);
+    let aeroPitch=0;
+    if(wingControl<1){
+      // Preserve lift and sink-rate damping through nozzle conversion.
+      const trimWeight=weight/Math.max(.63,cosBank);
+      const trim=clamp((Math.max(0,trimWeight-this.thrust*up)/Math.max(q,1)-bias)/this.clSlope,-.08,.208);
+      const damping=this.hoverAssist?.045*(v.y-(c.lift||0)*3):.0063*v.y;
+      aeroPitch=clamp((trim-alpha)*3.9-damping,-1.2,1.2)+c.pitch*clamp(83/Math.max(1,forward),.24,.87);
+    }
+    if(wingControl>0){
+      const gravity=Math.cos(pitch)*cosBank;
+      // Compensate for bank without a singularity at knife edge.
+      const trimG=gravity/Math.max(.63,Math.abs(cosBank))**2;
+      // Convert trim and full-stick loads to angles first. Partial stick
+      // still has useful travel when airspeed limits the available lift.
+      const offset=q*bias+this.thrust*up;
+      const slope=q*this.clSlope+this.thrust*aft;
+      const neutral=clamp((weight*trimG-offset)/slope,-.2,.224);
+      const full=clamp((weight*(c.pitch>0?5.7:-3.3)-offset)/slope,-.2,.224);
+      const target=neutral+(full-neutral)*Math.abs(c.pitch);
+      // Turn the nose with the flight path while holding the requested
+      // angle of attack. Limit the target before the wing starts to stall.
+      const normal=offset+slope*target;
+      const follow=(normal/this.mass-gravity*g)/forward;
+      const command=clamp((target-alpha)*4.3+follow,-1.2,1.2);
+      aeroPitch+=wingControl*(command-aeroPitch);
+    }
     const rudder=s.rudder*s.fin;
     const roll=(s.aileronPort*s.wingPort+s.aileronStarboard*s.wingStarboard)*.5;
     // On a rolling departure a held stick used to command ~50 deg/s as
