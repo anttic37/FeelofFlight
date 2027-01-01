@@ -286,6 +286,8 @@ export function createForest(scene,renderer){
  function shadowEnd(){this.count=this.userData.detailed;}
  function detailedTrees(group){
   const layer=new THREE.Group();layer.name='Near woodland';
+  // Test opaque crowns before shading the terrain behind them.
+  layer.renderOrder=-1;
   for(const src of group.children){
    const species=src.userData.species;
    const bend=new THREE.InstancedBufferAttribute(new Float32Array(src.count*3),3).setUsage(THREE.DynamicDrawUsage);
@@ -300,14 +302,43 @@ export function createForest(scene,renderer){
   }
   scene.add(layer);return layer;
  }
- function compact(src,mesh){
+ // Only compact the visual copy. Keep the collision and damage slots
+ // stable even on camera cuts. Invisible trees may still cast into view.
+ const view=new THREE.Frustum(),clip=new THREE.Matrix4(),rootSphere=new THREE.Sphere();
+ function cull(camera,sun){
+  if(off||disposed)return;
+  view.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  sun.updateMatrixWorld();sun.target.updateMatrixWorld();
+  sun.shadow.updateMatrices(sun);
+  const lightView=sun.shadow.getFrustum();
+  for(const group of chunks.values()){
+   const {fine,leaves}=group.userData;
+   if(!fine)continue;
+   for(let i=0;i<fine.children.length;i++){
+    const mesh=fine.children[i];
+    if(!mesh.userData.inRange)continue;
+    compact(group.children[i],mesh,lightView);
+    mesh.visible=mesh.count>0;
+    if(leaves)leaves.children[i].count=mesh.userData.leaves;
+   }
+  }
+ }
+ function compact(src,mesh,lightView){
   const d=mesh.userData,{band,slot}=d,a=src.instanceMatrix.array;
   let changed=false,shadows=0,leaves=0,count=0;
   for(let i=0,k=12;i<src.count;i++,k+=16){
    const x=a[k]-focus.x,y=a[k+1]-focus.y,z=a[k+2]-focus.z;
    const horizontal=x*x+z*z,total=horizontal+y*y;
    const range=Math.max(horizontal,.84*.84*total);
-   const b=range<302*302?0:total<426*426?1:range<(FAR+46)**2?2:3;
+   let b=3;
+   if(range<(FAR+35)**2){
+    // Include fallen trunks, wind deformation and leaf cards with a
+    // conservative radius about the root, independent of rotation.
+    rootSphere.center.fromArray(a,k);
+    rootSphere.radius=src.userData.radius;
+    if(range<291*291&&lightView.intersectsSphere(rootSphere))b=0;
+    else if(view.intersectsSphere(rootSphere))b=total<415*415?1:2;
+   }
    if(b!==band[i]){band[i]=b;changed=true;}
    if(b===0)shadows++;
    if(b<2)leaves++;
@@ -348,9 +379,11 @@ export function createForest(scene,renderer){
    const far=closestSq>(FAR+46)**2;
    const fine=data.fine?.children[i];
    if(fine){
-    if(!far)compact(m,fine);
-    fine.visible=!far&&fine.count>0;
-    if(data.leaves)data.leaves.children[i].count=far?0:fine.userData.leaves;
+    fine.userData.inRange=!far;
+    if(far){
+     fine.visible=false;
+     if(data.leaves)data.leaves.children[i].count=0;
+    }
    }
    let both=false;
    if(!far){
@@ -553,10 +586,12 @@ export function createForest(scene,renderer){
    mesh.userData.species=species;
    mesh.userData.far=true;
    mesh.userData.roots=new THREE.Box3();
+   mesh.userData.radius=0;
    for(let i=0;i<trees.length;i+=7){if(trees[i+6]!==species)continue;
     position.fromArray(trees,i);mesh.userData.roots.expandByPoint(position);rotation.setFromAxisAngle(THREE.Object3D.DEFAULT_UP,trees[i+4]);
     const s=trees[i+3],t=trees[i+5];scale.set(s*(.92+t*.16),s*(.9+t*.25),s);
     mesh.setMatrixAt(n,matrix.compose(position,rotation,scale));
+    mesh.userData.radius=Math.max(mesh.userData.radius,22*Math.max(scale.x,scale.y,scale.z));
     const broken=fallen.size&&fallen.get(treeKey(position.x,position.z));
     if(broken)bindTree(broken,mesh,n);
     const maturity=Math.max(0,Math.min(1,(s-1.08)*1.8));
@@ -650,5 +685,5 @@ export function createForest(scene,renderer){
   }
   return ()=>{for(const mesh of samples){scene.remove(mesh);if(mesh.geometry.attributes.aBend)disposeTreeGeometry(mesh,true);mesh.dispose();}};
  }
- return {prime,update,stats,dispose,fell,shock,resetDamage,advanceDamage,advanceWash:sway.advance,get felled(){return fallen.size;}};
+ return {prime,update,cull,stats,dispose,fell,shock,resetDamage,advanceDamage,advanceWash:sway.advance,get felled(){return fallen.size;}};
 }

@@ -50,17 +50,33 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
   }
   function instantiate(list,frame){
     frame.updateWorldMatrix(true,false);const rotation=frame.getWorldQuaternion(new THREE.Quaternion());
-    return list.map(f=>{
-      const mesh=new THREE.Mesh(f.mesh.geometry,f.mesh.material);mesh.name=f.mesh.name;
-      mesh.position.copy(f.local).applyMatrix4(frame.matrixWorld);mesh.quaternion.copy(rotation).multiply(f.quat);
-      return {...f,mesh};
-    });
+    // Each cut belongs to one panel. Reuse its warmed mesh, including
+    // the many candidates that won't survive the per-impact size ranking.
+    // The local bind pose is independent of the last wreck's transforms.
+    const fragments=[];
+    for(const f of list){
+      const mesh=f.mesh;
+      mesh.visible=true;mesh.frustumCulled=true;mesh.layers.set(0);
+      mesh.castShadow=false;mesh.scale.setScalar(1);
+      mesh.position.copy(f.local).applyMatrix4(frame.matrixWorld);
+      mesh.quaternion.copy(rotation).multiply(f.quat);
+      fragments.push(f);
+    }
+    return fragments;
   }
   async function prepare(plane,renderer,camera){
     plane.group.updateMatrixWorld(true);
     const warm=new THREE.Group();
     const definitions=plane.breakawayParts||PART_DEFS;
-    function collect(list){for(const f of list){warm.add(f.mesh);f.mesh.frustumCulled=false;if(f.next)collect(f.next);}}
+    function collect(list){
+      for(const f of list){
+        warm.add(f.mesh);
+        f.mesh.frustumCulled=false;
+        // Unbatched panels also need their depth program on the first impact.
+        f.mesh.castShadow=f.half.lengthSq()>1.45;
+        if(f.next)collect(f.next);
+      }
+    }
     for(const def of definitions){
       const obj=def.object||plane.group.getObjectByName(def.name);if(!obj||prepared.has(obj))continue;
       const wingPanel=/wing|stabilizer/i.test(def.name||obj.name);
@@ -293,8 +309,9 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
       if(core){
         // A short broken section has torn faces; use the normal rounded-box
         // collider rather than the full fuselage's lengthwise capsule.
+        const name=core.mesh.name;
         core.mesh.name='Cockpit wreck core';core.mesh.castShadow=true;
-        plane.group.attach(core.mesh);plane.collisionParts.push(core.mesh);plane.wreckCore=core.mesh;retainedCores.push({mesh:core.mesh,plane});
+        plane.group.attach(core.mesh);plane.collisionParts.push(core.mesh);plane.wreckCore=core.mesh;retainedCores.push({mesh:core.mesh,plane,name});
       }
       const tips=[plane.tipL,plane.tipR].filter(marker=>marker&&within(marker,obj));
       for(const marker of tips)tipOriginals.push({marker,parent:marker.parent,position:marker.position.clone(),quaternion:marker.quaternion.clone(),scale:marker.scale.clone()});
@@ -589,7 +606,7 @@ export function createWreckage(scene, surfaceAt, heightAt, collisionWorld=null, 
     if(parts.length)keys.fill(NaN);
     sleeping=false;
     for(const p of parts){scene.remove(p.pivot);dispose(p.pivot.geometry);}
-    for(const {mesh,plane:owner} of retainedCores){mesh.removeFromParent();dispose(mesh.geometry);const i=owner.collisionParts.indexOf(mesh);if(i>=0)owner.collisionParts.splice(i,1);delete owner.wreckCore;}
+    for(const {mesh,plane:owner,name} of retainedCores){mesh.name=name;mesh.removeFromParent();dispose(mesh.geometry);const i=owner.collisionParts.indexOf(mesh);if(i>=0)owner.collisionParts.splice(i,1);delete owner.wreckCore;}
     retainedCores.length=0;damage.clear();
     for(const {obj,parent,position,quaternion,scale} of originals){parent.add(obj);obj.position.copy(position);obj.quaternion.copy(quaternion);obj.scale.copy(scale);}
     for(const {marker,parent,position,quaternion,scale} of tipOriginals){parent.add(marker);marker.position.copy(position);marker.quaternion.copy(quaternion);marker.scale.copy(scale);delete marker.crashBody;}

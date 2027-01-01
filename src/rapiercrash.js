@@ -3,22 +3,9 @@ import { measureParts } from './airframe.js';
 import * as THREE from 'three';
 import { crashContact } from './crash-contact.js';
 
-// A SPIKE: hand the crash to Rapier instead of our own wreck integrator, behind ?physics=rapier.
-// The flight model is untouched — this only takes over once the airframe is already broken,
-// which is the one place a real solver buys something we cannot easily hand-roll: an actual
-// SHAPE hitting actual ground, so a wingtip digs in and levers the thing over because the wing
-// is there, not because a lever term was written to make it happen.
-//
-// It is loaded from a CDN as prebuilt WASM, so the no-build-step rule survives: rapier3d-compat
-// inlines its own binary, so there is no second fetch and no bundler. Measured 665 ms from
-// import to ready, and none of it is paid unless a crash happens with the flag on.
-//
-// TRIMESH, NOT HEIGHTFIELD, and that is a deliberate retreat. Rapier has a heightfield collider
-// and it would be the natural fit, but its index-to-axis convention did not match what I
-// assumed — a two-cell test field with heights varying along one index rested probes at -8.7
-// and 14 where the mapping I had predicted 2.5 and 8.5. Rather than reverse-engineer a
-// convention I would then be relying on, the ground goes in as a triangle mesh built from our
-// own heightAt samples, where every vertex position is ours and there is nothing to get wrong.
+// Once the airframe breaks, Rapier takes over from the flight model.
+// Heightfield columns advance along X, rows along Z. Its cell diagonal
+// joins (x+1,z) to (x,z+1), matching the original terrain triangles.
 const CDN = 'https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js';
 
 // Fine, moving collision ground. The old 22.7m cells cut through hills,
@@ -85,28 +72,23 @@ let loading = null;
 
 // THE FIRST CRASH OF A SESSION COST 680 ms, every session, and no later one cost more than 17.
 // Loading the module and calling init() is not enough: the collision pipeline itself — the
-// trimesh/round-cuboid narrow phase, the island solver — only compiles the first time it is
+// heightfield narrow phase, the island solver — only compiles the first time it is
 // actually run, and that landed on the frame of the player's first impact. So a throwaway world
 // of the same SHAPES is built and stepped here, at load, where a few hundred milliseconds cost
 // nothing because it is off the critical path and the aeroplane is still on the runway.
-// Deliberately the same shape types the real crash uses (trimesh ground, round cuboid body):
+// Deliberately the same shape types the real crash uses (heightfield, capsule and round cuboid):
 // warming a sphere-on-plane would compile none of the code that actually runs.
 function warmUp(R) {
   const w = new R.World({ x: 0, y: -9.81, z: 0 });
-  const n = 3, verts = new Float32Array(n * n * 3);
-  for (let i = 0, o = 0; i < n; i++) for (let j = 0; j < n; j++, o += 3) {
-    verts[o] = i * 10 - 10; verts[o + 1] = 0; verts[o + 2] = j * 10 - 10;
-  }
-  const idx = new Uint32Array((n - 1) * (n - 1) * 6);
-  for (let i = 0, k = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) {
-    const a = i * n + j, b = a + n;
-    idx[k++] = a; idx[k++] = b; idx[k++] = a + 1; idx[k++] = a + 1; idx[k++] = b; idx[k++] = b + 1;
-  }
   const g = w.createRigidBody(R.RigidBodyDesc.fixed());
-  w.createCollider(R.ColliderDesc.trimesh(verts, idx).setFriction(0.6), g);
+  w.createCollider(R.ColliderDesc.heightfield(2,2,new Float32Array(9),{x:20,y:1,z:20}).setFriction(0.6),g);
   const b = w.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0, 3, 0)
     .setLinvel(6, -8, 4).setCcdEnabled(true));
   w.createCollider(R.ColliderDesc.roundCuboid(0.6, 0.6, 3, 0.07).setDensity(29), b);
+  const hull = w.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(-4, 1, -1)
+    .setLinvel(3, -6, 0).setCcdEnabled(true));
+  w.createCollider(R.ColliderDesc.capsule(2, .65)
+    .setRotation({x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2}).setDensity(29), hull);
   // Long enough for it to land, tumble AND fall asleep, because sleeping is its own uncompiled
   // path: with a 45-step warm-up the first crash dropped from 680 ms to 11.5 ms and the cost
   // reappeared, whole, on the second one — the first crash that happened to come to rest
@@ -141,17 +123,6 @@ export function createRapierCrash(plane) {
   }
   const needsGround=phys=>!ground||Math.max(Math.abs(phys.pos.x-groundX),
     Math.abs(phys.pos.z-groundZ))>gridStep*groundCells*.42;
-  const indices=new Map();
-  function gridIndices(cells){
-    if(indices.has(cells))return indices.get(cells);
-    const n=cells+1,idx=new Uint32Array(cells*cells*6);
-    for(let i=0,k=0;i<cells;i++)for(let j=0;j<cells;j++){
-      const a=i*n+j,b=a+n;
-      idx[k++]=a;idx[k++]=a+1;idx[k++]=b;
-      idx[k++]=a+1;idx[k++]=b+1;idx[k++]=b;
-    }
-    indices.set(cells,idx);return idx;
-  }
   const spin = new THREE.Vector3(), inverse = new THREE.Quaternion();
   const contactLever=new THREE.Vector3(),contactVelocity=new THREE.Vector3(),contactSpin=new THREE.Vector3();
   const cross=new THREE.Vector3(),inertial=new THREE.Vector3(),contactImpulse=new THREE.Vector3(),frictionDir=new THREE.Vector3();
@@ -215,18 +186,13 @@ export function createRapierCrash(plane) {
     const cx = buffered?.x ?? Math.round(phys.pos.x / cell) * cell, cz = buffered?.z ?? Math.round(phys.pos.z / cell) * cell;
     groundX = cx; groundZ = cz;
     const n = groundCells + 1;
-    const verts = buffered?.verts || new Float32Array(n * n * 3);
-    if(!buffered)for (let i = 0, o = 0; i < n; i++) {
-      const x = cx + (i-groundCells/2)*cell;
-      for (let j = 0; j < n; j++, o += 3) {
-        const z = cz + (j-groundCells/2)*cell;
-        verts[o] = x; verts[o + 1] = gridHeight(x,z); verts[o + 2] = z;
-      }
-    }
-    const idx=gridIndices(groundCells);
-    ground = world.createRigidBody(R.RigidBodyDesc.fixed());
+    const samples = buffered?.heights || new Float32Array(n*n);
+    if(!buffered)for(let i=0;i<n;i++)for(let j=0;j<n;j++)
+      samples[i*n+j]=gridHeight(cx+(i-groundCells/2)*cell,cz+(j-groundCells/2)*cell);
+    const span=groundCells*cell;
+    ground = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(cx,0,cz));
     world.createCollider(
-      R.ColliderDesc.trimesh(verts, idx).setFriction(phys.surfaceAt(cx,cz).type === 'runway' ? .32 : tune.groundFriction).setRestitution(tune.restitution),
+      R.ColliderDesc.heightfield(groundCells,groundCells,samples,{x:span,y:1,z:span}).setFriction(phys.surfaceAt(cx,cz).type === 'runway' ? .32 : tune.groundFriction).setRestitution(tune.restitution),
       ground,
     );
 
@@ -242,14 +208,14 @@ export function createRapierCrash(plane) {
     const speed=phys.vel.length(),lead=Math.min(.35,45/Math.max(1,speed));
     const aheadX=phys.pos.x+phys.vel.x*lead,aheadZ=phys.pos.z+phys.vel.z*lead;
     if(!groundJob&&(!ground||groundCells<CELLS||needsGround(phys)||Math.max(Math.abs(aheadX-groundX),Math.abs(aheadZ-groundZ))>SPAN*.28)){
-      groundJob={x:Math.round(aheadX/cell)*cell,z:Math.round(aheadZ/cell)*cell,index:0,verts:new Float32Array(n*n*3)};
+      groundJob={x:Math.round(aheadX/cell)*cell,z:Math.round(aheadZ/cell)*cell,index:0,heights:new Float32Array(n*n)};
     }
     if(!groundJob)return;
     const budget=Math.max(128,Math.min(512,Math.ceil(speed*2)));
     const job=groundJob,end=Math.min(n*n,job.index+budget);
     for(;job.index<end;job.index++){
-      const i=Math.floor(job.index/n),j=job.index%n,x=job.x-SPAN/2+i*cell,z=job.z-SPAN/2+j*cell,o=job.index*3;
-      job.verts[o]=x;job.verts[o+1]=gridHeight(x,z);job.verts[o+2]=z;
+      const i=Math.floor(job.index/n),j=job.index%n,x=job.x-SPAN/2+i*cell,z=job.z-SPAN/2+j*cell;
+      job.heights[job.index]=gridHeight(x,z);
     }
     if(job.index===n*n){updateGround(phys,job);groundJob=null;}
   };

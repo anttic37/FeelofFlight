@@ -1012,8 +1012,9 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
   // emissive things, and a lit vortex core in front of a cloud adds light to it
   // rather than being attenuated by it. Keeping the pass INSIDE the composer rather
   // than after it means they still go through bloom, which is where their glow is.
+  let overlayPass;
   if (overlayScene) {
-    const overlayPass = new RenderPass(overlayScene, camera);
+    overlayPass = new RenderPass(overlayScene, camera);
     overlayPass.clear = false;       // composite onto the cloud result, do not wipe it
     // Trails don't write scene depth. Copying this post-effect buffer's depth
     // would replace the valid scene snapshot with its cleared MSAA depth.
@@ -1187,6 +1188,9 @@ export async function createVolumetricClouds({ renderer, scene, camera, sunDir, 
       const veil=localAir.enabled?clouds.atmosphereOverlay?.map:null;
       rays.update(sunDir,camera,veil);
       photo.update(camera,sunDir,stableDepth,veil);
+      // Avoid resolving a full HDR multisample buffer again when both
+      // trail ribbons are hidden (including most of a crash).
+      if(overlayPass)overlayPass.enabled=overlayScene.children.some(o=>o.visible);
       composer.render(dt);
     },
     setSize: (w, h) => { lastFov = 0; composer.setSize(w, h); },

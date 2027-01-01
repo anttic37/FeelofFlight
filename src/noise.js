@@ -5,13 +5,22 @@ function hash(ix, iz) {
   return s - Math.floor(s);
 }
 
+// Adjacent terrain probes hit the same lattice cells at most octaves.
+// Cache the four exact doubles, never the interpolated terrain height.
+// Check both coordinates on a hit so collisions cannot change the island.
+const cells = new Float64Array(2048 * 6).fill(NaN);
 export function noise2(x, z) {
   const ix = Math.floor(x), iz = Math.floor(z);
   const fx = x - ix, fz = z - iz;
   const ux = fx * fx * (3 - 2 * fx);
   const uz = fz * fz * (3 - 2 * fz);
-  const a = hash(ix, iz), b = hash(ix + 1, iz);
-  const c = hash(ix, iz + 1), d = hash(ix + 1, iz + 1);
+  const k = ((Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663)) & 2047) * 6;
+  if (cells[k] !== ix || cells[k+1] !== iz) {
+    cells[k] = ix; cells[k+1] = iz;
+    cells[k+2] = hash(ix, iz); cells[k+3] = hash(ix + 1, iz);
+    cells[k+4] = hash(ix, iz + 1); cells[k+5] = hash(ix + 1, iz + 1);
+  }
+  const a = cells[k+2], b = cells[k+3], c = cells[k+4], d = cells[k+5];
   return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz; // [0,1]
 }
 

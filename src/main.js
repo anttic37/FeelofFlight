@@ -776,6 +776,7 @@ const draw = () => {
   capture.shot=100*(jump.active?1:0)+view+10*(chase.director==='off'?0:chase.director==='auto'?1:2)
     +(chase.free?30:0)+(phys.crashed?60:0);
   if(isHarrier||isX15)capture.heat=!jump.active&&!inside&&!phys.crashed&&capture.moving?plane.projectHeat?.(camera,phys):null;
+  world.forest.cull(camera,world.sun);
   setCloudShadowView(camera);
   if (volClouds) {
     syncNear(overlay,volClouds.sceneDepth);

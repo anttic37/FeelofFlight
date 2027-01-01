@@ -73,7 +73,7 @@ export function createOwnedTerrain(scene, renderer) {
     warm(g);
     scene.add(mesh);
     cache.set(tile.key, { tile, mesh, fineHeights, parentHeights: data.parentHeights, alpha: 1,
-      weights: '', mask: -1, lastUsed: frame });
+      weights: [1,1,1,1], lastAlpha: 1, mask: -1, lastUsed: frame });
     ready.add(tile.key); pending.delete(tile.key); built++;
   }
   const roots = ROOT_TILES;
@@ -148,22 +148,37 @@ export function createOwnedTerrain(scene, renderer) {
     }
     for (const tile of leaves) {
       const r = cache.get(tile.key), around = adjacency.get(tile.key);
-      let mask = 0;
-      const edgeAlpha = around.map((ns, edge) => {
-        if (ns.some(n => n.depth < tile.depth)) mask |= 1 << edge;
-        return ns.reduce((a, n) => n.depth === tile.depth ? Math.min(a, cache.get(n.key).alpha) : a, r.alpha);
-      });
-      if (mask !== r.mask) { setStitchMask(r.mesh.geometry, mask); r.mask = mask; }
-      const weights = [r.alpha, ...edgeAlpha].join(':');
-      if (weights !== r.weights) {
-        const p = r.mesh.geometry.attributes.position.array, n = GRID_RES + 1;
-        for (let z = 0, i = 0; z <= GRID_RES; z++) for (let x = 0; x <= GRID_RES; x++, i++) {
-          let a = r.alpha;
-          if (z === 0) a = Math.min(a, edgeAlpha[0]); if (x === GRID_RES) a = Math.min(a, edgeAlpha[1]);
-          if (z === GRID_RES) a = Math.min(a, edgeAlpha[2]); if (x === 0) a = Math.min(a, edgeAlpha[3]);
-          p[i * 3 + 1] = r.parentHeights[i] + (r.fineHeights[i] - r.parentHeights[i]) * a;
+      let mask=0, changed=false;
+      const edges=r.weights;
+      for(let edge=0;edge<4;edge++){
+        let weight=r.alpha;
+        for(const n of around[edge]){
+          if(n.depth<tile.depth)mask|=1<<edge;
+          if(n.depth===tile.depth)weight=Math.min(weight,cache.get(n.key).alpha);
         }
-        r.mesh.geometry.attributes.position.needsUpdate = true; r.weights = weights;
+        if(edges[edge]!==weight){edges[edge]=weight;changed=true;}
+      }
+      if(mask!==r.mask){setStitchMask(r.mesh.geometry,mask);r.mask=mask;}
+      if(changed||r.alpha!==r.lastAlpha){
+        const p=r.mesh.geometry.attributes.position.array,n=GRID_RES+1;
+        const parent=r.parentHeights,fine=r.fineHeights;
+        // A neighbour's morph only affects the seam. Leave the other
+        // 9,025 heights alone unless this tile itself is morphing.
+        if(r.alpha!==r.lastAlpha){
+          for(let i=0;i<fine.length;i++)p[3*i+1]=parent[i]+(fine[i]-parent[i])*r.alpha;
+          r.lastAlpha=r.alpha;
+        }
+        for(let i=0;i<n;i++){
+          const side=i===0?edges[3]:i===GRID_RES?edges[1]:1;
+          const south=n*GRID_RES+i;
+          p[3*i+1]=parent[i]+(fine[i]-parent[i])*Math.min(side,edges[0]);
+          p[3*south+1]=parent[south]+(fine[south]-parent[south])*Math.min(side,edges[2]);
+          if(i===0||i===GRID_RES)continue;
+          const west=n*i,east=west+GRID_RES;
+          p[3*west+1]=parent[west]+(fine[west]-parent[west])*edges[3];
+          p[3*east+1]=parent[east]+(fine[east]-parent[east])*edges[1];
+        }
+        r.mesh.geometry.attributes.position.needsUpdate=true;
       }
       r.mesh.visible = true; r.lastUsed = frame;
     }
