@@ -124,6 +124,51 @@ assert.ok(partial.angle>9&&partial.angle<pull.angle*.65,'proportional pitch resp
 assert.ok(pitchTrial(185,0,1,0).angle>35,'climb at normal power');
 assert.ok(pitchTrial(185,0,-.5,0).angle< -12,'forward stick lowers the nose');
 assert.ok(Math.abs(pitchTrial(250,0,0,0).climb)<3,'neutral stick in level flight');
+// Measure continuous rotation using the nose vector. Euler pitch folds
+// back at vertical, so checking peak pitch alone can miss a frozen loop.
+function manoeuvre(speed,throttle,side=0){
+  p.resetTo({x:0,z:0,y:1700,yaw:0,speed,grounded:false,gearDown:false});
+  p.throttle=throttle;
+  const nose=new THREE.Vector3(),e=new THREE.Euler();
+  const goal=side?Math.PI:2*Math.PI;
+  let previous=0,angle=0;
+  for(let i=0;i<60*(side?18:40)&&angle<goal;i++){
+    const bank=e.setFromQuaternion(p.quat,'YXZ').z;
+    const roll=side?THREE.MathUtils.clamp((bank-1.29*side+p.angVel.z*.28)/.42,-1,1):0;
+    const pitch=side?.60*Math.min(1,.17+Math.abs(bank)/1.29):Math.min(1,i/21);
+    fly(1/60,{pitch,roll,throttle});
+    assert.ok(!p.crashed&&!p.pendingAirDamage&&p.nozzle===0,'intact in conventional flight');
+    nose.set(0,0,-1).applyQuaternion(p.quat);
+    const current=Math.atan2(side?-side*nose.x:nose.y,-nose.z);
+    const delta=current-previous;
+    angle+=Math.atan2(Math.sin(delta),Math.cos(delta));
+    previous=current;
+  }
+  assert.ok(angle>=goal,side?'complete a tight half turn':'complete a loop through vertical');
+  assert.ok(p.airspeed>90&&p.pos.y>1000,'finish with speed and height to recover');
+}
+manoeuvre(150,.75);
+manoeuvre(105,.59);
+for(const side of [-1,1])manoeuvre(150,.75,side);
+
+// A pure tailslide has zero forward dynamic pressure. Allow the pilot
+// to reverse the pull, or let gravity and tail flow bring the nose down.
+for(const pitch of [1,-1,0]){
+  p.resetTo({x:0,z:0,y:1700,yaw:0,speed:105,grounded:false,gearDown:false});
+  p.quat.setFromAxisAngle(new THREE.Vector3(1,0,0),Math.PI/2);
+  p.vel.set(0,-40,0);
+  p.throttle=.59;
+  fly(.5,{pitch,roll:pitch*.3,yaw:pitch*.3,throttle:.59});
+  assert.ok(p.stalled,'warn during reverse flow');
+  if(pitch){
+    assert.ok(pitch*p.angVel.x>.2&&pitch*p.angVel.z<-.1&&pitch*p.angVel.y<-.025,'all axes respond in a tailslide');
+    fly(.9,{pitch:-pitch,throttle:.59});
+    assert.ok(-pitch*p.angVel.x>.1,'reverse pitch without waiting for forward airspeed');
+  }else{
+    fly(8,{throttle:.59});
+    assert.ok(new THREE.Vector3(0,0,-1).applyQuaternion(p.quat).y<-.6,'recover from a neutral tailslide');
+  }
+}
 // Full back stick must not keep the nozzles at the intermediate stop.
 reset(100);
 fly(3,{brake:true});
