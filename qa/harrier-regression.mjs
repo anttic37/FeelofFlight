@@ -124,22 +124,23 @@ assert.ok(partial.angle>9&&partial.angle<pull.angle*.65,'proportional pitch resp
 assert.ok(pitchTrial(185,0,1,0).angle>35,'climb at normal power');
 assert.ok(pitchTrial(185,0,-.5,0).angle< -12,'forward stick lowers the nose');
 assert.ok(Math.abs(pitchTrial(250,0,0,0).climb)<3,'neutral stick in level flight');
-// Measure continuous rotation using the nose vector. Euler pitch folds
-// back at vertical, so checking peak pitch alone can miss a frozen loop.
-function manoeuvre(speed,throttle,side=0){
+// Follow the velocity, not just the nose. A tailslide can rotate the
+// airframe a full 360 degrees without the trajectory passing over the top.
+function manoeuvre(speed,throttle,side=0,stick=1){
   p.resetTo({x:0,z:0,y:1700,yaw:0,speed,grounded:false,gearDown:false});
   p.throttle=throttle;
-  const nose=new THREE.Vector3(),e=new THREE.Euler();
+  const e=new THREE.Euler();
   const goal=side?Math.PI:2*Math.PI;
   let previous=0,angle=0;
-  for(let i=0;i<60*(side?18:40)&&angle<goal;i++){
+  const limit=side?16:stick<1?28:18;
+  for(let i=0;i<60*limit&&angle<goal;i++){
     const bank=e.setFromQuaternion(p.quat,'YXZ').z;
     const roll=side?THREE.MathUtils.clamp((bank-1.29*side+p.angVel.z*.28)/.42,-1,1):0;
-    const pitch=side?.60*Math.min(1,.17+Math.abs(bank)/1.29):Math.min(1,i/21);
+    const pitch=side?.60*Math.min(1,.17+Math.abs(bank)/1.29):stick*Math.min(1,i/21);
     fly(1/60,{pitch,roll,throttle});
     assert.ok(!p.crashed&&!p.pendingAirDamage&&p.nozzle===0,'intact in conventional flight');
-    nose.set(0,0,-1).applyQuaternion(p.quat);
-    const current=Math.atan2(side?-side*nose.x:nose.y,-nose.z);
+    assert.ok(p.airspeed>48&&!p.stalled,'preserve airflow through the apex');
+    const current=Math.atan2(side?-side*p.vel.x:p.vel.y,-p.vel.z);
     const delta=current-previous;
     angle+=Math.atan2(Math.sin(delta),Math.cos(delta));
     previous=current;
@@ -149,6 +150,8 @@ function manoeuvre(speed,throttle,side=0){
 }
 manoeuvre(150,.75);
 manoeuvre(105,.59);
+manoeuvre(150,.75,0,.62);
+manoeuvre(175,1,0,.62);
 for(const side of [-1,1])manoeuvre(150,.75,side);
 
 // A pure tailslide has zero forward dynamic pressure. Allow the pilot

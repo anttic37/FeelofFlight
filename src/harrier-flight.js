@@ -4,6 +4,10 @@ import {speedLoad} from './overspeed.js';
 
 const {clamp,damp,smoothstep}=T.MathUtils;
 const g=9.81, rad=Math.PI/180;
+// Effective lifting area, as in the other arcade jets. Fade this out
+// above manoeuvring speed where the normal-load limit takes over.
+const liftScale=v=>1+1.5*smoothstep(v,22,51)*(1-smoothstep(v,95,184));
+const wingSlope=(base,v,vertical)=>base+(1-vertical)*smoothstep(v,40,80)*(1-smoothstep(v,115,220))*1.28;
 const approach=(a,b,step)=>a+clamp(b-a,-step,step);
 
 // Light AV-8B loadout. Controls request rates in flight and limited attitudes
@@ -34,6 +38,10 @@ export class HarrierFlight extends FlightModel {
     this.resetVector(vertical);
     this.throttle=this.grounded?0:vertical?this.hoverPower:.56;
   }
+  cruisePitch(speed,y=this.pos.y){
+    const q=.6125*densityRatio(y)*speed*speed*this.wingArea*liftScale(speed);
+    return (this.mass*g/q-this.clBias)/wingSlope(this.clSlope,speed,0);
+  }
   get clearance(){
     return Math.max(0,this.altitude-this.groundHeight());
   }
@@ -49,7 +57,6 @@ export class HarrierFlight extends FlightModel {
     const air=t.va.copy(v).sub(this.wind),speed=air.length();
     const local=t.v.copy(air).applyQuaternion(t.q.copy(this.quat).invert());
     const forward=Math.max(0,-local.z);
-    const q=.6125*sigma*forward*forward*this.wingArea;
     const pitch=t.e.setFromQuaternion(this.quat,'YXZ').x,bank=t.e.z,yaw=t.e.y;
     const sy=Math.sin(yaw),cy=Math.cos(yaw);
     const track=-sy*v.x-cy*v.z,drift=cy*v.x-sy*v.z;
@@ -94,8 +101,10 @@ export class HarrierFlight extends FlightModel {
     this.stalled=!this.grounded&&this.stallMargin>.7;
     const flap=this.flapTransit*(s.flapPort+s.flapStarboard)*.5;
     const bias=this.clBias+.56*flap;
-    // Schedule extra lift at low speed for conventional manoeuvring.
-    const slopeCL=this.clSlope+(1-vertical)*smoothstep(forward,40,80)*(1-smoothstep(forward,115,220))*1.28;
+    const vectorControl=smoothstep(this.nozzle,0,45);
+    const scale=1+(liftScale(forward)-1)*(1-vectorControl);
+    const q=.6125*sigma*forward*forward*this.wingArea*scale;
+    const slopeCL=wingSlope(this.clSlope,forward,vertical);
     const cl=clamp(bias+slopeCL*a,-1.23,1.68+.46*flap)*(1-.78*stall);
     const lift=q*cl*wing;
     const liftAxis=t.v2.set(0,1,0).applyQuaternion(this.quat);
@@ -116,7 +125,9 @@ export class HarrierFlight extends FlightModel {
     this.thrust=available*this.throttle**2*this.powerFactor;
     this.wash=ground*up*this.thrust/this.maxThrust;
     const force=t.force.set(0,-weight,0).addScaledVector(thrustAxis,this.thrust).addScaledVector(liftAxis,lift);
-    const drag=.024+.073*cl*cl+.022*this.gearTransit+.049*flap+.19*Math.max(stall,reverse)+
+    // Account for energy lost under sustained load on a fast downline.
+    const turnDrag=.058*smoothstep(speed,128,220)*clamp(Math.abs(lift)/weight-1,0,4);
+    const drag=.024+turnDrag+.065*scale*cl*cl+.022*this.gearTransit+.049*flap+.19*Math.max(stall,reverse)+
       .054*vertical+.056*(this.hoverAssist?1:0)+.044*smoothstep(speed,260,329)+.08*(1-wing);
     if(speed>.01)force.addScaledVector(air,-.6125*sigma*speed*this.wingArea*drag);
     const side=local.x*(65+sigma*(11*Math.abs(local.x)+forward*12));
@@ -131,7 +142,6 @@ export class HarrierFlight extends FlightModel {
     // sideslip damping and roll response as dynamic pressure builds.
     const blend=smoothstep(forward,20,78);
     const powered=this.throttle*s.propeller*this.engineHealth;
-    const vectorControl=smoothstep(this.nozzle,0,45);
     const jet=(1-blend)*vectorControl*powered;
     const targetPitch=this.hoverAssist?clamp(track*.029,-.19,.25):0;
     // Lean into steady lateral drag as the hover brake settles.
@@ -142,7 +152,7 @@ export class HarrierFlight extends FlightModel {
     const alpha=clamp(a,-.52,.62);
     const cosBank=Math.cos(bank),cosPitch=Math.cos(pitch);
     const lateralGravity=cosPitch*Math.sin(bank);
-    const wingControl=this.hoverAssist?0:(1-vertical)*smoothstep(forward,38,86);
+    const wingControl=this.hoverAssist?0:(1-vertical)*smoothstep(forward,30+8*vectorControl,54+32*vectorControl);
     let aeroPitch=0;
     if(wingControl<1){
       // Preserve lift and sink-rate damping through nozzle conversion.
@@ -162,7 +172,7 @@ export class HarrierFlight extends FlightModel {
       const neutral=clamp((weight*trimG-offset)/slope,-.2,.244);
       const full=clamp((weight*(c.pitch>0?5.7:-3.3)-offset)/slope,-.2,.244);
       const effort=Math.abs(c.pitch);
-      const response=effort*(1+.69*(1-effort));
+      const response=effort*(1+.80*(1-effort));
       const target=neutral+(full-neutral)*response;
       // Turn the nose with the flight path while holding the requested
       // angle of attack. Limit the target before the wing starts to stall.
