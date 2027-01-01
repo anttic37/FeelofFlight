@@ -99,8 +99,17 @@ float stripCover=0.;
       float rubber=1.-smoothstep(.008,.066,abs(track-.068));
       float streak=gnoise(uv*vec2(165.,24.));
       float patches=gnoise(vGWPos.xz*.28)*.11+gnoise(vGWPos.xz*.036)*.17;
-      float grain=(gnoise(p*15.)-.5)*(1.-smoothstep(.015,.10,length(aa)));
-      vec3 road=vec3(.074,.078,.084)*(.86+patches+.44*grain
+      // Use the asphalt channel of the existing mipmapped terrain atlas.
+      // Rotate the sampling grid off the runway axes, filtering along the
+      // actual pixel footprint even when looking straight down the strip.
+      float footprint=max(length(px),length(py));
+      float grain=0.;
+      if(footprint<.42){
+        mat2 R=mat2(.8,.6,-.6,.8);
+        grain=terrainSample(R*p,R*px,R*py,2.,3.8).a*(1.-smoothstep(.08,.42,footprint));
+      }
+      float wear=gnoise(p*vec2(.73,.079)+11.)-.5;
+      vec3 road=vec3(.074,.078,.084)*(.86+patches+.37*grain+.055*wear
         +.45*pow(abs(uv.x-.5)*2.,5.)-rubber*(.09+.52*zone)*(.32+.68*streak));
       float kind=uStripKind[airfield-1];
       if(kind>.5 && kind<1.5){
@@ -113,7 +122,7 @@ float stripCover=0.;
         float band=1.-smoothstep(.65-aa.x,.65+aa.x,abs(abs(p.x)-size.x*.5+2.));
         road=mix(road*vec3(.69,.76,.82),vec3(.78,.28,.036),band);
       }
-      diffuseColor.rgb=mix(diffuseColor.rgb,mix(road,vec3(.67,.67,.59),paint),stripCover);
+      diffuseColor.rgb=mix(diffuseColor.rgb,mix(road,vec3(.67,.67,.59)*(1.+.14*grain+.04*wear),paint),stripCover);
     }
   }
 }

@@ -3,7 +3,7 @@ import {speedLimits} from './overspeed.js';
 // Light-aircraft instrument panel: a row of real round dials across the bottom
 // of the screen in place of text readouts. Layout follows the classic six-pack
 // reading order — airspeed, attitude, altimeter, heading, vertical speed — plus
-// the tachometer and G-meter this airframe actually needs.
+// the power and G meters this airframe actually needs.
 //
 // The static half of every dial (bezel, ticks, numbers, colour arcs, caption)
 // is baked ONCE into an offscreen canvas; each frame only the needles and the
@@ -34,7 +34,11 @@ const DIM = 'rgba(168,204,240,0.5)';
 const WARN = '#ff5a4d';
 const V_MAX = 900;   // ASI full scale, km/h
 const VS_MAX = 15;   // VSI full scale, m/s
-const RPM_MAX = 4500;
+const POWER_MAX = 150;
+export function powerPercent(phys) {
+  return phys.crashed || phys.surfaces?.propeller === 0 ? 0 :
+    Math.max(0, Math.min(POWER_MAX, phys.enginePower * 100));
+}
 
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const sweepAng = (t) => (A0 + SWEEP * clamp01(t)) * D2R;
@@ -221,7 +225,6 @@ export class Gauges {
     this.harrier=document.documentElement.dataset.plane==='harrier';
     this.x15=document.documentElement.dataset.plane==='x15';
     this.vMax=document.documentElement.dataset.plane==='b52'?1200:this.x15?1440:this.harrier?1250:this.heli?180:this.flyer?90:this.u2?675:V_MAX;
-    this.dialMax=this.x15?150:this.harrier?100:this.heli?8:this.flyer?12:RPM_MAX/100;
     this.W = CELL * N;
     canvas.width = Math.round(this.W * SCALE * DPR); canvas.height = Math.round(HGT * SCALE * DPR);
     canvas.style.width = Math.round(this.W * SCALE) + 'px';
@@ -293,22 +296,16 @@ export class Gauges {
     ring(g, cx, cy, R - 13, 180 * D2R - 0.06, 180 * D2R + 0.06, 'rgba(110,225,140,0.9)', 3);
     caption(g, cx, cy, this.x15?'VERT SPD ×100 m/s':'VERT SPD m/s');
 
-    // --- tachometer
+    // Each power tick is 5%. The nozzle angle and rotor speed have separate readouts.
     cx = this.cx[TAC];
-    const tr = (r) => r / this.dialMax;
-    if(this.x15){
-      ring(g,cx,cy,R-13,sweepAng(tr(40)),sweepAng(tr(100)),'#75db91',3);
-      ring(g,cx,cy,R-13,sweepAng(tr(100)),sweepAng(tr(125)),'#ffc450',3);
-      ring(g,cx,cy,R-13,sweepAng(tr(125)),sweepAng(1),WARN,3);
-    }else{
-      ring(g, cx, cy, R - 13, sweepAng(tr(this.harrier?80:this.heli?5.4:this.flyer?7.3:18)), sweepAng(tr(this.harrier?94:this.heli?6.1:this.flyer?10.2:27)), 'rgba(110,225,140,0.9)', 3);
-      ring(g, cx, cy, R - 13, sweepAng(tr(this.harrier?96:this.heli?6.3:this.flyer?10.5:28)), sweepAng(1), WARN, 3);
-    }
-    const step=this.x15?25:this.harrier?20:this.heli?1:this.flyer?2:5;
-    const tickSize=this.x15?5:1;
-    ticks(g, cx, cy, A0, A0 + SWEEP, this.dialMax/tickSize, step/tickSize, R - 6, 3.5, 7);
-    for (let r = step; r <= this.dialMax; r += step) label(g, cx, cy, A0 + SWEEP * tr(r), String(r), R - 19, 8.5);
-    caption(g, cx, cy, this.x15?'POWER %':this.harrier?'NOZZLE °':this.heli?'ROTOR x100':'RPM x100');
+    const powerAngle = pct => sweepAng(pct / POWER_MAX);
+    ring(g,cx,cy,R-13,powerAngle(0),powerAngle(100),'#75db91',3);
+    ring(g,cx,cy,R-13,powerAngle(100),powerAngle(125),'#ffc450',3);
+    ring(g,cx,cy,R-13,powerAngle(125),powerAngle(150),WARN,3);
+    ticks(g,cx,cy,A0,A0+SWEEP,POWER_MAX/5,5,R-6,3.5,7);
+    for(let pct=0;pct<=POWER_MAX;pct+=25)
+      label(g,cx,cy,A0+SWEEP*pct/POWER_MAX,String(pct),R-22,7.6);
+    caption(g,cx,cy,'POWER %');
 
     // --- G meter: amber from sustained-load territory, red at the 4.5 g limit
     cx = this.cx[GEE];
@@ -383,8 +380,6 @@ export class Gauges {
     g.clearRect(0, 0, this.W, HGT);
     g.drawImage(this.bake, 0, 0, this.W, HGT);
 
-    const dead = !!phys.crashed;
-
     // AIRSPEED
     let cx = this.cx[ASI];
     const kmh = (this.u2||this.x15?phys.equivalentSpeed:phys.airspeed) * 3.6;
@@ -413,21 +408,12 @@ export class Gauges {
     needle(g, cx, cy, (180 + 150 * (vy / VS_MAX)) * D2R, R - 12, INK);
     hub(g, cx, cy);
 
-    // TACHOMETER — engine dies with the airframe
     cx = this.cx[TAC];
-    // Reads POWER, not lever position, so overdrive shows as the needle going past the
-    // redline and the window saying 150%. This is the clearest statement in the game that
-    // there is something beyond full throttle, and it costs one multiply.
-    const od = dead ? 0 : (phys.overdrive || 0);
-    const power = dead ? 0 : phys.enginePower;
-    const dial = this.x15?power*100:this.harrier ? phys.nozzle : dead ? 0 :
-      (this.heli ? phys.rotorRPM : this.flyer ? phys.flyerRPM : 600 * phys.engineHealth + power * 2400)/100;
-    // clamped just past full scale so the needle PINS against the stop rather than
-    // wrapping back around the dial and reading as a low RPM
-    const powerInk=this.x15?(power>1.25?WARN:power>1?'#ffc450':INK):(od>.05?WARN:INK);
-    needle(g, cx, cy, sweepAng(Math.min(1.04, dial / this.dialMax)), R - 12, powerInk);
-    hub(g, cx, cy);
-    digital(g, cx, cy, Math.round(power * 100) + '%', powerInk);
+    const power = powerPercent(phys);
+    const powerInk = power > 125 ? WARN : power > 100 ? '#ffc450' : INK;
+    needle(g,cx,cy,sweepAng(power / POWER_MAX),R-12,powerInk);
+    hub(g,cx,cy);
+    digital(g,cx,cy+16,Math.round(power)+'%',powerInk);
 
     // G METER — stress rides the rim as a filling red arc
     cx = this.cx[GEE];

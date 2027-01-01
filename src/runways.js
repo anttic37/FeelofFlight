@@ -1,3 +1,4 @@
+import {buildApron} from './apron.js';
 import {groundPad,commitGround} from './asset-ground.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -26,8 +27,6 @@ export function createRunways(scene) {
   const group = new THREE.Group();group.userData.collisionObstacle=true;group.userData.collisionLabel="airfield structure";
 
   // The asphalt and all painted markings belong to the terrain material.
-  let seed=365;
-  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   const markMat = tintUnlit(new THREE.MeshBasicMaterial({ color: 0xd6d6ca }));
   const lightGeo = new THREE.SphereGeometry(0.42, 8, 6);
   // NOT tinted, and that is the point of the distinction: an edge light emits, so it should
@@ -124,7 +123,6 @@ export function createRunways(scene) {
 
   const flat = { flatShading: true, roughness: 1 };
   const cream = new THREE.MeshStandardMaterial({ color: 0xf0e3c6, ...flat });
-  const red = new THREE.MeshStandardMaterial({ color: 0xb04a3a, ...flat });
   const orange = new THREE.MeshStandardMaterial({ vertexColors:true, side: THREE.DoubleSide, ...flat });
 
   // windsock at every strip, off the edge near a threshold (shared geometries)
@@ -284,16 +282,7 @@ export function createRunways(scene) {
   appLegs.count = ali;
   group.add(appLights, appFrames, appLegs);
 
-  // ── AIRFIELD BUILDINGS, beside the primary strip ────────────────────────
-  //
-  // One red shed with a pyramid on top does not read as an aerodrome — it reads as a barn
-  // that happens to be near a runway, which is what it looked like. What makes a small
-  // field legible from the air is the APRON and the fact that things face it: a pale
-  // concrete pad with the hangar mouth opening onto it, vehicles and tanks parked on it,
-  // and everything squared to the runway rather than scattered.
-  //
-  // All of it is axis-aligned boxes and cylinders inside one group that carries the strip's
-  // heading, so nothing here depends on getting a rotation order right.
+  // Civil field service apron
   const r0 = RUNWAYS[0];
   const hx = r0.x + -52 * r0._c + 150 * r0._s, hz = r0.z - -52 * r0._s + 150 * r0._c;
   const yard = new THREE.Group();yard.userData.collisionLabel="hangar or airport equipment";
@@ -302,129 +291,8 @@ export function createRunways(scene) {
   group.add(yard);
   groundPad(hx,hz,39,26,r0.heading,.56);
 
-  const panel = new THREE.MeshStandardMaterial({ color: 0xb9bcb4, ...flat });   // corrugated metal
-  const roofMet = new THREE.MeshStandardMaterial({ color: 0x53585c, ...flat });
-  const pad=document.createElement('canvas');
-  pad.width=1024;pad.height=680;
-  const pg=pad.getContext('2d');
-  for(let i=0;i<13;i++)for(let j=0;j<9;j++){
-    const grey=130+Math.floor(rand()*10);
-    pg.fillStyle='rgb('+grey+','+grey+','+(grey-4)+')';
-    pg.fillRect(i*79,j*76,79,76);
-    pg.strokeStyle='rgba(34,31,27,.28)';pg.strokeRect(i*79,j*76,79,76);
-  }
-  // Parking bays and a worn centreline on the apron, facing the hangar.
-  pg.strokeStyle='rgba(249,202,91,.76)';pg.lineWidth=2.8;
-  pg.beginPath();pg.moveTo(348,340);pg.lineTo(1024,340);pg.stroke();
-  for(const z of [128,528])pg.strokeRect(377,z-52,188,104);
-  for(let i=0;i<23000;i++){
-    pg.fillStyle=rand()<.5?'rgba(26,22,17,.084)':'rgba(250,248,245,.083)';
-    pg.fillRect(rand()*1024,rand()*680,1+rand()*4,rand()*3);
-  }
-  const padTex=new THREE.CanvasTexture(pad);padTex.colorSpace=THREE.SRGBColorSpace;padTex.anisotropy=8;
-  const apronMat=new THREE.MeshStandardMaterial({map:padTex,...flat});
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0x6c7076, ...flat });
-
-  const add = (geo, mat, x, y, z, cast = true) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = cast; m.receiveShadow = true;
-    yard.add(m);
-    return m;
-  };
-
-  // apron: the pad everything else sits on, running toward the runway edge
-  // Follow the rising verge outside the parking area.
-  const slab=new THREE.BoxGeometry(52,.35,34,26,1,17),sp=slab.attributes.position;
-  for(let i=0;i<sp.count;i++){
-    const x=sp.getX(i)+12,z=sp.getZ(i);
-    const dh=heightAt(hx+x*r0._c+z*r0._s,hz-x*r0._s+z*r0._c)-yard.position.y;
-    sp.setY(i,sp.getY(i)+Math.max(0,dh-.2));
-  }
-  slab.computeVertexNormals();
-  // It is a ground skin, so keep it outside the obstacle hierarchy.
-  const paving=new THREE.Mesh(slab,apronMat);
-  paving.receiveShadow=true;paving.rotation.y=r0.heading;
-  paving.position.set(hx+12*r0._c,yard.position.y+.12,hz-12*r0._s);
-  scene.add(paving);
-
-  // MAIN HANGAR. Wide and shallow with a low ridge, which is the proportion of a real
-  // general-aviation hangar; the old one was a house. The mouth faces the apron.
-  add(new THREE.BoxGeometry(20, 7.2, 15), panel, -8, 3.4, 0);
-  const roof=[];
-  for(const s of [-1,1]){
-    roof.push(new THREE.BoxGeometry(21.65,.21,8.56).rotateX(s*.28).translate(-8,8.19,s*4.08));
-    for(let i=0;i<14;i++)roof.push(new THREE.BoxGeometry(.09,.13,8.52).rotateX(s*.28).translate(-18+i*1.54,8.32,s*4.08));
-  }
-  // Fill the gables with a single extruded triangular section.
-  const shape=new THREE.Shape();
-  shape.moveTo(-7.5,0);shape.lineTo(7.5,0);shape.lineTo(0,2.2);shape.closePath();
-  add(new THREE.ExtrudeGeometry(shape,{depth:20,bevelEnabled:false}).rotateY(Math.PI/2),panel,-18,7,0);
-  add(mergeGeometries(roof),roofMet,0,0,0);
-  // eaves: a thin slab a little wider than the walls, so the roof has a lip and the wall
-  // gets a shadow line under it instead of meeting the roof in a bare seam
-  add(new THREE.BoxGeometry(21.6, 0.3, 16.4), roofMet, -8, 6.95, 0);
-  // the door itself, inset, with sliding leaves
-  add(new THREE.BoxGeometry(0.4, 5.6, 12.4), doorMat, 2.1, 2.9, 0, false);
-  const rails=[],panes=[];
-  for(let i=0;i<6;i++){
-    const z=-5.2+i*2.08;
-    rails.push(new THREE.BoxGeometry(.22,5.4,.15).translate(2.35,2.9,z));
-    panes.push(new THREE.BoxGeometry(.09,.71,1.79).translate(2.34,4.52,z));
-  }
-  for(const s of [-1,1])for(let i=0;i<7;i++)
-    panes.push(new THREE.BoxGeometry(2.37,1.24,.14).translate(-16.5+2.8*i,5.37,7.51*s));
-  // A 1 x 2.1 m personnel door on either side gives the shed a human scale.
-  for(const s of [-1,1]){
-    const z=s*7.54;
-    panes.push(new THREE.BoxGeometry(1,2.1,.09).translate(-1,1.34,z));
-    rails.push(new THREE.BoxGeometry(.78,1.18,.05).translate(-1,.98,z+s*.05),
-      new THREE.BoxGeometry(.19,.045,.09).translate(-.69,1.32,z+s*.095),
-      new THREE.BoxGeometry(1.34,.09,.63).translate(-1,2.57,z+s*.24));
-  }
-  add(mergeGeometries(rails),panel,0,0,0,false);
-  add(mergeGeometries(panes),glass,0,0,0,false);
-  // office lean-to on the far end, lower and in the trim colour
-  add(new THREE.BoxGeometry(6.4, 3.4, 7), red, -21, 1.7, 3.4);
-  add(new THREE.BoxGeometry(7.0, 0.26, 7.6), roofMet, -21, 3.5, 3.4);
-  add(new THREE.BoxGeometry(0.16, 1.1, 4.6), glass, -17.75, 2.3, 3.4, false);
-
-  // FUEL: two horizontal tanks on stands. rotateZ puts a cylinder's axis along X, which is
-  // the one cylinder transform that needs no thinking about.
+  buildApron(yard,r0);
   const fittings=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.65});
-  const tankGeo=mergeGeometries([
-    tintPart(new THREE.CylinderGeometry(1.5,1.5,6.4,16).rotateZ(Math.PI/2),0xebe4d6),
-    ...[-1,1].map(s=>tintPart(new THREE.CylinderGeometry(1.55,1.55,.19,16).rotateZ(Math.PI/2).translate(2.4*s,0,0),0x8e3832)),
-    tintPart(new THREE.CylinderGeometry(.4,.4,.32,10).translate(0,1.54,0),0x555d5e)
-  ]);
-  for (const z of [-11.5, -7.6]) {
-    add(tankGeo, fittings, 20, 2.3, z);
-    add(new THREE.BoxGeometry(0.5, 1.4, 0.5), steel, 17.6, 0.9, z, false);
-    add(new THREE.BoxGeometry(0.5, 1.4, 0.5), steel, 22.4, 0.9, z, false);
-  }
-
-  // A windsock is not the only thing that moves on an airfield, but it is the only thing
-  // that has to — these just have to be THERE, so they are static and cheap.
-  function vehicle(x,z,bowser){
-    const parts=[],r=bowser?.46:.34,d=bowser?.93:.69;
-    const box=(hex,w,h,l,x,y,z)=>parts.push(tintPart(new THREE.BoxGeometry(w,h,l).translate(x,y,z),hex));
-    box(0x444a4a,bowser?7:2.8,.43,2*d,0,r+.11,0);
-    const cab=bowser?-2.65:.07;
-    box(bowser?0xac3c29:0xe9a437,1.59,.66,1.95*d,cab,r+.56,0);
-    box(0x2a4355,1.4,.69,1.84*d,cab,r+1.22,0);
-    box(0xe4dbc5,1.64,.15,2*d,cab,r+1.63,0);
-    if(bowser)parts.push(tintPart(new THREE.CylinderGeometry(.94,.94,5,16).rotateZ(Math.PI/2).translate(.85,1.72,0),0xe3dcc9));
-    else box(0xd99932,.64,.41,1.91*d,-1,.88,0);
-    for(const s of [-1,1])for(const axle of [-1,1]){
-      const a=axle*(bowser?2.45:.93);
-      parts.push(tintPart(new THREE.CylinderGeometry(r,r,.31,12).rotateX(Math.PI/2).translate(a,r,s*d),0x252928));
-      parts.push(tintPart(new THREE.CylinderGeometry(.51*r,.51*r,.06,8).rotateX(Math.PI/2).translate(a,r,s*(d+.16)),0x888f93));
-      box(0x65594b,.09,.75,.084,cab+axle*.67,r+1.23,s*d*.9);
-    }
-    add(mergeGeometries(parts),fittings,x,.29,z);
-  }
-  vehicle(9,9.5,true);
-  vehicle(14,12.2,false);
 
   // perimeter posts along the back of the yard, instanced
   const postGeo = new THREE.CylinderGeometry(0.09, 0.09, 1.5, 5);

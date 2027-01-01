@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { heightAt } from './world.js';
 import { RUNWAYS } from './runways.js';
 import { BOOST_GRACE, OD_GAIN } from './physics.js';
-import { Gauges } from './gauges.js';
+import { Gauges, powerPercent } from './gauges.js';
 
 // Minimap projection: north (-Z) is map up, east (+X) is map right — matching
 // the out-the-window world. Compass heading = atan2(fx, -fz): right turn counts up.
@@ -94,6 +94,11 @@ export class HUD {
       this.readout[0].parentElement.parentElement.append(this.miniVector);
     }
     if(document.documentElement.dataset.plane==='xe285')this.brakeChip.textContent='HOVER ASSIST';
+    if(['xe285','flyer','mustang','b17'].includes(document.documentElement.dataset.plane)){
+      this.rpm=document.createElement('span');
+      this.rpm.className='chip';
+      document.getElementById('chips').prepend(this.rpm);
+    }
     this._gearState = '';
     this._brakeOn = false;
     this._gearWarnOn = false;
@@ -110,6 +115,13 @@ export class HUD {
   // sky is daynight's state: the panel is lit by it, so the instruments belong to the same
   // time of day as everything out the window
   update(phys, input, sky) {
+    if(this.rpm&&this._pt>=(this.nextRpm??0)){
+      const rpm=phys.crashed?0:phys.isHeli?phys.rotorRPM:phys.isFlyer?phys.flyerRPM:
+        600*phys.engineHealth+24*powerPercent(phys);
+      const text=(phys.isHeli?'ROTOR ':'')+Math.round(rpm)+' RPM';
+      if(this.rpm.textContent!==text)this.rpm.textContent=text;
+      this.nextRpm=this._pt+100;
+    }
     if(this.airData&&this._pt>=(this.nextAirData??0)){
       this.airData.textContent=Math.round(phys.pos.y/.3048).toLocaleString('en-US')+' FT  ·  M '+(phys.mach||0).toFixed(3)+'  ·  '+Math.round(phys.airspeed*3.6)+' TAS KM/H';
       this.nextAirData=this._pt+100;
@@ -117,7 +129,7 @@ export class HUD {
     if(this.vector&&this._pt>=(this.nextVector??0)){
       if(phys.isX15){
         const mode=phys.phase+(phys.rcs>.5?' · RCS':'');
-        const power=phys.lit?'THR '+Math.round(100*phys.enginePower)+'%':phys.fuel&&phys.engineHealth?'SET '+Math.round(100*input.throttle*(1+OD_GAIN*input.overdrive))+'%':'OFF';
+        const power=phys.lit?'THR '+Math.round(powerPercent(phys))+'%':phys.fuel&&phys.engineHealth?'SET '+Math.round(100*input.throttle*(1+OD_GAIN*input.overdrive))+'%':'OFF';
         const mach='M '+phys.mach.toFixed(2)+' · '+power;
         const fuel=Math.ceil(phys.fuelFraction*100)+'% FUEL';
         this.vector.textContent=mode+'  ·  '+mach+'  ·  '+fuel+'  ·  '+(phys.pos.y*.001).toFixed(2)+' KM  ·  '+Math.round(phys.vel.y)+' M/S';
@@ -153,8 +165,7 @@ export class HUD {
     att.bank = Math.atan2(_right.y, _up.y);
     att.hdg = hdgRad;
     if(this.minimal&&!this.clean&&this._pt>=(this.nextReading??0)){
-      const power=phys.enginePower;
-      const values=[phys.airspeed*3.6,phys.clearance??Math.max(0,phys.altitude),power*100];
+      const values=[phys.airspeed*3.6,phys.clearance??Math.max(0,phys.altitude),powerPercent(phys)];
       this.readout.forEach((element,i)=>{
         const value=String(Math.round(values[i]));
         if(element.textContent!==value)element.textContent=value;
@@ -168,7 +179,7 @@ export class HUD {
     const hot=phys.boostTime>0;
     const status=phys.crashed?'':!health?'ENGINE OUT':
       (hot?(remaining>0?'EMERGENCY · '+remaining.toFixed(1)+' S':'OVERHEAT · REDUCE POWER'):
-       phys.overdrive>=.5?'OVERDRIVE · '+Math.round(phys.enginePower*100)+'%':'')+
+       phys.overdrive>=.5?'OVERDRIVE · '+Math.round(powerPercent(phys))+'%':'')+
       (health<100?(hot||phys.overdrive>=.5?'  /  ':'')+'ENGINE '+health+'%':'');
     if(status!==this._boostStatus){
       this._boostStatus=status;

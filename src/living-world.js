@@ -4,21 +4,37 @@ import {localPoint} from './island-sites.js';
 import {groundWearAt} from './asset-ground.js';
 import {tintUnlit} from './atmosphere.js';
 import {model} from './scenery.js';
+import {serviceVehicle,apronLevel,coachwork} from './apron.js';
 
 const dark=0x252930,glass=0x304755,white=0xf5ebcf;
 function vehicle(tractor){
  const m=model(),{box,part}=m;
- box(tractor?0x789040:0xcecac0,0,.79,0,1.9,.86,4.2);
- box(glass,0,tractor?1.89:1.51,-.25,1.68,tractor?1.33:.65,tractor?1.7:2.33);
- box(white,0,tractor?2.62:1.88,-.25,1.82,.14,tractor?1.96:2.54);
+ if(tractor){
+  box(0x789040,0,.79,0,1.9,.86,4.2);
+  box(glass,0,1.89,-.25,1.68,1.33,1.7);
+  box(white,0,2.62,-.25,1.82,.14,1.96);
+  box(dark,.54,1.84,1.1,.14,1.69,.14);
+ }else{
+  // Roof and glass follow the same sloped windscreen and rear hatch.
+  part(coachwork([[-2.15,.39,.86,.81,.11],[-1.85,.29,1.02,.96,.12],
+   [1.73,.29,1,.96,.12],[2.16,.41,.83,.85,.1]]).rotateY(Math.PI/2),white,0,0,0);
+  part(coachwork([[-1.26,.92,1.03,.86,.05],[-.54,.95,1.6,.79,.07],
+   [1.22,.95,1.6,.79,.07],[1.68,.95,1.03,.87,.04]]).rotateY(Math.PI/2),glass,0,0,0);
+  box(white,0,1.61,-.345,1.56,.083,1.87);
+  box(dark,0,.62,2.16,.87,.237,.061);
+  box(dark,0,.41,2.13,1.64,.13,.114);
+ }
  for(const side of [-1,1]){
-  box(white,side*.67,.91,2.12,.41,.26,.08);
+  box(white,side*.67,tractor?.91:.715,2.13,.37,.16,.09);
+  box(0xd52b21,side*.657,.745,-2.116,.315,.143,.097);
+  for(const z of tractor?[-1.045,.545]:[-1.21,-.19,.531])
+   box(white,side*(tractor?.832:.803),tractor?1.89:1.28,z,.098,tractor?1.36:.6,.082);
   for(const end of [-1,1]){
-   const r=tractor&&end<0?.94:tractor?.59:.39;
-   part(new T.CylinderGeometry(r,r,.4,9).rotateZ(Math.PI/2),dark,side*(tractor?1.12:.9),r,end*1.36);
+   const r=tractor&&end<0?.94:tractor?.59:.36,x=side*(tractor?1.12:.9);
+   part(new T.CylinderGeometry(r,r,.31,12).rotateZ(Math.PI/2),dark,x,r,end*1.36);
+   part(new T.CylinderGeometry(.56*r,.56*r,.055,10).rotateZ(Math.PI/2),0xadb3ba,x+.16*side,r,end*1.36);
   }
  }
- if(tractor)box(dark,.54,1.84,1.1,.14,1.69,.14);
  return m.finish();
 }
 function animal(cow){
@@ -126,7 +142,7 @@ function aircraft(){
 }
 // Pre-sample road lengths once. Traverse in both directions with a half-circle
 // turnaround at each end so heading never snaps when changing lanes.
-function route(path,speed,phase,lane=1.18){
+function route(path,speed,phase,lane=1.18,level=null){
  const lengths=[0];
  for(let i=1;i<path.length;i++)lengths.push(lengths[i-1]+Math.hypot(path[i].x-path[i-1].x,path[i].z-path[i-1].z));
  const distance=lengths.at(-1),leg=distance+Math.PI*lane;
@@ -140,6 +156,7 @@ function route(path,speed,phase,lane=1.18){
   const a=path[k-1],b=path[k],f=(d-lengths[k-1])/Math.max(.001,lengths[k]-lengths[k-1]);
   const yaw=Math.atan2(b.x-a.x,b.z-a.z)+(back?Math.PI:0)-Math.max(0,traveled-distance)/lane;
   const x=a.x+(b.x-a.x)*f+Math.cos(yaw)*lane,z=a.z+(b.z-a.z)*f-Math.sin(yaw)*lane;
+  if(level!==null){dummy.position.set(x,level,z);dummy.rotation.set(0,yaw,0,'YXZ');return;}
   const blend=Math.min(1,Math.max(0,(1080-Math.hypot(x-focus.x,z-focus.z))/380));
   const dh=elevations[k]-elevations[k-1],base=elevations[k-1]+dh*f;
   const h=blend?base+(heightAt(x,z)-base)*blend:base;
@@ -181,8 +198,12 @@ export function createLife(scene,sights){
   batches.push({mesh,paths});scene.add(mesh);return mesh;
  }
  const r=RUNWAYS[0],yard={...r,c:r._c,s:r._s};
- const apron=route([localPoint(yard,-25,138),localPoint(yard,-25,162)],2.8,4,1.9);
- const cars=[(t,d,focus)=>{apron(t,d,focus);d.position.y+=.19;}],tractors=[];
+ // The service truck uses the level apron and its own paint, without road traffic tint.
+ const center=localPoint(yard,-52,150);
+ const deck=heightAt(center.x,center.z)+apronLevel;
+ const apron=route([localPoint(yard,-25,138),localPoint(yard,-25,162)],2.8,4,1.9,deck);
+ batch('Airfield operations',serviceVehicle('pickup').rotateY(Math.PI/2),[apron]);
+ const cars=[],tractors=[];
  const flights=[0,1,2].map((i)=>(t,d)=>{
   const a=t*(.015+.002*i)+i*2.08,R=4150+820*i;
   d.position.set(R*Math.sin(a),1340+i*126,R*Math.cos(a));d.rotation.set(0,a+Math.PI/2,.13);
