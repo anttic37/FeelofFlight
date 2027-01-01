@@ -5,11 +5,11 @@ import {heightAt} from './heightcore.js';
 
 const steel=0x51616a, dark=0x243139, white=0xe6e6db, concrete=0xa9aea9, gold=0xf9bd3e;
 const v=(x,y,z)=>new T.Vector3(x,y,z), pi=Math.PI;
-const schemes={
-  civil:[0xebe8da,0x235378,0xd35829],
-  military:[0x878e76,0x353f37,0xf5bd4a],
-  test:[0xe8e8db,0xb63b23,0xee5628],
-  alpine:[0xc4956a,0x303f4b,0xcd3d27]
+const towers={
+  civil:{build:civilTower,lamp:[0,18.28,0]},
+  military:{build:militaryTower,lamp:[0,19.75,0]},
+  test:{build:testTower,lamp:[0,23.62,-2.68]},
+  alpine:{build:alpineTower,lamp:[1.81,15.43,0]}
 };
 
 // Paint fine seams, reflected light and lettering once. All opaque structure,
@@ -153,8 +153,9 @@ function install(group,mat,name,at,heading,distance,build){
   group.add(lod);
 }
 
-function controlTower(m,near,r,index){
-  const [stone,band,accent]=schemes[r.kind],{box,part,beam,face,panel,solid}=m;
+function civilTower(m,near,index){
+  const stone=0xebe8da,band=0x235378,accent=0xd35829;
+  const {box,part,beam,face,panel,solid}=m;
   const n=8,a=pi/n;
   // Radius is measured to a face. +X looks out across the strip.
   const drum=(hex,bottom,top,lo,hi)=>part(new T.CylinderGeometry(top/Math.cos(a),
@@ -225,6 +226,239 @@ function controlTower(m,near,r,index){
   }
   post(white,0,17.73,0,.24,.46);
   post(accent,0,17.41,0,.28,.19);
+}
+
+// All buildings face +X. Keep rails and mullions in the same static mesh
+// as the walls. Only large structural elements get collision volumes.
+function railing(m,a,b,spans,color=steel){
+  for(const y of [.46,1]){
+    const up=v(0,y,0);
+    m.beam(color,a.clone().add(up),b.clone().add(up),.063);
+  }
+  for(let i=0;i<spans;i++){
+    const p=a.clone().lerp(b,i/spans);
+    m.box(color,p.x,p.y+.5,p.z,.075,1.05,.075,false);
+  }
+}
+function terrace(m,x,y,z,rx,rz,color){
+  const ring=[v(x+rx,y,z+rz),v(x+rx,y,z-rz),v(x-rx,y,z-rz),v(x-rx,y,z+rz)];
+  ring.forEach((p,i)=>railing(m,p,ring[(i+1)%4],Math.ceil((i%2?rx:rz)*1.3),color));
+}
+
+function militaryTower(m,near,index){
+  const {box,beam,part,panel,solid,face}=m;
+  const olive=0x747c67,shadow=0x373f36,sand=0xc4bc99;
+  // Paired reinforced stair cores support a wide cantilevered watch room.
+  box(steel,0,-.17,0,8.5,1.1,12.4);
+  box(olive,0,2.1,0,7.8,3.55,11.8);
+  box(shadow,0,3.96,0,8.18,.27,12.1,false);
+  box(shadow,-1.58,8.1,0,2.86,8.32,7.4);
+  for(const s of [-1,1]){
+    box(olive,.07,8.07,s*3.18,5.7,8.2,2.35);
+    box(sand,2.97,8.08,s*3.93,.18,8.23,.56,false);
+    face(wall,2.96,8.16,s*2.9,1.47,7.86);
+    const side=(u,y)=>v(s*u,y,s*4.4);
+    panel(wall,side(-1.3,4.1),side(1.3,4.1),side(1.3,12.04),side(-1.3,12.04),olive);
+    face(glass,3.94,2.35,s*3.69,3.65,1.02);
+    for(const x of [-2.56,2.56]){
+      beam(shadow,v(x,9.73,s*4.06),v(x,12.27,s*6.02),.53);
+      if(near)box(shadow,x,8.07,s*4.4,.31,8.29,.19,false);
+    }
+    if(near){
+      for(const x of [-4,4])box(shadow,x,2.09,s*5.68,.37,3.62,.45,false);
+      for(let j=0;j<7;j++)box(steel,-3.04,6.65+j*.38,s*1.59,.23,.17,2.7,false);
+      for(const x of [-2.7,2.7])box(steel,x,2.16,s*5.92,.56,3.7,.17,false);
+      for(let j=0;j<2;j++){
+        const x=s*(-1.16+j*2.43);
+        panel(glass,v(x-1.05*s,1.82,s*5.94),v(x+1.05*s,1.82,s*5.94),
+          v(x+1.05*s,2.84,s*5.94),v(x-1.05*s,2.84,s*5.94));
+      }
+    }
+  }
+  box(dark,.03,12.36,0,8.8,.59,13.35);
+  box(sand,.03,12.69,0,8.85,.13,13.4,false);
+  box(olive,0,13.13,0,6.26,.79,10.95);
+  box(dark,0,14.61,0,5.53,2.23,9.96,false);
+  solid(0,14.84,0,6.96,2.67,11.8);
+  // Splayed glazing with clipped corners.
+  const corners=(x,z,h)=>[v(x,h,z-1),v(x,h,0),v(x,h,1-z),v(x-1,h,-z),
+    v(1-x,h,-z),v(-x,h,1-z),v(-x,h,0),v(-x,h,z-1),v(1-x,h,z),v(x-1,h,z)];
+  const bottom=corners(3.21,5.59,13.47),top=corners(3.74,6.12,15.75);
+  for(let i=0;i<bottom.length;i++){
+    const j=(i+1)%bottom.length;
+    panel(glass,bottom[i],bottom[j],top[j],top[i]);
+    if(near)beam(sand,bottom[i],top[i],.135);
+  }
+  box(shadow,0,15.91,0,8.2,.35,12.97,false);
+  box(olive,0,16.18,0,8.1,.22,12.9,false);
+  box(gold,4.13,15.96,0,.053,.115,12.95,false);
+  box(steel,-.91,16.78,1.38,3.4,1.06,5.2);
+  box(shadow,-.91,17.33,1.38,3.55,.14,5.35,false);
+  box(dark,.21,18,-3.44,.36,3.5,.36);
+  box(olive,.21,19.68,-3.44,1.08,.44,4.56,false);
+  box(steel,.76,19.66,-3.44,.09,.26,4.39,false);
+  solid(.21,19.68,-3.44,1.05,.48,4.56);
+  m.drum(steel,0,18.42,0,.115,2.13,.115,false);
+  m.drum(gold,0,19.5,0,.34,.23,.34,false);
+  face(sign(index),3.22,11.25,0,4.65,1.24);
+  box(shadow,2.94,11.25,0,.5,1.38,4.83,false);
+  if(!near)return;
+  terrace(m,0,12.76,0,4.31,6.54,steel);
+  for(const s of [-1,1]){
+    box(dark,3.95,1.64,.63*s,.18,2.55,1.24,false);
+    face(glass,4.06,2.24,.63*s,1,.74);
+    for(let j=0;j<4;j++)
+      part(new T.BoxGeometry(.21,.21,.38).rotateX(.44),gold,4.06,.73+j*.54,s*1.54,false);
+    box(steel,-1.84,18.97,1.64+s*1.35,.087,3.24,.087,false);
+    box(gold,-1.84,20.64,1.64+s*1.35,.102,.37,.102,false);
+    for(let j=0;j<4;j++)box(dark,.81,16.48+j*.19,1.56+s*1.13,.12,.08,1.8,false);
+  }
+  for(let i=0;i<3;i++)box(concrete,4.92-i*.4,.062+i*.13,0,.47,.14,3.1,false);
+  box(shadow,4.46,3.13,0,1.25,.25,3.76,false);
+  for(let j=0;j<4;j++){
+    box(steel,.01,4.37+j*1.78,0,.57,.27,4.25,false);
+    face(glass,-.1,5.08+j*1.78,0,3.98,.93);
+  }
+}
+
+function testTower(m,near,index){
+  const {box,beam,part,panel,solid,face}=m;
+  const red=0xc34128;
+  // Tapered open truss around a narrow lift shaft.
+  box(steel,0,7.44,0,1.66,15.2,1.66);
+  const corner=(i,k)=>{
+    const r=3.56-.34*k;
+    return v(i===0||i===3?r:-r,.38+k*3.6,i<2?r:-r);
+  };
+  for(let i=0;i<4;i++){
+    const p=corner(i,0);
+    box(concrete,p.x,0,p.z,1.4,1.02,1.4);
+    for(let k=0;k<4;k++){
+      const a=corner(i,k),b=corner((i+1)%4,k);
+      const c=corner(i,k+1),d=corner((i+1)%4,k+1);
+      const paint=k%2?white:red;
+      beam(paint,a,c,.42,true);
+      beam(paint,a,d,.19);
+      beam(paint,b,c,.19);
+      beam(steel,c,d,.26);
+      if(near){
+        box(paint,c.x,c.y,c.z,.56,.58,.56,false);
+        const mid=a.clone().lerp(d,.5);
+        box(paint,mid.x,mid.y,mid.z,.34,.48,.34,false);
+      }
+    }
+  }
+  for(const s of [-1,1]){
+    beam(red,v(1.93*s,11.38,1.93),v(3.54*s,14.58,2.52),.31);
+    beam(red,v(1.93*s,11.38,-1.93),v(3.54*s,14.58,-2.52),.31);
+    if(near)box(white,1.09,7.4,s*.4,.09,14.8,.09,false);
+  }
+  if(near)for(let j=1;j<39;j++)box(steel,1.09,j*.38,0,.087,.07,.8,false);
+  box(dark,.92,1.23,0,.18,2.46,1.43,false);
+  box(red,0,14.73,0,8.48,.5,8.48);
+  box(white,0,15.06,0,8.57,.18,8.57,false);
+  face(sign(index),4.34,14.62,0,4.2,1.08);
+  box(steel,4.2,14.62,0,.23,1.2,4.38,false);
+  if(near)terrace(m,0,15.15,0,4.16,4.16,white);
+  // Hexagonal observation cab.
+  const drum=(color,r,y,h)=>part(new T.CylinderGeometry(r,r,h,6),color,0,y,0,false);
+  drum(white,3.54,15.55,.86);
+  drum(dark,3.46,17.03,2.14);
+  drum(red,4.21,18.22,.36);
+  drum(white,3.89,18.5,.21);
+  solid(0,16.85,0,6.45,3.5,7.08);
+  const edge=(i,r,h)=>v(r*Math.sin(i*pi/3),h,r*Math.cos(i*pi/3));
+  for(let i=0;i<6;i++){
+    const a=edge(i,3.54,15.97),b=edge(i+1,3.54,15.97);
+    const c=edge(i,3.89,18.07),d=edge(i+1,3.89,18.07);
+    panel(glass,a,b,d,c);
+    if(near)beam(white,a,c,.14);
+  }
+  // Two-sided parabolic reflector, tilted toward the flight line.
+  m.drum(steel,-.44,19.62,.68,.59,2.1,.29);
+  part(new T.SphereGeometry(.36,10,6),steel,-.24,20.23,.68,false);
+  const profile=[],n=near?7:3;
+  for(let i=0;i<=n;i++){
+    const r=2.53*i/n;
+    profile.push(new T.Vector2(r,.14*r*r));
+  }
+  const bowl=[...profile,...profile.reverse().map(p=>new T.Vector2(p.x,p.y+.13))];
+  const tilt=-.86;
+  part(new T.LatheGeometry(bowl,near?24:12).rotateZ(tilt),white,0,20.44,.68);
+  const local=(x,y,z)=>v(x,y,z).applyAxisAngle(v(0,0,1),tilt).add(v(0,20.44,.68));
+  const feed=local(0,2.39,0);
+  for(let j=0;j<3;j++){
+    const a=j*2*pi/3;
+    beam(steel,local(2.34*Math.cos(a),.83,2.34*Math.sin(a)),feed,.083);
+  }
+  box(red,feed.x,feed.y,feed.z,.42,.42,.42,false);
+  box(steel,0,20.94,-2.68,.16,4.68,.16);
+  box(red,0,23.33,-2.68,.4,.32,.4,false);
+}
+
+function alpineTower(m,near,index){
+  const {box,beam,part,panel,face}=m;
+  const timber=0xa46941,oak=0x5b3827,roof=0xa43627;
+  // Mountain lookout with a stone plinth, projecting gallery and timber braces.
+  box(concrete,0,1.28,0,6,3.26,6.15);
+  box(steel,0,2.96,0,6.21,.23,6.34,false);
+  box(timber,0,4.72,0,5.63,3.34,5.88);
+  box(oak,0,6.49,0,9.12,.33,9.18);
+  box(timber,0,7.02,0,6.82,.77,6.91);
+  box(dark,0,8.46,0,6.8,2.19,6.89);
+  if(near)terrace(m,0,6.65,0,4.43,4.46,oak);
+  for(const s of [-1,1]){
+    for(const t of [-1,1]){
+      const x=s*2.75,z=t*2.88;
+      box(oak,x,4.72,z,.27,3.41,.27,false);
+      beam(oak,v(x,4.17,z),v(s*4.29,6.41,t*4.32),.29);
+      box(oak,3.42*s,8.19,t*3.46,.19,3.1,.19,false);
+      if(near)box(oak,s*4.06,7.96,t*4.05,.17,2.79,.17,false);
+    }
+    const a=(u,y)=>v(s*3.42,y,-s*u),b=(u,y)=>v(s*u,y,s*3.47);
+    for(const p of [a,b]){
+      panel(glass,p(-3.39,7.41),p(3.39,7.41),p(3.39,9.51),p(-3.39,9.51));
+      if(near)for(let i=-1;i<=1;i++)beam(white,p(i*1.7,7.39),p(i*1.7,9.53),.11);
+    }
+    if(near){
+      for(let j=0;j<10;j++){
+        const y=3.14+j*.33;
+        box(j%3?timber:0x9b603a,s*2.83,y,0,.081,.303,5.7,false);
+        box(j%3?timber:0x9b603a,0,y,s*2.96,5.56,.303,.081,false);
+      }
+      for(const z of [-1.76,1.76]){
+        box(oak,s*2.9,4.68,z,.13,1.62,1.56,false);
+        const g=(u,y)=>v(s*2.98,y,z-s*u);
+        panel(glass,g(-.67,4),g(.67,4),g(.67,5.36),g(-.67,5.36));
+      }
+    }
+  }
+  box(oak,0,9.59,0,8.51,.29,8.51,false);
+  const gable=new T.Shape();
+  gable.moveTo(-4.22,0);gable.lineTo(0,2.87);gable.lineTo(4.22,0);
+  part(new T.ExtrudeGeometry(gable,{depth:8.44,bevelEnabled:false}).translate(0,0,-4.22)
+    .rotateY(pi/2),timber,0,9.65,0,false);
+  // Stepped contacts avoid an invisible full-height box out to the eaves.
+  for(let j=0;j<3;j++)m.solid(0,10+j,0,9,1,8.45-2.9*j);
+  for(const s of [-1,1]){
+    const slope=Math.atan(.68)*s;
+    part(new T.BoxGeometry(9.54,.26,5.91).rotateX(slope),roof,0,10.94,s*2.4,false);
+    if(near)for(let j=-5;j<=5;j++)
+      part(new T.BoxGeometry(.061,.08,5.89).rotateX(slope),0x782d26,.88*j,11.07,s*2.49,false);
+    box(steel,0,9.28,s*4.79,9.63,.19,.16,false);
+    for(const t of [-1,1])beam(white,v(t*4.79,9.3,s*4.83),v(t*4.79,12.58,0),.18);
+  }
+  box(oak,0,12.64,0,9.72,.24,.31,false);
+  box(steel,-2.57,11.58,2.34,.95,3.17,.84);
+  box(dark,-2.57,13.2,2.34,1.17,.19,1.09,false);
+  box(steel,1.81,13.89,0,.15,2.62,.15);
+  box(roof,1.81,15.16,0,.39,.27,.39,false);
+  box(dark,4.26,10.53,0,.14,1.22,3.69,false);
+  face(sign(index),4.35,10.53,0,3.54,1.06);
+  box(oak,3.08,1.28,0,.24,2.56,1.72,false);
+  face(glass,3.21,1.79,0,1.36,1.01);
+  box(oak,3.57,2.72,0,1.38,.19,2.4,false);
+  if(near)for(let j=0;j<3;j++)box(white,1.81,13.68+j*.47,0,.07,.079,1.94-.32*j,false);
 }
 
 function shelters(m,near){
@@ -373,7 +607,8 @@ export function airfieldBuildings(group,fields){
     tower.y=heightAt(tower.x,tower.z);
     groundPad(tower.x,tower.z,9,7,r.heading,.79);
     paintLane([tower,point(-r.width/2-8,110-r.length/2)],1.86,.79);
-    install(group,material,r.name+' ATC',tower,r.heading,540,(m,near)=>controlTower(m,near,r,index));
+    const {build,lamp:[dx,dy,dz]}=towers[r.kind];
+    install(group,material,r.name+' ATC',tower,r.heading,540,(m,near)=>build(m,near,index));
     if(r.kind==='military'||r.kind==='test'){
       const yard=point(-r.width/2-32,r.length/2-210);
       for(const z of [-48,0,48]){
@@ -382,6 +617,6 @@ export function airfieldBuildings(group,fields){
       }
       install(group,material,r.name,yard,r.heading,980,r.kind==='test'?rangeControl:shelters);
     }
-    return tower;
+    return v(tower.x+dx*r._c+dz*r._s,tower.y+dy,tower.z-dx*r._s+dz*r._c);
   });
 }

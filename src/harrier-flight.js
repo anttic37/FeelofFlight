@@ -24,6 +24,7 @@ export class HarrierFlight extends FlightModel {
     this.vectorMode=vertical?'hover':'flight';
     this.nozzle=this.nozzleTarget=vertical?90:0;
     this.hoverAssist=false;
+    this.rollingDeparture=false;
     this.thrust=this.surge=this.wash=this.vectorSpeed=0;
     this.hoverPower=Math.min(1,Math.sqrt(this.mass*g/(this.maxThrust*densityRatio(this.pos.y)**.72*.975)));
   }
@@ -131,7 +132,19 @@ export class HarrierFlight extends FlightModel {
     const aeroPitch=clamp((trim-alpha)*3.9-.045*(v.y-(this.hoverAssist?(c.lift||0)*3:0))*(this.hoverAssist?1:.14),-1.2,1.2)+c.pitch*clamp(83/Math.max(1,forward),.24,.87);
     const rudder=s.rudder*s.fin;
     const roll=(s.aileronPort*s.wingPort+s.aileronStarboard*s.wingStarboard)*.5;
-    const pitchRate=(targetPitch+.37*c.pitch-pitch)*jet*2.7+blend*aeroPitch*tail;
+    // On a rolling departure a held stick used to command ~50 deg/s as
+    // soon as the wheels unloaded. Ease out of the rotation attitude as
+    // the tail clears the runway, then blend back to normal pitch authority.
+    let pitchRate=(targetPitch+.37*c.pitch-pitch)*jet*2.7+blend*aeroPitch*tail;
+    if(this.rollingDeparture){
+      const clearance=height-this.groundHeight();
+      if(this.grounded||clearance>=9||v.y<0||vertical>=.5)this.rollingDeparture=false;
+      else if(c.pitch>0){
+        const protect=1-smoothstep(clearance,.35,9);
+        const limit=3*Math.min(12*rad-pitch,11.75*rad-a);
+        pitchRate-=protect*Math.max(0,pitchRate-limit);
+      }
+    }
     const level=this.hoverAssist?clamp(-bank*2.1,-1.7,1.7):-.085*Math.sin(bank);
     const rollRate=(targetBank-.51*c.roll-bank)*jet*3.1+blend*(level-2.28*c.roll)*roll+
       (s.wingStarboard-s.wingPort)*blend*2.6;
@@ -143,13 +156,16 @@ export class HarrierFlight extends FlightModel {
       const along=approach(-sy*v.x-cy*v.z,0,friction*dt);
       const slide=damp(cy*v.x-sy*v.z,0,9,dt);
       v.x=cy*slide-sy*along;v.z=-sy*slide-cy*along;
-      const rotate=clamp(c.pitch,0,1)*smoothstep(along,45,70)*.205;
+      const pull=clamp(c.pitch,0,1);
+      const rotate=(2-pull)*pull*smoothstep(forward,35,62)*.19*tail;
       this.quat.setFromEuler(t.e.set(damp(pitch,rotate,3,dt),yaw-c.yaw*clamp(along*.07,0,.68)*dt,damp(bank,0,9,dt),'YXZ'));
       w.set(0,0,0);
       // During an assisted landing keep the brakes set while the engine
       // spools down, so residual lift cannot bounce us off the wheels.
-      if(force.y>0&&!c.brake)this.grounded=false;
-      else v.y=0;
+      if(force.y>0&&!c.brake){
+        this.grounded=false;
+        this.rollingDeparture=vertical<.5&&forward>35;
+      }else v.y=0;
     }else{
       w.x=damp(w.x,pitchRate,5.2,dt);
       w.y=damp(w.y,yawRate,4.6,dt);

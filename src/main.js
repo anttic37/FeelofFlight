@@ -529,7 +529,8 @@ input.onPrimary=()=>{
   if(isHarrier&&inFlight()&&!phys.crashed){
     if(input.brake&&!phys.grounded)return hud.msg('RELEASE SHIFT OR PAD A BEFORE TRANSITION',1600);
     phys.toggleVector();
-    hud.msg(phys.vectorMode==='flight'?'FORWARD · HOLD X THROUGH TRANSITION':'VECTOR DOWN · HOLD SHIFT TO HOVER',2600);
+    const forwardHint=phys.grounded?'ROLLING TAKEOFF · X POWER · S NOSE UP':'FORWARD · HOLD X THROUGH TRANSITION';
+    hud.msg(phys.vectorMode==='flight'?forwardHint:'VECTOR DOWN · HOLD SHIFT TO HOVER',2600);
     return;
   }
   if(inFlight()&&!phys.grounded&&!phys.crashed)drops?.tap();

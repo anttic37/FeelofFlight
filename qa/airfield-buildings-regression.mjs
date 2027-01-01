@@ -14,14 +14,14 @@ const ctx=new Proxy({createLinearGradient:()=>({addColorStop(){}})},
   {get:(target,key)=>target[key]??(()=>{})});
 globalThis.document={createElement:()=>({getContext:()=>ctx})};
 
-const kinds=new Set();
+const kinds=new Set(),heights=[new Set(),new Set()];
 for(const seed of [1,3]){
   setTerrainSeed(seed);
   const scene=new T.Scene(),group=new T.Group();
   scene.add(group);
   group.userData.collisionObstacle=true;
-  const towers=airfieldBuildings(group,RUNWAYS);
-  assert.equal(towers.length,RUNWAYS.length);
+  const beacons=airfieldBuildings(group,RUNWAYS);
+  assert.equal(beacons.length,RUNWAYS.length);
   const camera=new T.PerspectiveCamera(),world=createCollisionWorld(scene);
   world.refresh();
   const materials=new Set();
@@ -54,9 +54,18 @@ for(const seed of [1,3]){
   }
   for(const [i,r] of RUNWAYS.entries()){
     kinds.add(r.kind);
-    const tower=group.children.find(o=>o.position.equals(towers[i]));
+    const tower=group.getObjectByName(r.name+' ATC');
     assert.equal(tower.name,r.name+' ATC');
-    assert.ok(across(tower,13,0));
+    const light=tower.worldToLocal(beacons[i].clone());
+    for(const [level,mesh] of tower.children.entries()){
+      const positions=mesh.geometry.attributes.position,p=new T.Vector3();
+      let nearest=Infinity;
+      for(let j=0;j<positions.count;j++)nearest=Math.min(nearest,p.fromBufferAttribute(positions,j).distanceTo(light));
+      assert.ok(nearest<.6,r.kind+' beacon must meet the mast');
+      mesh.geometry.computeBoundingBox();
+      heights[level].add(Math.round(mesh.geometry.boundingBox.max.y));
+    }
+    assert.ok(across(tower,({civil:13,military:14,test:16,alpine:8})[r.kind],0));
     assert.equal(across(tower,5,8),null);
     if(r.kind==='military'){
       const site=group.getObjectByName(r.name);
@@ -72,4 +81,5 @@ for(const seed of [1,3]){
   }
 }
 assert.deepEqual(kinds,new Set(['civil','test','military','alpine']));
+for(const h of heights)assert.equal(h.size,kinds.size,'distinct tower profiles at both distances');
 console.log('Airfields: both detail levels, all tower types and open service lanes verified');

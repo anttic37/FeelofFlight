@@ -83,6 +83,20 @@ reset();
 p.toggleVector();
 fly(10,{pitch:.55});
 assert.ok(!p.grounded&&!p.crashed&&p.pos.y>10,'rolling takeoff');
+// A keyboard pull stays at full deflection across wheel unloading.
+for(const overdrive of [0,1]){
+  reset();
+  p.toggleVector();
+  for(let frame=0;frame<660&&p.clearance<10&&!p.crashed;frame++){
+    fly(1/60,{pitch:1,overdrive:frame>150?overdrive:0});
+    if(p.clearance<.5){
+      const pitch=new THREE.Euler().setFromQuaternion(p.quat,'YXZ').x;
+      assert.ok(pitch<.25,'tail must clear the runway at rotation');
+    }
+  }
+  assert.ok(!p.grounded&&!p.crashed&&p.clearance>=10,'full stick rolling departure');
+  assert.ok(!p.rollingDeparture,'restore full pitch authority once clear');
+}
 reset(42);
 fly(.4,{vector:1});
 checkOutlets(98);

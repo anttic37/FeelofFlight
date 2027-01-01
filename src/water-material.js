@@ -4,6 +4,12 @@ import { WATER_SIZE } from './coastcore.js';
 import { CLOUD_SHADOW } from './cloudshadow.js';
 import { waterFX, waterFXGLSL } from './water-disturbance.js';
 
+// daynight updates these uniforms in place through the ocean. Inland water
+// shares them even when its material is compiled later in the flight.
+export const waterSky = {
+  uZenith: { value: SKY.zenith.clone() }, uHorizon: { value: SKY.horizon.clone() },
+};
+
 // One radiance model: absorption + Fresnel sky + a rough sun reflection.
 // BasicMaterial supplies Three's output/tone-mapping plumbing, without adding
 // a second, flat-normal standard-material light response to the animated sea.
@@ -13,7 +19,7 @@ export function createWaterMaterial() {
     uExposureTex: { value: null }, uExposureOn: { value: 0 },
     uTime: { value: 0 }, uWaveMix: { value: 0 },
     uSunDir: { value: SUN_DIR.clone() },
-    uZenith: { value: SKY.zenith.clone() }, uHorizon: { value: SKY.horizon.clone() },
+    ...waterSky,
     uHaze: { value: SKY.haze.clone() }, uGlow: { value: SKY.glow.clone() },
     uSunHalo: { value: 1 }, uSurfaceTint: { value: SURFACE_TINT },
     uShoreTex: { value: null }, uShoreOn: { value: 0 },

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {basinHeight,localPoint} from './island-sites.js';
-import {SKY,SURFACE_TINT,SUN_DIR} from './atmosphere.js';
+import {waterSky} from './water-material.js';
+import {SURFACE_TINT,SUN_DIR} from './atmosphere.js';
 
 // One mipmapped noise field for the wind ripples, spill and turbulent tail.
 // All offsets are in simulation seconds, so the water pauses with the flight.
@@ -87,8 +88,8 @@ export function addBasinWater(parent,site,clock){
  const base=lake.onBeforeCompile;
  lake.onBeforeCompile=(shader,r)=>{
   base.call(lake,shader,r);
-  Object.assign(shader.uniforms,waterFX,{seconds:clock,sprayMap:map,lakeSky:{value:SKY.zenith},
-   lakeHorizon:{value:SKY.horizon},lakeTint:{value:SURFACE_TINT},lightDir:{value:SUN_DIR}});
+  Object.assign(shader.uniforms,waterFX,{seconds:clock,sprayMap:map,lakeSky:waterSky.uZenith,
+   lakeHorizon:waterSky.uHorizon,lakeTint:{value:SURFACE_TINT},lightDir:{value:SUN_DIR}});
   shader.vertexShader='attribute vec2 bed; varying vec3 vPool,vLakeWorld; varying float vLower;\n'+shader.vertexShader
    .replace('#include <begin_vertex>',`#include <begin_vertex>
     vLower=bed.y;

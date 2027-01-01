@@ -166,9 +166,9 @@ export function createRunways(scene) {
     socks.push({ pivot, tilt, ph: socks.length * 2.7 });
   }
 
-  const towerAt=airfieldBuildings(group,RUNWAYS);
+  const beacons=airfieldBuildings(group,RUNWAYS);
   const beaconInst=new THREE.InstancedMesh(new THREE.SphereGeometry(.36,8,6),
-    new THREE.MeshBasicMaterial(),towerAt.length);
+    new THREE.MeshBasicMaterial(),beacons.length);
   group.add(beaconInst);
   const _bc=new THREE.Color();
 
@@ -272,15 +272,15 @@ export function createRunways(scene) {
     // sharp flash, not a fade — hence the narrow pulse rather than a sine
     // Instanced now, so the flash is per-instance colour and per-instance scale rather than
     // a material and a transform per tower.
-    for (let i = 0; i < towerAt.length; i++) {
+    for (let i = 0; i < beacons.length; i++) {
       const ph = (time * 0.55 + i * 1.37) % 1;
       const flash = ph < 0.11 ? 1 : (ph < 0.5 && ph > 0.39 ? 0.75 : 0.06);
       // x2.6 so the peak crosses the 1.25 bloom threshold: the pulse pattern was already
       // here, but it topped out at exactly 1.0 — a flash that could never actually flash
       beaconInst.setColorAt(i, _bc.setRGB(flash * 2.6, flash * (0.55 + 0.45 * flash) * 2.6, flash * 0.91));
       const sc = 0.55 + flash * 0.75;
-      const t = towerAt[i];
-      mtx.makeScale(sc,sc,sc).setPosition(t.x,t.y+18.28,t.z);
+      const t = beacons[i];
+      mtx.makeScale(sc,sc,sc).setPosition(t.x,t.y,t.z);
       beaconInst.setMatrixAt(i, mtx);
     }
     beaconInst.instanceMatrix.needsUpdate = true;
