@@ -42,7 +42,7 @@ for(const heavy of [false,true]){
     for(let i=0;i<Math.round(seconds*hz);i++){
       phys.pos.addScaledVector(phys.vel,1/hz);
       drops.update(1/hz,phys,held,abandoned);
-      if(drops.stats().tracking){
+      if(drops.stats().tracking||drops.following){
         camera.position.copy(phys.pos);
         drops.follow(1/hz);
         assert.ok(camera.position.toArray().every(Number.isFinite));
@@ -121,6 +121,30 @@ for(const heavy of [false,true]){
   assert.ok(drops.root.children.every(m=>!m.visible));
   assert.equal(drops.stats().air,0);
   assert.equal(plane.doors[0].door.rotation.z,0);
+  phys.crashed=false;water=false;
+  assert.equal(drops.special(),heavy);
+  if(heavy){
+    assert.equal(drops.special(),false);
+    advance(.6,60,false);
+    assert.ok(drops.following);
+    assert.equal(drops.stats().released,1);
+    advance(3,60,false);
+    assert.equal(drops.stats().hits,1);
+    assert.ok(drops.stats().specialAge>0&&cues.includes('nuclear'));
+    assert.equal(drops.special(),false);
+    assert.ok(shocks.at(-1).r>100);
+    advance(17,30,false);
+    assert.equal(drops.stats().tracking,false);
+    drops.reset();water=true;
+    assert.ok(drops.special());
+    advance(3,30,false);
+    assert.ok(drops.stats().specialAge>0);
+    assert.equal(drops.toggle(),false);
+    advance(1.5,30,false);
+    assert.ok(!drops.following);
+    drops.reset();
+    assert.ok(drops.root.children.every(m=>!m.visible));
+  }
   console.log(heavy?'B-52':'B-17','5s releases',rates,'continuous hits',hits);
 }
 

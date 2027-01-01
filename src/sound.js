@@ -141,7 +141,7 @@ export class SoundFX {
         this.pegasus=[layer('lowpass',0,.19),layer('bandpass',-.85,.48),layer('bandpass',.85,.85)];
         voice.fan.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(6),new Float32Array([0,1,.34,.15,.07,.025])));
       }else if(!this.isX15)this.initBurst();
-    }
+    }else if(this.isMustang)this.initBurst();
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.loop = true;
@@ -248,6 +248,15 @@ export class SoundFX {
     let rough=0,low=0;
     for(let i=0;i<data.length;i++){
       const a=i*Math.PI/rate;
+      if(this.isMustang){
+        // A tight, staggered rattle rather than the A-10's continuous growl.
+        const u=(i/rate*18)%1,attack=Math.exp(-u*6);
+        const grit=Math.random()*2-1;
+        rough+=.18*(grit-rough);
+        data[i]=Math.tanh(attack*(1.9*grit+Math.sin(52*u+5*(1-attack)))+
+          rough*(.7+1.5*Math.exp(-Math.abs(u-.43)*12)))*Math.min(1,i/50,(data.length-1-i)/50);
+        continue;
+      }
       const phase=84*a+.72*Math.sin(a*7)+.33*Math.sin(a*15);
       const bite=(1-Math.cos(phase))**3*.125;
       const grain=Math.random()*2-1;
@@ -286,9 +295,9 @@ export class SoundFX {
       }
       param.setTargetAtTime(value,t,tau);
     };
-    set(this.burst.rate,on?1.06:.68,on ? .063:.087);
+    set(this.burst.rate,on?(this.isMustang?1:1.06):.68,on ? .063:.087);
     set(this.burst.gain,on ? .81:0,on ? .007:cut ? .006:.041);
-    set(this.tail.gain,on ? .69:0,on ? .044:cut ? .006:.134);
+    set(this.tail.gain,on ? (this.isMustang?.28:.69):0,on ? .044:cut ? .006:.134);
     set(this.punch.gain,on ? .52:0,.005);
     if(on){
       set(this.punch.hz,172,.002);
@@ -303,12 +312,12 @@ export class SoundFX {
 
   cue(kind,distance=0,strength=1){
     const ctx=this.ctx;
-    const heavy=kind==='thunder';
-    if(!ctx||this.muted||distance>(heavy?5600:1500))return;
+    const nuclear=kind==='nuclear',heavy=kind==='thunder'||nuclear;
+    if(!ctx||this.muted||distance>(nuclear?24000:heavy?5600:1500))return;
     if(heavy){
       // A dense string of hits shares a rumbling tail. Limit overlapping
       // voices when several impacts arrive in the same audio frame.
-      if(ctx.currentTime<this.nextThunder)return;
+      if(!nuclear&&ctx.currentTime<this.nextThunder)return;
       this.nextThunder=ctx.currentTime+.12;
     }
     const [duration,hz,cut,gain,body]={
@@ -319,14 +328,18 @@ export class SoundFX {
       rip:[.48,370,8500,.99,.24],pilotChute:[.31,243,7600,.27,.03],canopy:[1.05,87,2850,.85,.27],
       land:[.34,97,830,.47,.29],splash:[1.21,76,2900,.74,.18],
       drop:[.26,237,1350,.29,.12],boom:[1.72,119,1200,1.27,.62],
+      nuclear:[9,122,4600,1.63,.88],
       thunder:[2.65,89+Math.random()*18,2400,1.18,.49]
     }[kind];
-    const t=ctx.currentTime,level=strength/(1+distance/(heavy?630:204));
+    const t=ctx.currentTime,level=strength/(1+distance/(nuclear?7000:heavy?630:204));
     const src=ctx.createBufferSource(),tone=ctx.createOscillator(),filter=ctx.createBiquadFilter();
     src.buffer=this.noiseBuf;
     if(heavy)src.loop=true;
     filter.type='lowpass';filter.frequency.setValueAtTime(heavy?Math.max(390,cut/(1+distance/500)):cut,t);
-    if(heavy)filter.frequency.exponentialRampToValueAtTime(280,t+.15);
+    if(nuclear){
+      filter.frequency.exponentialRampToValueAtTime(230,t+.24);
+      filter.frequency.exponentialRampToValueAtTime(680,t+1.1);
+    }else if(heavy)filter.frequency.exponentialRampToValueAtTime(280,t+.15);
     filter.frequency.exponentialRampToValueAtTime(heavy?65:cut*.15,t+duration);
     tone.frequency.setValueAtTime(hz,t);
     if(heavy)tone.frequency.exponentialRampToValueAtTime(47,t+.125);
@@ -335,10 +348,19 @@ export class SoundFX {
       const env=ctx.createGain();
       env.gain.setValueAtTime(0,t);
       env.gain.linearRampToValueAtTime(volume*level,t+(kind==='squib'||kind==='charge'?.003:.014));
+      if(nuclear){
+        env.gain.exponentialRampToValueAtTime(volume*level*.17,t+.45);
+        env.gain.exponentialRampToValueAtTime(volume*level*(node===src?.83:.44),t+1.04);
+        env.gain.exponentialRampToValueAtTime(volume*level*.2,t+2.6);
+      }
       env.gain.exponentialRampToValueAtTime(.0001,t+len);
       if(node===src)node.connect(filter).connect(env);else node.connect(env);
       env.connect(this.master);
-      node.onended=()=>{node.disconnect();env.disconnect();if(node===src)filter.disconnect();};
+      if(nuclear)this.impactVoices.add(node);
+      node.onended=()=>{
+        if(nuclear)this.impactVoices.delete(node);
+        node.disconnect();env.disconnect();if(node===src)filter.disconnect();
+      };
       if(heavy&&node===src)node.start(t,Math.random());else node.start(t);
       node.stop(t+len);
     };

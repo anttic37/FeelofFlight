@@ -2,10 +2,10 @@ import * as T from 'three';
 
 // Arcade light pulses. All visuals share a fixed pool, including the little
 // radial streaks on contact. No damage, scoring or changes to the island.
-export function createPulseFX(scene,fx,sound,surfaceAt,plane){
+export function createPulseFX(scene,fx,sound,surfaceAt,plane,wingGuns=false){
   const pool=n=>Array.from({length:n},()=>({pos:new T.Vector3(),v:new T.Vector3(),life:0}));
   // Keep the entire visible trail resident even in a sustained burst.
-  const duration=7,lights=pool(Math.ceil(duration*22)+4),sparks=pool(120),rings=pool(12);
+  const duration=wingGuns?4:7,lights=pool(Math.ceil(duration*(wingGuns?36:22))+4),sparks=pool(120),rings=pool(12);
   const inverse=new T.Vector3(),item=new T.Object3D(),axis=new T.Vector3(0,0,1);
   const tint=new T.Color(),blue=new T.Color(0x86d4fa),warm=new T.Color(0xff9827),hot=new T.Color(0xffedb5);
   const earth=new T.Color(0xd6924e),snow=new T.Color(0xcde6ef);
@@ -29,7 +29,7 @@ export function createPulseFX(scene,fx,sound,surfaceAt,plane){
     }
     return g.setAttribute('color',colors);
   }
-  const streaks=batch(tapered(),lights.length+sparks.length+1,.91);
+  const streaks=batch(tapered(),lights.length+sparks.length+6,.91);
   const glow=batch(tapered(),lights.length,.135);
   streaks.material.vertexColors=glow.material.vertexColors=true;
   const ripple=batch(new T.RingGeometry(.87,1,36),12,.45);
@@ -80,7 +80,7 @@ export function createPulseFX(scene,fx,sound,surfaceAt,plane){
     [.36,'#ff641c66'],[.53,'#ff3d001a'],[1,'#ff390000']])glowMap.addColorStop(u,color);
   g.fillStyle=glowMap;g.fillRect(0,0,128,128);
   const heatTex=new T.CanvasTexture(plume);
-  const jets=plane.sides.map(()=>{
+  const jets=(wingGuns?[]:plane.sides).map(()=>{
     const halo=flare.clone();halo.material=flare.material.clone();
     halo.material.map=heatTex;
     halo.visible=false;scene.add(halo);return halo;
@@ -102,10 +102,17 @@ export function createPulseFX(scene,fx,sound,surfaceAt,plane){
   shells.instanceMatrix.setUsage(T.DynamicDrawUsage);
   shells.count=0;shells.frustumCulled=false;shells.visible=false;scene.add(shells);
   let slot=0;
-  function toss(phys,age){
+  function toss(phys,age,port){
     const p=brass[slot++%brass.length],r=Math.random;
-    p.pos.set(.7,-.82,-3.6).applyQuaternion(phys.quat).add(phys.pos).addScaledVector(phys.vel,-age);
-    p.v.set(6+9*r(),-2-5*r(),2+8*r()).applyQuaternion(phys.quat).add(phys.vel);
+    if(port){
+      p.pos.set(0,-.16,.62).applyQuaternion(phys.quat).add(port.pos);
+      p.v.set(port.side*(2+3*r()),-4-4*r(),1+5*r());
+    }else{
+      p.pos.set(.7,-.82,-3.6).applyQuaternion(phys.quat).add(phys.pos);
+      p.v.set(6+9*r(),-2-5*r(),2+8*r());
+    }
+    p.pos.addScaledVector(phys.vel,-age);
+    p.v.applyQuaternion(phys.quat).add(phys.vel);
     p.rx=r()*6.28;p.ry=r()*6.28;p.rate=10+r()*21;p.turn=r()*28-14;
     p.life=1.35;p.skip=age;
   }
@@ -119,11 +126,42 @@ export function createPulseFX(scene,fx,sound,surfaceAt,plane){
       if(p.life<=0||p.pos.y<0){p.life=0;continue;}
       p.rx+=p.rate*h;p.ry+=p.turn*h;
       item.rotation.set(p.rx,p.ry,p.ry*.58);item.position.copy(p.pos);
-      item.scale.setScalar(.38*T.MathUtils.smoothstep(p.life,0,.41));
+      item.scale.setScalar((wingGuns?.18:.38)*T.MathUtils.smoothstep(p.life,0,.41));
       item.updateMatrix();shells.setMatrixAt(shells.count++,item.matrix);
     }
     shells.visible=shells.count>0;
     if(shells.visible)shells.instanceMatrix.needsUpdate=true;
+  }
+  // Bind to the front rings of the six Blender gun ports. Sample only
+  // during a burst, using the same morph weights as the flexing wing.
+  const ports=[],point=new T.Vector3(),aim=new T.Vector3();
+  if(wingGuns){
+    plane.group.traverse(node=>{
+      const match=node.name.match(/(port|starboard)_gun_port_([123])$/);
+      if(!match)return;
+      const samples=[],sprite=flare.clone();
+      sprite.material=flare.material.clone();scene.add(sprite);
+      let min=Infinity;
+      for(const mesh of node.children)if(mesh.isMesh){
+        for(let i=0;i<mesh.geometry.attributes.position.count;i++){
+          mesh.getVertexPosition(i,point);
+          min=Math.min(min,point.z);
+          samples.push({mesh,i,z:point.z});
+        }
+      }
+      const side=match[1]==='port'?-1:1;
+      ports[(Number(match[2])-1)*2+(side>0?1:0)]={
+        side,sprite,pos:new T.Vector3(),life:0,rim:samples.filter(p=>p.z<min+.003)
+      };
+    });
+  }
+  function locate(port){
+    port.pos.set(0,0,0);
+    for(const {mesh,i} of port.rim){
+      mesh.getVertexPosition(i,point).applyMatrix4(mesh.matrixWorld);
+      port.pos.add(point);
+    }
+    port.pos.divideScalar(port.rim.length);
   }
   let cursor=0,spark=0,ring=0,charge=0,flash=0,bursts=0,hits=0;
   const start=new T.Vector3(),last=new T.Vector3(),forward=new T.Vector3();
@@ -151,6 +189,7 @@ export function createPulseFX(scene,fx,sound,surfaceAt,plane){
     for(const mesh of meshes){mesh.count=0;mesh.visible=false;}
     cursor=bursts=hits=charge=flash=0;
     flare.visible=false;
+    for(const port of ports){port.life=0;port.sprite.visible=false;}
     for(const jet of jets)jet.visible=false;
     sound.pulseTone(false);
   }
@@ -171,21 +210,40 @@ export function createPulseFX(scene,fx,sound,surfaceAt,plane){
     charge=active ? Math.max(-.1,charge-dt) : 0;
     flash=Math.max(0,flash-dt);
     forward.set(0,0,-1).applyQuaternion(phys.quat);
-    // One fictional emitter locked to the model's nose in all three views.
-    start.set(0,-.21,-8.83).applyQuaternion(phys.quat).add(phys.pos);
+    if(wingGuns){
+      for(const port of ports){
+        port.life=Math.max(0,port.life-dt);
+        if(port.life)locate(port);
+      }
+    }else start.set(0,-.21,-8.83).applyQuaternion(phys.quat).add(phys.pos);
     while(active&&charge<0){
       const p=lights[cursor++%lights.length];
+      const port=wingGuns?ports[bursts%6]:null;
+      if(port){
+        if(!port.life)locate(port);
+        start.copy(port.pos);
+        port.life=.057;
+        aim.set((Math.random()-.5)*.011,(Math.random()-.5)*.008,-1).applyQuaternion(phys.quat);
+      }else aim.copy(forward);
       p.pos.copy(start);
-      p.v.copy(forward).multiplyScalar(314).add(phys.vel);
+      p.v.copy(aim).multiplyScalar(wingGuns?382:314).add(phys.vel);
       // Distribute pulses between frames, including a long frame.
       p.pos.addScaledVector(p.v,-dt-charge).addScaledVector(phys.vel,charge);
-      p.life=duration;p.bright=bursts%3===0;flash=.076;bursts++;
-      fx.pulseMist(start,phys.vel);
-      toss(phys,-charge);
-      charge+=1/(14+8*plane.spin);
+      p.life=duration;p.bright=bursts%(wingGuns?5:3)===0;flash=.076;bursts++;
+      if(!wingGuns||bursts%3===0)fx.pulseMist(start,phys.vel);
+      toss(phys,-charge,port);
+      charge+=1/(wingGuns?36:14+8*plane.spin);
     }
     if(active||shells.visible)tumble(dt);
-    flare.visible=flash>0&&!phys.crashed;
+    for(const port of ports){
+      const f=port.sprite,k=port.life/.057;
+      f.visible=k>0&&!phys.crashed;
+      if(!f.visible)continue;
+      f.position.copy(port.pos).addScaledVector(forward,.34);
+      f.material.opacity=k;f.scale.setScalar(1.27+k*1.68);
+      streak(f.position,forward,k*.095,k*.59,hot);
+    }
+    flare.visible=!wingGuns&&flash>0&&!phys.crashed;
     if(flare.visible){
       const k=.48+.51*flash/.076+.32*plane.kick;
       flare.position.copy(start).addScaledVector(forward,1.08);
@@ -198,6 +256,7 @@ export function createPulseFX(scene,fx,sound,surfaceAt,plane){
       const n=Math.max(1,Math.ceil(dt*46));
       for(let j=0;j<n;j++){
         p.pos.addScaledVector(p.v,dt/n);
+        if(p.pos.y>2000){last.copy(p.pos);continue;}
         const s=surfaceAt(p.pos.x,p.pos.z),y=Math.max(0,s.h);
         if(p.pos.y<=y){
           // Clip the visual at the surface even on a long frame.
@@ -216,7 +275,7 @@ export function createPulseFX(scene,fx,sound,surfaceAt,plane){
         const age=duration-p.life,fade=T.MathUtils.smoothstep(p.life,0,1.35);
         // Preserve a small apparent width in the chase view. Fade the
         // colour and halo together at the outer edge of the effect.
-        const size=.112+Math.min(1.62,age*(p.bright?.29:.21));
+        const size=wingGuns?.061+age*.13:.112+Math.min(1.62,age*(p.bright?.29:.21));
         const color=tint.copy(p.bright?hot:warm).multiplyScalar(fade);
         streak(p.pos,p.v,size,Math.min(p.bright?6.2:3.1,age*142),color,
           p.bright?haloColor.copy(warm).multiplyScalar(fade):null);

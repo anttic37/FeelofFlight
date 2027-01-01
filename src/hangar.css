@@ -1,0 +1,76 @@
+#hangar{
+  position:fixed;inset:0;z-index:110;overflow:auto;display:flex;align-items:flex-start;color:#f2f7fd;
+  background:radial-gradient(ellipse at 50% 24%,#234159,transparent 71%),linear-gradient(180deg,#091928,#050f1b);
+  font:14px system-ui,Arial,sans-serif;--gold:#ffcf81;--line:#99c9e335;
+}
+#hangar section{
+  margin:auto;width:min(94%,128vh,1320px);border:1px solid #729db563;
+  border-radius:20px;overflow:hidden;background:#0b1c2d;box-shadow:0 24px 84px #0005;
+  flex-shrink:0;
+}
+#hangar header{
+  position:relative;isolation:isolate;overflow:hidden;padding:clamp(15px,2.4vh,30px) 3%;
+  background:radial-gradient(ellipse at 74% 40%,#28516e,#10283e 68%);border-bottom:1px solid var(--line)
+}
+#hangar .brand,#hangar .inventory,#hangar small{
+  text-transform:uppercase;letter-spacing:1.75px;font:600 clamp(10px,1.3vh,13px) ui-monospace,Consolas,monospace;
+}
+#hangar .brand{color:var(--gold);display:flex;align-items:center;gap:12px;letter-spacing:3px}
+#hangar h1{font-size:clamp(26px,4.2vh,49px);line-height:1.05;font-weight:600;letter-spacing:-.043em;margin:8px 0 0}
+#hangar .inventory{position:absolute;right:3%;top:50%;transform:translateY(-50%);color:#92bcd5;text-align:right}
+#hangar .inventory b{display:block;color:white;margin-top:8px}
+#hangar .drawing,#hangar .art::before{
+  position:absolute;inset:0 0 0 36%;z-index:-1;background-image:linear-gradient(#a5d6ef12 1px,transparent 1px),linear-gradient(90deg,#a5d6ef12 1px,transparent 1px);
+  background-size:23px 23px;mask-image:linear-gradient(90deg,transparent,#000 38%,#000 65%,transparent);
+}
+#hangar .drawing svg{height:106%;width:100%;margin-top:-.6%;color:#a5d9f6}
+#hangar .fleet{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.45vh;padding:2vh 2%}
+#hangar button{
+  cursor:pointer;position:relative;text-align:left;overflow:hidden;padding:0;
+  color:inherit;border:1px solid #8cc1e54a;border-radius:12px;background:#10263b;transition:background-color .18s,border-color .18s;
+}
+#hangar .art{position:relative;isolation:isolate;display:block;overflow:hidden;height:clamp(94px,15.7vh,202px);
+  background:radial-gradient(ellipse at 53% 52%,#517695,#234562 62%,#122c43)}
+#hangar .art::before{content:'';inset:0;mask-image:none;background-size:26px 26px}
+#hangar .art::after{content:'';position:absolute;inset:9% auto auto 50%;height:81%;aspect-ratio:1;border:1px dashed #c7ecff33;transform:translateX(-50%);border-radius:50%;z-index:-1}
+#hangar img{position:relative;width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(3px 11px 6px #04122488);transition:transform .32s ease}
+#hangar kbd{font-size:12px}
+#hangar .art kbd{position:absolute;top:10px;left:10px}
+#hangar .meta{display:block;padding:1.15vh 5%;position:relative;border-top:1px solid var(--line)}
+#hangar strong{display:block;font:600 clamp(15px,2.15vh,23px) system-ui;letter-spacing:-.02em}
+#hangar small{display:block;color:#a6c4da;margin-top:4px;letter-spacing:.65px;font-size:clamp(10px,1.19vh,12px)}
+#hangar .meta svg{position:absolute;right:5%;top:50%;transform:translateY(-50%);color:#80aecc}
+#hangar button:is(:hover,:focus-visible){outline:1px solid var(--gold);outline-offset:0;border-color:var(--gold);background:#193952}
+#hangar button:is(:hover,:focus-visible) img{transform:translateY(-2%) scale(1.09)}
+#hangar button:is(:hover,:focus-visible) .meta svg{color:var(--gold)}
+#hangar button:is(:hover,:focus-visible) kbd{color:#162537;background:var(--gold);border-color:#ffe6bd;box-shadow:0 2px 0 #915d2e}
+#hangar footer{display:flex;gap:12px;justify-content:space-between;align-items:center;background:#081727;
+  border-top:1px solid var(--line);padding:1.45vh 2.5%;color:#bcd3e4;font-size:13px}
+@media(max-width:980px){
+  #hangar .meta svg{display:none}
+  #hangar small{font-size:10px;letter-spacing:0}
+  #hangar strong{font-size:16px}
+}
+@media(max-width:770px){
+  #hangar section{margin:12px auto}
+  #hangar .fleet{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px}
+  #hangar .inventory{display:none}
+  #hangar .drawing{left:58%}
+  #hangar h1{font-size:26px}
+  #hangar .art{height:110px}
+}
+@media(max-width:530px){
+  #hangar section{width:96%}
+  #hangar header{padding:18px 14px}
+  #hangar .brand{font-size:9px}
+  #hangar .drawing{left:66%;opacity:.6}
+  #hangar h1{font-size:22px}
+  #hangar .fleet{grid-template-columns:1fr}
+  #hangar button{display:flex;align-items:center}
+  #hangar .art{width:39%;height:83px}
+  #hangar .meta{padding:0 3%;width:55%;border:0}
+  #hangar .art kbd{top:3px;left:3px;height:17px;min-width:17px;font-size:10px;padding:0}
+  #hangar strong{font-size:15px}
+  #hangar footer{font-size:10px;flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){#hangar img,#hangar button{transition:none}}

@@ -9,7 +9,7 @@ const isControl = target => target?.isContentEditable || /^(INPUT|TEXTAREA|SELEC
 // Shared by the input router and the flight guide. Aircraft without a
 // special action also accept Space for the normal brake / hover control.
 export function flightActions(id) {
-  const primary = ({a10:'fire', b17:'drop', b52:'drop', harrier:'vector',x15:'launch'})[id] || 'assist';
+  const primary = ({mustang:'fire',a10:'fire', b17:'drop', b52:'drop', harrier:'vector',x15:'launch'})[id] || 'assist';
   const assist = id==='b52'?'Spoilers / brake':id==='x15'?'Speed brake':id==='xe285' ? 'Hover assist' : id==='harrier' ? 'Hover / brake' : 'Brake';
   const exit = ({xe285:'Side exit',flyer:'Roll out',b17:'Belly exit'})[id] || 'Eject';
   return {primary, assist, exit, label:({launch:'Release / engine',fire:'Fire',drop:'Drop bombs',vector:'Hover / flight',assist})[primary]};
@@ -77,7 +77,11 @@ export class Input {
       if(this.jumping){
         if(!['KeyR','KeyT','KeyL','KeyM','KeyV','KeyC','KeyK','KeyJ','F2','Escape','Pause'].includes(e.code))return;
       }
-      if(e.code==='KeyU')this.onWarp?.();
+      if(e.code==='KeyU'){
+        if(aircraft==='b52'){
+          if(!this.paused&&!this.freeCam&&this._focused)this.onSpecialDrop?.();
+        }else this.onWarp?.();
+      }
       if(e.code==='KeyO')this.onFollowDrop?.();
       if (e.code === 'KeyR' && this.onReset) this.onReset();
       if (e.code === 'KeyI') this.invertY = !this.invertY;

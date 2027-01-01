@@ -21,13 +21,13 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier','b52','x15
   input.onDeploy=()=>opens++;
   input.onHelp=()=>guides++;
   input.onJump=()=>{exits++;input.jumping=true;input.resetFlight(0);};
-  const special=['a10','b17','harrier','b52','x15'].includes(id);
+  const special=['mustang','a10','b17','harrier','b52','x15'].includes(id);
   const rows=(ctx={},pad=false)=>new Map(guideGroups(id,ctx,pad).flatMap(g=>g.rows));
   const keys=rows();
   assert.ok(keys.has('F2')&&!keys.has('/'));
   assert.equal(keys.has('G'),!['xe285','flyer'].includes(id));
   assert.equal(keys.has('O'),['b17','b52'].includes(id));
-  assert.equal(keys.has('U'),id==='x15');
+  assert.equal(keys.has('U'),id==='x15'||id==='b52');
   assert.equal(keys.has(', .'),id==='harrier');
   assert.ok(keys.has(special?'Space':'Space / Shift'));
   assert.ok(rows({},true).has(special?'X':'X / A'));
@@ -56,16 +56,20 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier','b52','x15
     assert.ok(input.pitchSm>hoverPitch*1.35&&input.pitchSm<1,'responsive partial pull in wing-borne flight');
     input.resetFlight();
   }
-  const edge=special&&id!=='a10';
+  const fire=id==='a10'||id==='mustang';
+  const edge=special&&!fire;
   assert.equal(flightActions(id).primary==='assist',!special);
-  down('KeyU');step();assert.equal(input.primary,false);up('KeyU');
+  let specials=0;
+  input.onSpecialDrop=()=>specials++;
+  down('KeyU');down('KeyU',{repeat:true});step();assert.equal(input.primary,false);up('KeyU');
+  assert.equal(specials,+(id==='b52'));
   down('Space');step();down('Space',{repeat:true});step();
   assert.equal(input.primary,true);
   assert.equal(input.brake,!special);
   assert.equal(taps,+edge);
   up('Space');step();assert.equal(input.primary,false);
   down('Space');up('Space');step();
-  assert.equal(input.primary,id==='a10','short fire tap');
+  assert.equal(input.primary,fire,'short fire tap');
   step();assert.equal(input.primary,false);
   down('ShiftRight');step();
   assert.equal(input.brake,true);assert.equal(input.throttle,.65);
@@ -77,6 +81,7 @@ for(const id of ['mustang','flyer','u2','xe285','a10','b17','harrier','b52','x15
   assert.equal(opens,1);assert.equal(taps,3*edge);
   up('KeyY');down('KeyY');down('KeyY',{repeat:true});up('KeyY');
   assert.equal(cuts,1);
+  down('KeyU');up('KeyU');assert.equal(specials,+(id==='b52'));
   down('Slash');down('Digit7',{shiftKey:true,key:'/'});assert.equal(guides,0);
   down('KeyH');down('KeyH',{repeat:true});up('KeyH');assert.equal(guides,1);
   let clean=0;input.onCleanView=()=>clean++;

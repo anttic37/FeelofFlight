@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {addNear} from './near-air.js';
 import {strikeWater} from './water-disturbance.js';
 import {SURFACE_TINT} from './atmosphere.js';
 
@@ -25,7 +26,7 @@ function turbulence(){
 
 // One stream handles opaque-coloured smoke, dust and foam. A second
 // additive stream carries the soft flash and hot streaks.
-function stream(root,noise,capacity,glow){
+function stream(root,noise,capacity,glow,local){
   const g=new T.InstancedBufferGeometry(),quad=new T.PlaneGeometry(2,2);
   g.setIndex(quad.index);g.setAttribute('position',quad.attributes.position);
   function attr(name){
@@ -91,7 +92,22 @@ function stream(root,noise,capacity,glow){
           float r=sqrt(r2);
           float body=(1.-smoothstep(.32,.89,r-.61*billow))*(1.-smoothstep(.8,1.,r));
           vec3 light=.08+.92*lightTint;
-          if(kind==3.){
+          if(kind==5.){
+            float d=length(vec2(st.x,st.y*5.));
+            opacity*=(1.-smoothstep(.1,.98,d-.27*billow))*.63;
+            col=vec3(.92,.96,1.)*light;
+          }else if(kind==4.){
+            // Curling fire gives way to sunlit ash with a darker underside.
+            float detail=texture2D(field,uv*5.+grain*.33-t*.019).r-.5;
+            float f=billow+detail*.32;
+            float shade=clamp(.36+.48*st.y-.21*st.x+f*1.48,0.,1.);
+            vec3 ash=mix(vec3(.026,.019,.016),vec3(.79,.71,.64),shade*shade)*light;
+            float hot=clamp(k+f*1.42-.51*r,0.,1.);
+            vec3 fire=mix(vec3(.6,.039,.002),vec3(3.2,.46,.014),smoothstep(.21,.64,hot));
+            fire=mix(fire,vec3(5.,3.1,1.35),smoothstep(.67,1.,hot));
+            col=mix(ash,fire,smoothstep(.15,.43,hot));
+            opacity*=body;
+          }else if(kind==3.){
             float rim=r-.11*billow;
             opacity*=1.-smoothstep(.91,1.,r);
             opacity*=smoothstep(.5,.82,rim)*(1.-smoothstep(.82,.99,rim))*(.8+billow);
@@ -119,7 +135,9 @@ function stream(root,noise,capacity,glow){
   const mesh=new T.Mesh(g,mat);
   mesh.name=glow?'Blast light and embers':'Rolling smoke and spray';
   mesh.frustumCulled=false;mesh.renderOrder=glow?8:7;mesh.visible=false;
-  root.add(mesh);
+  // Depth-tested against the terrain after volumetric clouds, so distant
+  // sky cannot cut holes in a large foreground fireball.
+  if(local)addNear(root,mesh);else root.add(mesh);
   let count=0,base=0;
   function add(x,y,z,r,kind,t,k,alpha,seed,dx=0,dy=0,dz=0){
     if(alpha<.005||count>=capacity)return;
@@ -139,16 +157,96 @@ function stream(root,noise,capacity,glow){
 }
 
 const still=new T.Vector3();
-export function createBlast(root,heavy){
+// One long-lived cinematic effect, independent of the reusable salvo pool.
+// The ring rolls up and out while a narrower column feeds it from below.
+// Keep all lobes in the two existing draw batches and sort only this column.
+function mushroom(cloud,glow){
+  const pos=new T.Vector3(),lobes=Array.from({length:104},()=>({})),sorted=[];
+  let age=Infinity,seed=0,wet=false;
+  const smooth=T.MathUtils.smoothstep;
+  function hit(q,water){
+    pos.copy(q);wet=water;age=0;seed=Math.random()*17;
+    if(water)strikeWater(q,still,3);
+    return {size:1,seed};
+  }
+  let fade;
+  const byDistance=(a,b)=>b.dist-a.dist;
+  function billow(px,py,pz,size,kind,fire,opacity,s,stretch=0){
+      const p=lobes[sorted.length];
+      p.x=pos.x+px;p.y=pos.y+py;p.z=pos.z+pz;p.r=size;p.kind=kind;p.fire=fire;
+      p.alpha=opacity*fade;p.seed=seed+s;p.stretch=stretch;
+      sorted.push(p);
+  }
+  function draw(dt,wind,eye){
+    if(age>=29)return false;
+    const t=age+=dt,blast=1-Math.exp(-t*3.2);
+    fade=1-smooth(t,15,29);
+    const lift=1-Math.exp(-t*.24),rise=45+110*blast+515*lift+7*t;
+    const width=30+155*blast+210*lift+4*t;
+    const heat=.84*Math.exp(-.23*t)+.19*Math.exp(-2*t),x=pos.x,y=pos.y,z=pos.z;
+    const dx=wind.x*t*.78,dz=wind.z*t*.78;
+    cloud.base=glow.base=y;
+    sorted.length=0;
+    const front=40+385*Math.sqrt(t);
+    if(t<6){
+      cloud.add(x,y+8,z,front,3,t,1,.95*(1-t/6),seed);
+      glow.add(x,y+12,z,front*1.35,0,t,.35,.76*Math.exp(-t*.97),seed);
+    }
+    for(let i=0;i<24;i++){
+      const a=i*Math.PI/12+seed,s=Math.sin(i*37+seed),r=(.8+.1*s)*Math.min(front,540+18*t);
+      billow(r*Math.cos(a),16+22*blast+t*4,r*Math.sin(a),40+blast*(96+20*s)+6*t,
+        wet?2:1,0,.91*(1-smooth(t,4,14)),i);
+    }
+    // Dust torn upwards at the base, ash and heated air up the stem.
+    for(let i=0;i<16;i++){
+      const u=i/16,a=i*2.4+t*.76,rad=width*(.035+.035*Math.sin(a));
+      const r=width*(.34+.23*Math.pow(Math.abs(u*2-1),3));
+      billow(dx*u+rad*Math.sin(a),rise*u,dz*u+rad*Math.cos(a),r,4,
+        heat*(.8+.31*Math.cos(a)),.95,33+i,.34);
+    }
+    for(let i=0;i<3;i++){
+      const n=i===0?18:i===1?13:9,roll=2.6*lift+i*1.6;
+      for(let j=0;j<n;j++){
+        const a=j*6.283185/n+seed+i+.012*t,s=Math.sin(47*j+seed+8*i);
+        const r=width*(.69-.25*i+.066*s+.056*Math.sin(roll));
+        const py=rise+width*((i-1)*.178+.077*s-.07*Math.cos(roll+s));
+        billow(dx+r*Math.cos(a),py,dz+r*Math.sin(a),width*(.435+.064*s),4,
+          heat*(1.21-.205*i+.14*s),1,62+i*19+j);
+      }
+    }
+    // A broad white condensation collar spreads through the smoke.
+    if(t<10){
+      const r=width*(.45+.89*smooth(t,.55,6));
+      for(let i=0;i<21;i++){
+        const a=i*6.283185/21;
+        billow(dx*.64+r*Math.sin(a),rise*.66+6*Math.cos(4*a),dz*.64+r*Math.cos(a),r*.24,
+          5,0,.87*smooth(t,.6,1.8)*(1-smooth(t,3,10)),126+i);
+      }
+    }
+    for(const p of sorted)p.dist=(p.x-eye.x)**2+(p.y-eye.y)**2+(p.z-eye.z)**2;
+    sorted.sort(byDistance);
+    for(const p of sorted)cloud.add(p.x,p.y,p.z,p.r,p.kind,t*.61,p.fire,p.alpha,p.seed,0,p.stretch,0);
+    if(t<11){
+      glow.add(x+dx,y+rise,z+dz,width*2.8,0,t,.26,.83*Math.exp(-t*.92),seed);
+      glow.add(x,y+80,z,940,0,t,.98,3.8*Math.exp(-t*5.2),seed);
+    }
+    return true;
+  }
+  return {hit,draw,reset(){age=Infinity;}};
+}
+
+export function createBlast(root,heavy,local=false){
   const limit=heavy?96:18,noise=turbulence();
-  const cloud=stream(root,noise,limit*(heavy?19:7),false);
-  const glow=stream(root,noise,limit*(heavy?14:8),true);
+  const cloud=stream(root,noise,limit*(heavy?19:7)+(heavy?104:0),false,local);
+  const glow=stream(root,noise,limit*(heavy?14:8)+(heavy?4:0),true,local);
   const pool=Array.from({length:limit},()=>({
     pos:new T.Vector3(),age:Infinity,lobes:new Float32Array(12*4)
   }));
+  const special=heavy?mushroom(cloud,glow):null;
   const order=[];
   let cursor=0,active=false;
-  function hit(q,water){
+  function hit(q,water,nuclear=false){
+    if(nuclear&&special){active=true;return special.hit(q,water);}
     const e=pool[cursor++%limit];
     e.pos.copy(q);e.water=water;e.age=0;e.seed=Math.random()*17;
     // Each lobe keeps the same direction throughout the rising plume.
@@ -240,9 +338,11 @@ export function createBlast(root,heavy){
           a,u*speed*.18,(vy-50*t)*.18,v*speed*.18);
       }
     }
+    if(special?.draw(dt,wind,eye))active=true;
     cloud.flush();glow.flush();
   }
   function reset(){
+    special?.reset();
     for(const e of pool)e.age=Infinity;
     active=false;order.length=cursor=0;cloud.flush();glow.flush();
   }

@@ -13,7 +13,7 @@ const profiles={
   flyer:'M0 -36H12V-27H0Z M0 -11H77V12H0Z M3 -27L30 12M9 -27L38 12M6 12L4 29H0 M0 -4H77M0 5H77M55 -11V12M65 -11V12',
   xe285:'M0 -29 Q12 -29 10 -2 L4 14 2 60 0 66Z M14 -25V20M0 -11L14 -9M0 5L14 10M0 -4L53 -33 55 -29 0 1Z M0 -4L34 50 30 52 0 1Z'
 };
-function illustration(id,jump,free){
+export function illustration(id,jump,free){
   const half=jump?'M0 -50Q9 -51 14 -46Q24 -48 32 -40Q46 -40 58 -18L0 -22Z M58 -18L5 27 32 -20M14 -46L13 -21 5 27M1 27L6 27 8 42 11 56 7 56 0 43Z M0 18A4 4 0 0 1 0 26':
     free?'M0 -23H22V23H0Z M22 0L45 -16V16L22 0':profiles[id];
   const shape=free?'<path d="M-22 -23H0V23H-22Z"/>':'<use href="#guide-half" transform="scale(-1 1)"/>';
@@ -59,10 +59,11 @@ export function guideGroups(id,{jump,free,invert},pad=false){
     return [action,flight&&motion,!pad&&camera,!pad&&system].filter(g=>g&&g.rows.length);
   }
   const action=group('aircraft','Aircraft',
-    [primary==='assist'?(pad?'X / A':'Space / Shift'):(pad?'X':'Space'),primary==='fire'?'Hold to fire':primary==='drop'?'Drop bombs · hold for salvo':label],
+    [primary==='assist'?(pad?'X / A':'Space / Shift'):(pad?'X':'Space'),primary==='fire'?(id==='mustang'?'Fire wing guns · hold':'Hold to fire'):primary==='drop'?'Drop bombs · hold for salvo':label],
     primary!=='assist'&&[pad?'A':'Shift',assist],[pad?'B':'Y',exit],
     gear&&[pad?'Y':'G','Landing gear'],!pad&&gear&&['F','Flaps'],
     !pad&&primary==='drop'&&['O','Drop camera'],
+    !pad&&id==='b52'&&['U','Nuclear bomb · one per flight'],
     !pad&&jet&&[', .','Nozzles forward / down'],!pad&&jet&&['Shift + X / Z','Hover climb / descend'],
     !pad&&rocket&&['U','Auto coast · 1 / 4 / 12×']);
   const motion=group('move','Flight',

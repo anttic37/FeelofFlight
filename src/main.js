@@ -23,6 +23,7 @@ import { createPulseFX } from './pulse.js';
 import {createBailout} from './bailout.js';
 import {syncNear} from './near-air.js';
 import {Unpiloted} from './unpiloted.js';
+const isMustang=document.documentElement.dataset.plane==='mustang';
 const isB52=document.documentElement.dataset.plane==='b52';
 const isHeavy=document.documentElement.dataset.plane==='b17';
 const isHeli=document.documentElement.dataset.plane==='xe285';
@@ -264,7 +265,8 @@ sound.isHarrier=isHarrier;
 sound.isFlyer=isFlyer;
 sound.isHeli=isHeli;
 if(isJet)sound.turbines=plane.sides;
-const pulses=!isB52&&isJet&&!isX15&&!isU2&&!isHarrier ? createPulseFX(scene,fx,sound,surfaceAt,plane) : null;
+sound.isMustang=isMustang;
+const pulses=input.action==='fire'?createPulseFX(scene,fx,sound,surfaceAt,plane,isMustang):null;
 const drops=isHeavy||isB52?(await import('./drops.js')).createDrops(scene,plane,fx,sound,surfaceAt,camera,world.forest,renderer):null;
 // Include the instanced salvo and impact materials in the startup render.
 drops?.root.traverse(o=>{
@@ -350,7 +352,8 @@ function updateFlightFX(dt){
     camera.rotateY(k*(Math.sin(t*66)*.46+fbm1(t*31,22)));
   }
   if(!pulses)return;
-  pulses.update(dt,phys,plane.firing);
+  pulses.update(dt,phys,isMustang?input.primary:plane.firing);
+  if(isMustang)return;
   if(phys.crashed||chase.director!=='off'||reduceMotion.matches||!input.flightMotion)return;
   const t=phys.time,k=plane.spin,hit=plane.kick;
   camera.rotateX(.00095*plane.buzz+.0047*hit+k*(.0029*Math.sin(86*t)+.0016*fbm1(t*28,31)));
@@ -546,6 +549,12 @@ if(isX15)input.onWarp=()=>{
   phys.warp=phys.warp===1?4:phys.warp===4?12:1;
   hud.msg('SIM TIME ×'+phys.warp,1300);
 };
+if(isB52)input.onSpecialDrop=()=>{
+  if(!inFlight()||phys.crashed)return;
+  if(phys.grounded)return hud.msg('Nuclear drop available in flight');
+  if(!drops.special())return hud.msg('Nuclear bomb already released');
+  hud.msg('Nuclear bomb released · Exit drop camera',3300,'O');
+};
 input.onFollowDrop=()=>{
   if(drops&&inFlight())hud.msg(drops.toggle()?'Drop camera on':'Drop camera off',1500);
 };
@@ -712,6 +721,7 @@ const markReady = () => {
     else if(phys.grounded)hud.msg('Hold to lift off',3200,'X');
     else if(isHarrier)hud.msg(phys.vectorMode==='hover'?'Switch to forward flight':'Switch to hover',3000,'Space');
     else if(isHeli)hud.msg('Hold to hover',3000,'Space');
+    else if(isB52)hud.msg('Nuclear bomb · One per flight',3400,'U');
     else if(drops)hud.msg('Drop bombs · Hold for salvo',3000,'Space');
     else if(pulses)hud.msg('Hold to fire',3000,'Space');
     else hud.msg('Next runway',2800,'T');
@@ -730,6 +740,11 @@ if (new URLSearchParams(location.search).get('vclouds') !== '0') {
     .then(m => m.createVolumetricClouds({ renderer, scene, camera, sunDir: SUN_DIR, overlayScene: overlay }))
     .then(v => {
       volClouds = v;
+      // Prime the depth-aware B-52 smoke pass before the first impact.
+      if(isB52){
+        syncNear(overlay,v.sceneDepth);
+        renderer.compile(overlay,camera);
+      }
       // The cloud composer takes over permanently. Release the fallback bloom
       // chain's full-resolution buffers instead of retaining/resizing both.
       if (composer) {
