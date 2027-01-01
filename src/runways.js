@@ -1,3 +1,4 @@
+import {airfieldBuildings} from './airfield-buildings.js';
 import {buildApron} from './apron.js';
 import {groundPad,commitGround} from './asset-ground.js';
 import * as THREE from 'three';
@@ -27,8 +28,8 @@ export function createRunways(scene) {
   const group = new THREE.Group();group.userData.collisionObstacle=true;group.userData.collisionLabel="airfield structure";
 
   // The asphalt and all painted markings belong to the terrain material.
-  const markMat = tintUnlit(new THREE.MeshBasicMaterial({ color: 0xd6d6ca }));
-  const lightGeo = new THREE.SphereGeometry(0.42, 8, 6);
+  const markMat = tintUnlit(new THREE.MeshBasicMaterial({ vertexColors:true }));
+  const lightGeo = new THREE.SphereGeometry(0.42, 7, 5);
   // NOT tinted, and that is the point of the distinction: an edge light emits, so it should
   // look the same at every hour and simply stop being noticeable when the sun is up.
   const lightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -43,7 +44,14 @@ export function createRunways(scene) {
   // the stalk under each lamp, and the low plates along the verge
   const poleStalkGeo = new THREE.CylinderGeometry(0.055, 0.075, 0.95, 5);
   const stalkMat = new THREE.MeshStandardMaterial({ color: 0x6f7276, flatShading: true, roughness: 1 });
-  const boardGeo = new THREE.BoxGeometry(0.14, 0.62, 1.5);
+  const boardGeo = mergeGeometries([
+    tintPart(new THREE.BoxGeometry(.14,.55,1.48),0x29363a),
+    tintPart(new THREE.BoxGeometry(.157,.44,1.36),0xe5e5d7),
+    ...[-1,1].flatMap(side=>[
+      tintPart(new THREE.BoxGeometry(.09,.32,.09).translate(0,-.394,.47*side),0x636e6f),
+      tintPart(new THREE.BoxGeometry(.17,.44,.17).translate(0,0,.485*side),0xd18a21)
+    ])
+  ]);
   // PUSHED ABOVE 1.0 SO THEY ACTUALLY GLOW. The whole lighting kit was here — edge rows,
   // thresholds, approach bars — but at hex colours every channel sat at or under 1.0,
   // and the bloom threshold is 1.25: not one lamp on the island could ever bloom. They
@@ -110,7 +118,7 @@ export function createRunways(scene) {
     for (let k = 0; k < boardN; k++) {
       const lz = -r.length / 2 + 45 + k * 90;
       for (const side of [-1, 1]) {
-        p.set(side * (r.width / 2 + 4.2), 0.42, lz);
+        p.set(side * (r.width / 2 + 4.2), 0.46, lz);
         boards.setMatrixAt(bi++, mtx.compose(p, q, s));
       }
     }
@@ -127,9 +135,13 @@ export function createRunways(scene) {
 
   // windsock at every strip, off the edge near a threshold (shared geometries)
   const poleGeo = new THREE.CylinderGeometry(0.09, 0.14, 7, 6);
-  const sockGeo=mergeGeometries(Array.from({length:5},(_,i)=>
+  const sockGeo=mergeGeometries([ ...Array.from({length:5},(_,i)=>
     tintPart(new THREE.CylinderGeometry(.5-.061*(i+1),.5-.061*i,.52,12,1,true)
-      .translate(0,(i-2)*.52,0),i%2?0xfaf3dc:0xf25920)));
+      .translate(0,(i-2)*.52,0),i%2?0xfaf3dc:0xf25920)),
+    tintPart(new THREE.TorusGeometry(.5,.029,5,16).rotateX(Math.PI/2).translate(0,-1.3,0),0x5d686b),
+    tintPart(new THREE.CylinderGeometry(.021,.021,1,6).rotateZ(Math.PI/2).translate(0,-1.3,0),0x5d686b)
+  ]);
+  // The fabric pivots around its mouth. Join its hoop to the swivel.
   const socks = [];
   for (const r of RUNWAYS) {
     // Clear the 56.4 m B-52 wingspan and allow the sock to swing inward.
@@ -145,7 +157,7 @@ export function createRunways(scene) {
     const tilt = new THREE.Group();
     const sock = new THREE.Mesh(sockGeo, orange);
     sock.rotation.z = Math.PI / 2; // apex points local -X, mouth at the pole
-    sock.position.x = -1.4;
+    sock.position.x = -1.3;
     sock.castShadow = true;
     tilt.add(sock);
     pivot.add(tilt);
@@ -154,67 +166,11 @@ export function createRunways(scene) {
     socks.push({ pivot, tilt, ph: socks.length * 2.7 });
   }
 
-  // CONTROL TOWER at every strip: shaft, glazed cab, gallery, mast and a
-  // flashing aerodrome beacon. Stands off the side opposite the windsock so
-  // the two read as one little airfield rather than a cluster of poles.
-  // (No transmission material on the glazing — it triggers three's
-  // transmission pass, which renders the ocean shader black.)
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xd7d2c4, ...flat });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x2b4256, ...flat, roughness: 0.35, metalness: 0.25 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x8d9298, ...flat });
-  // INSTANCED ACROSS THE STRIPS, which is what pays for the extra detail. Every part used
-  // to be its own Mesh per runway, so an eight-strip island spent 48 draw calls on towers
-  // alone; as instanced parts it is eleven however many strips the seed produces, and the
-  // plinth, the gallery railing and the antenna cross-arm are then free.
-  const UP = new THREE.Vector3(0, 1, 0);
-  const tq = new THREE.Quaternion(), tp = new THREE.Vector3(), ts = new THREE.Vector3(1, 1, 1);
-  const NT = RUNWAYS.length;
-  const towerAt = RUNWAYS.map((r) => {
-    // opposite side from the windsock, a third of the way along the strip
-    const lx = -(r.width / 2 + 34), lz = -r.length / 2 + 110;
-    const tx = r.x + lx * r._c + lz * r._s, tz = r.z - lx * r._s + lz * r._c;
-    return { x: tx, y: heightAt(tx, tz) - 0.6, z: tz, h: r.heading };
-  });
-  const towerPart = (geo, mat, yy, shadow = true) => {
-    const im = new THREE.InstancedMesh(geo, mat, NT);
-    for (let i = 0; i < NT; i++) {
-      const t = towerAt[i];
-      tq.setFromAxisAngle(UP, t.h);
-      tp.set(t.x, t.y + yy, t.z);
-      mtx.compose(tp, tq, ts);
-      im.setMatrixAt(i, mtx);
-    }
-    im.instanceMatrix.needsUpdate = true;
-    im.castShadow = shadow; im.receiveShadow = shadow;
-    group.add(im);
-    return im;
-  };
-
-  // A splayed plinth and a tapering shaft read as something built to stand up in wind; the
-  // old single barrel read as a pipe. The glazed band partway up is the stairwell, and it
-  // is what gives the shaft a sense of scale from the air.
-  towerPart(new THREE.CylinderGeometry(3.5, 4.2, 1.8, 8), concrete, 0.9);
-  towerPart(new THREE.CylinderGeometry(2.0, 2.9, 10.2, 8), concrete, 6.9);
-  towerPart(new THREE.CylinderGeometry(2.32, 2.32, 1.5, 8), glass, 8.4, false);
-  towerPart(new THREE.CylinderGeometry(4.3, 4.3, 0.35, 8), concrete, 12.2);
-  // gallery railing: a thin ring standing on the balcony edge
-  const rail=[new THREE.TorusGeometry(4.15,.064,5,24).rotateX(Math.PI/2)];
-  for(let i=0;i<16;i++){
-    const a=i*Math.PI/8;
-    rail.push(new THREE.CylinderGeometry(.044,.044,.78,5).translate(4.15,-.38,0).rotateY(a));
-    if(i%2===0)rail.push(new THREE.BoxGeometry(.21,2.7,.16).rotateZ(-.13).translate(3.34,.6,0).rotateY(a));
-  }
-  towerPart(mergeGeometries(rail),steel,13.1,false);
-  towerPart(new THREE.CylinderGeometry(3.5, 3.15, 2.6, 8), glass, 13.7);
-  towerPart(new THREE.CylinderGeometry(3.9, 3.7, 0.5, 8), concrete, 15.2);
-  towerPart(new THREE.CylinderGeometry(0.09, 0.09, 3.4, 4), steel, 17.0, false);
-  // antenna cross-arms, the detail that makes a mast read as a mast
-  towerPart(new THREE.BoxGeometry(2.4, 0.07, 0.07), steel, 17.7, false);
-  towerPart(new THREE.BoxGeometry(1.6, 0.07, 0.07), steel, 18.4, false);
-  const beaconGeo = new THREE.SphereGeometry(0.55, 8, 6);
-  const beaconInst = towerPart(beaconGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }), 19.0, false);
-  const _bc = new THREE.Color();
-  for (let i = 0; i < NT; i++) beaconInst.setColorAt(i, _bc.setRGB(1, 1, 1));
+  const towerAt=airfieldBuildings(group,RUNWAYS);
+  const beaconInst=new THREE.InstancedMesh(new THREE.SphereGeometry(.36,8,6),
+    new THREE.MeshBasicMaterial(),towerAt.length);
+  group.add(beaconInst);
+  const _bc=new THREE.Color();
 
   // APPROACH LIGHTS: five crossbars marching out from each threshold along the
   // extended centreline. Placed in WORLD space and sampled onto the terrain —
@@ -292,63 +248,18 @@ export function createRunways(scene) {
   groundPad(hx,hz,39,26,r0.heading,.56);
 
   buildApron(yard,r0);
-  const fittings=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.65});
+  const steel=new THREE.MeshStandardMaterial({color:0x8d9298,...flat});
 
   // perimeter posts along the back of the yard, instanced
   const postGeo = new THREE.CylinderGeometry(0.09, 0.09, 1.5, 5);
   const posts = new THREE.InstancedMesh(postGeo, steel, 14);
   for (let i = 0; i < 14; i++) {
-    tq.identity();
-    tp.set(-30 + i * 4.4, 0.75, -17.5);
-    mtx.compose(tp, tq, ts);
+    mtx.makeTranslation(-30 + i * 4.4, 0.75, -17.5);
     posts.setMatrixAt(i, mtx);
   }
   posts.instanceMatrix.needsUpdate = true;
   yard.add(posts);
 
-  // One static batch per range. Keep the two aprons inside the flat,
-  // vegetation-free shoulders, with the approach lanes clear at both ends.
-  for(const field of RUNWAYS){
-    const test=field.kind==='test';
-    if(!test&&field.kind!=='military')continue;
-    const parts=[],start=field.length/2-210;
-    const block=(hex,x,y,z,w,h,d)=>parts.push(tintPart(new THREE.BoxGeometry(w,h,d).translate(x,y,z),hex));
-    const base=field.width/2+32;
-    const point=(x,z)=>[field.x+x*field._c+z*field._s,field.z-x*field._s+z*field._c];
-    for(const z of [-48,0,48])groundPad(...point(-base+8,start+z),30,43,field.heading,.82);
-    if(test){
-      // A low glazed control room, a checkerboard timing station and a
-      // white tracking radome on its lattice pedestal.
-      block(0xebe4d6,-base,3.8,start,19,7.6,43);
-      block(0x244456,-base,6.35,start,19.5,2.1,43.4);
-      block(0xb53818,-base,7.76,start,21,.58,45);
-      for(let i=0;i<4;i++)for(let j=0;j<12;j++)
-        block((i+j)%2?0xe24720:0xeee9dc,-base+9.54,.65+1.3*i,start+1.3*j-7.15,.22,1.3,1.3);
-      for(const sign of [-1,1])for(const side of [-1,1])
-        block(0x56606a,-base+sign*3.6,6,start-43+side*3.6,.6,12,.6);
-      for(let j=1;j<=4;j++)block(0xd7d3c8,-base,j*3,start-43,8.5,.4,8.5);
-      parts.push(tintPart(new THREE.SphereGeometry(5.8,16,10).translate(-base,16.3,start-43),0xe5e6da));
-      for(const z of [-78,78])for(let i=0;i<8;i++)
-        block(i%2?0xd33c17:0xe9e9de,-base,i*2+1,start+z,.63,2,.63);
-    }else{
-      // Three arched revetments with recessed, ribbed blast doors.
-      for(const offset of [-49,0,49]){
-        const z=start+offset;
-        const vault=new THREE.CylinderGeometry(15,15,32,18,1,false,-Math.PI/2,Math.PI)
-          .rotateX(-Math.PI/2).rotateY(-Math.PI/2).scale(1,.75,1).translate(-base,0,z);
-        parts.push(tintPart(vault,0x656c50));
-        block(0x282f29,-base+16.06,3.4,z,.18,6.8,22);
-        for(let i=-5;i<=5;i++)if(i!==0||offset!==0)
-          block(0x494f40,-base+16.21,3.36,z+i*1.98,.16,6.72,1.92);
-        for(const sign of [-1,1])block(0xbfa54f,-base+16.36,3.4,z+sign*11.3,.24,6.8,.4);
-        block(0xdac99b,-base+16.34,7.38,z,.18,.67,5.6);
-      }
-    }
-    const batch=new THREE.Mesh(mergeGeometries(parts),fittings);
-    batch.name=field.name;batch.castShadow=batch.receiveShadow=true;
-    batch.position.set(field.x,field.elev,field.z);batch.rotation.y=field.heading;
-    group.add(batch);
-  }
   commitGround();
   scene.add(group);
 
@@ -361,7 +272,7 @@ export function createRunways(scene) {
     // sharp flash, not a fade — hence the narrow pulse rather than a sine
     // Instanced now, so the flash is per-instance colour and per-instance scale rather than
     // a material and a transform per tower.
-    for (let i = 0; i < NT; i++) {
+    for (let i = 0; i < towerAt.length; i++) {
       const ph = (time * 0.55 + i * 1.37) % 1;
       const flash = ph < 0.11 ? 1 : (ph < 0.5 && ph > 0.39 ? 0.75 : 0.06);
       // x2.6 so the peak crosses the 1.25 bloom threshold: the pulse pattern was already
@@ -369,12 +280,9 @@ export function createRunways(scene) {
       beaconInst.setColorAt(i, _bc.setRGB(flash * 2.6, flash * (0.55 + 0.45 * flash) * 2.6, flash * 0.91));
       const sc = 0.55 + flash * 0.75;
       const t = towerAt[i];
-      tq.setFromAxisAngle(UP, t.h);
-      tp.set(t.x, t.y + 19.0, t.z);
-      mtx.compose(tp, tq, ts.set(sc, sc, sc));
+      mtx.makeScale(sc,sc,sc).setPosition(t.x,t.y+18.28,t.z);
       beaconInst.setMatrixAt(i, mtx);
     }
-    ts.set(1, 1, 1);
     beaconInst.instanceMatrix.needsUpdate = true;
     if (beaconInst.instanceColor) beaconInst.instanceColor.needsUpdate = true;
   }
