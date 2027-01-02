@@ -14,6 +14,60 @@ import {
 } from '../assets/mustang/mustang.js';
 export { aircraftInfo, aircraftCapabilities, disposePlane } from '../assets/mustang/mustang.js';
 
+// The adapter exposes both skins in the same authored coordinates (+Z down).
+// Seat the outer lip in the actual upper wing, including its local washout.
+// Index the nearby triangles by chord once at load. Preserve the wing rig,
+// UV islands and authored sharp edges at the ends of the fairing.
+function fitRootFairings(plane){
+  const wings=new Map(),lips=[];
+  plane.group.traverse(o=>{
+    if(!o.isMesh)return;
+    const g=o.geometry,mat=o.material.name;
+    if(mat==='P51D_06_RootFairing')lips.push(o);
+    if(mat==='P51D_02_Wing'&&g.attributes.position.count>8000)
+      wings.set(Math.sign(g.attributes.position.getX(0)),g);
+  });
+  for(const node of lips){
+    const g=node.geometry=node.geometry.clone(),p=g.attributes.position,n=g.attributes.normal;
+    const wing=wings.get(Math.sign(p.getX(0)));
+    if(!wing?.index)continue;
+    const {position:w,normal:nw}=wing.attributes,idx=wing.index.array;
+    const bins=new Map(),a=new THREE.Vector3(),b=a.clone(),c=a.clone();
+    const pt=a.clone(),weights=a.clone(),axis=a.clone(),temp=a.clone();
+    for(let i=0;i<idx.length;i+=3){
+      const j=idx[i],k=idx[i+1],l=idx[i+2];
+      if(Math.abs(w.getX(j))>1.1||nw.getZ(j)>-.35)continue;
+      const lo=Math.min(w.getY(j),w.getY(k),w.getY(l)),hi=Math.max(w.getY(j),w.getY(k),w.getY(l));
+      for(let h=Math.floor(lo*16);h<=Math.floor(hi*16);h++){
+        if(!bins.has(h))bins.set(h,[]);
+        bins.get(h).push(i);
+      }
+    }
+    for(let i=0;i<p.count;i++){
+      pt.fromBufferAttribute(p,i);
+      const blend=THREE.MathUtils.smoothstep(Math.abs(pt.x),.65,.91);
+      if(!blend)continue;
+      pt.z=0;
+      for(const t of bins.get(Math.floor(pt.y*16))??[]){
+        const j=idx[t],k=idx[t+1],l=idx[t+2];
+        a.set(w.getX(j),w.getY(j),0);b.set(w.getX(k),w.getY(k),0);c.set(w.getX(l),w.getY(l),0);
+        THREE.Triangle.getBarycoord(pt,a,b,c,weights);
+        if(Math.min(weights.x,weights.y,weights.z)<-1e-5)continue;
+        const z=weights.x*w.getZ(j)+weights.y*w.getZ(k)+weights.z*w.getZ(l);
+        if(Math.abs(z-p.getZ(i))>.034)continue;
+        p.setZ(i,THREE.MathUtils.lerp(p.getZ(i),z+.0015,blend));
+        axis.fromBufferAttribute(nw,j).multiplyScalar(weights.x)
+          .addScaledVector(temp.fromBufferAttribute(nw,k),weights.y)
+          .addScaledVector(temp.fromBufferAttribute(nw,l),weights.z).normalize();
+        temp.fromBufferAttribute(n,i);
+        if(temp.dot(axis)>.5)n.setXYZ(i,...temp.lerp(axis,blend).normalize());
+        break;
+      }
+    }
+    g.computeBoundingBox();g.computeBoundingSphere();
+  }
+}
+
 const ASSEMBLIES = {
   fuselage: { name: 'Mustang fuselage and cockpit' },
   wingPort: { name: 'Mustang port wing assembly', strength: 15 },
@@ -451,6 +505,7 @@ export async function loadPlane(
   url = new URL('../assets/mustang/P51D_Mustang.glb', import.meta.url), onProgress,
 ) {
   const plane = await loadAsset(url, onProgress);
+  fitRootFairings(plane);
   // Keep the baked panel maps readable at the grazing angle of the chase view.
   const skins = new Set();
   plane.sheetLoad=new THREE.Vector4(0,0,0,0);

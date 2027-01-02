@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {assembly,paint,decal,skin,rings} from './aircraft-art.js';
+import {patch,paintBands,smoothSections,assembly,paint,decal,skin,rings} from './aircraft-art.js';
 import {radius,mainRPM,tailRPM,skidHeight} from './rotor-flight.js';
 
 const tau=2*Math.PI;
@@ -107,17 +107,17 @@ export async function loadPlane(){
     [-.59,.374,-.619,.732,1.05],[-.505,.425,-.691,.761,1.203],
     [-.433,.452,-.721,.792,1.273],[-.382,.469,-.739,.8,1.326],
     [-.334,.477,-.749,.797,1.362],rim];
-  const shell=bowl(base);
+  const subdivisions=3,shell=bowl(smoothSections(base,subdivisions));
   const paintwork=[enamel,enamel,enamel,enamel,enamel,midnight,midnight,ivory,enamel];
   // Split by material before batching so the crash fragments keep their colour.
   for(const mat of [enamel,midnight,ivory]){
-    const g=shell.clone(),faces=[];
+    const faces=[];
     paintwork.forEach((m,j)=>{
       // rings reverses the winding of the whole index buffer for this shell.
-      const offset=(paintwork.length-1-j)*384;
-      if(m===mat)faces.push(...shell.index.array.slice(offset,offset+384));
+      const offset=(paintwork.length-1-j)*384*subdivisions;
+      if(m===mat)faces.push(...shell.index.array.slice(offset,offset+384*subdivisions));
     });
-    g.setIndex(faces);mesh(pod,g,mat);
+    mesh(pod,patch(shell,faces),mat);
   }
   const liner=paint(0x19232b,.09,.78);
   const well=bowl([[-.687,.002,-.56,.002,.002],[-.679,.202,-.532,.545,.663],
@@ -126,7 +126,7 @@ export async function loadPlane(){
     [-.293,.454,-.754,.769,1.35],rim],true);
   mesh(pod,well,liner);
   const lip=[];
-  for(let i=0;i<=64;i++)lip.push(new T.Vector3().fromBufferAttribute(shell.attributes.position,9*65+i).toArray());
+  for(let i=0;i<=64;i++)lip.push(new T.Vector3().fromBufferAttribute(shell.attributes.position,(base.length-1)*subdivisions*65+i).toArray());
   rail(pod,orange,lip,.022);
   rail(screen,rubber,lip.slice(48).concat(lip.slice(1,17)),.012);
   // One shell from the sill to the rotor mast. Stations describe height,
@@ -156,18 +156,18 @@ export async function loadPlane(){
     profiles[Math.round(a*sections/tau)%sections].getPoint(t).toArray(),true);
   // Split paint only after computing the normals across every stripe.
   for(const mat of [midnight,ivory,enamel]){
-    const skin=cabin.clone(),faces=[];
+    const faces=[];
     for(let i=0;i<last;i++){
       const paint=i<2*steps||i>=6*steps&&i<7*steps?midnight:i<3*steps?ivory:enamel;
       if(paint!==mat)continue;
       const offset=(last-1-i)*sections*6;
       faces.push(...cabin.index.array.subarray(offset,offset+sections*6));
     }
-    skin.setIndex(faces);mesh(pod,skin,mat);
+    mesh(pod,patch(cabin,faces),mat);
   }
   // Collared drive tunnel between the exposed cylinder heads and mast.
   loft(pod,enamel,[[.253,.284,.269,.316],[.327,.25,.225,.318],
-    [.36,.212,.201,.322],[.394,.19,.184,.327],[.424,.181,.178,.33]]);
+    [.36,.212,.201,.322],[.394,.19,.184,.327],[.424,.181,.178,.33]],28,true);
   loft(pod,iron,[[.414,.182,.179,.33],[.439,.177,.177,.33],[.488,.166,.163,.34]]);
   tube(pod,aluminium,.177,.465,.023,.34);
   tube(pod,rubber,.178,.397,.018,.33);
@@ -332,7 +332,7 @@ export async function loadPlane(){
   mesh(engine,new T.TorusGeometry(.053,.006,6,24),aluminium,0,-.436,1.06);
   // Long carbon boom and swept vertical stabiliser.
   loft(tail,midnight,[[.267,.2,.208,.32],[.55,.151,.148,.34],[1.27,.101,.1,.326],
-    [3.26,.048,.052,.295],[3.36,.018,.02,.296]]);
+    [3.26,.048,.052,.295],[3.36,.018,.02,.296]],28,true);
   for(const s of [-1,1]){
     rail(tail,orange,[[s*.14,.298,.59],[s*.105,.285,1.22],[s*.051,.279,3.257]],.013);
     rail(tail,ivory,[[s*.148,.346,.59],[s*.11,.338,1.22],[s*.05,.302,3.257]],.006);
@@ -346,10 +346,9 @@ export async function loadPlane(){
     [-.365,0,-.279,-.058,.02],[-.19,0,-.263,.078,.026],[.044,0,-.21,.131,.034],
     [.294,0,-.103,.14,.024],[.342,0,-.083,.142,.022],[.395,0,-.06,.144,.02],
     [.443,0,-.04,.146,.018],[.543,0,.001,.149,.014]];
-  for(const [mat,start,end] of [[midnight,0,1],[ivory,1,2],[enamel,2,5],
-    [midnight,5,6],[ivory,6,7],[enamel,7,8],[midnight,8,9]]){
-    foil(fin,mat,1,profile.slice(start,end+1));
-  }
+  const bladeSkin=foil(fin,enamel,1,profile);
+  paintBands(bladeSkin,0,x=>x<-.39||x>=.294&&x<.342||x>=.443?midnight:
+    x<-.365||x>=.342&&x<.395?ivory:enamel);
   rail(tail,aluminium,[[0,-.195,3.023],[0,-.534,2.847],[0,-.646,2.749],[0,-.562,2.696]],.011);
   rod(tail,aluminium,[-.17,.296,3.27],[.135,.296,3.27],.034);
   rod(tail,iron,[-.119,.296,3.27],[-.045,.296,3.27],.063);

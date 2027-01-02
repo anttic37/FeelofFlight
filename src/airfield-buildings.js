@@ -154,6 +154,7 @@ function structure(){
 // contact volumes, so switching levels never changes the collision world.
 function install(group,mat,name,at,heading,distance,build){
   const lod=new T.LOD();
+  lod.userData.fracture=build===shelters?[34,130]:build===rangeControl?[21,91]:[12,12];
   lod.position.copy(at);lod.rotation.y=heading;lod.name=name;
   for(const near of [true,false]){
     const m=structure();

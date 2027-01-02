@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 const CELL=48,axes=['x','y','z'];
-const unavailable=e=>e.mesh.userData.felled?.has(e.index);
+const unavailable=e=>e.mesh.userData.felled?.has(e.index)||e.mesh.userData.collapsed?.has(e.index);
 // Local tree boxes are immutable. Both halves of a tree also share its
 // upright transform even when the visible trunk falls and is reset.
 const trunk=new THREE.Box3(new THREE.Vector3(-.24,0,-.24),new THREE.Vector3(.24,8,.24));
@@ -14,12 +14,14 @@ export function createCollisionWorld(scene){
  const a=new THREE.Vector3(),b=new THREE.Vector3(),normal=new THREE.Vector3(),scale=new THREE.Vector3(),position=new THREE.Vector3(),rotation=new THREE.Quaternion();
  const stats={objects:0,queries:0,candidates:0,hits:0};
  function pose(entry){
-  matrix.copy(entry.mesh.matrixWorld);
+  const original=entry.mesh.userData.collapsed?.get(entry.index);
+  matrix.copy(original?.world??entry.mesh.matrixWorld);
   if(entry.index!==null){
    // A streamed chunk can return with a fallen tree. Keep its original
    // bounds for when the next flight restores it to its upright pose.
    const tree=entry.mesh.userData.felled?.get(entry.index);
    if(tree)instance.compose(tree.root,tree.rotation,tree.scale);
+   else if(original)instance.copy(original.local);
    else entry.mesh.getMatrixAt(entry.index,instance);
    matrix.multiply(instance);
   }

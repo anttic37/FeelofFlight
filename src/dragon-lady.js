@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {assembly,rings,tyreGeometry,paint,heatMap,skin,decal,updateSkin} from './aircraft-art.js';
+import {nosePaint,assembly,rings,tyreGeometry,paint,heatMap,skin,decal,updateSkin} from './aircraft-art.js';
 import {openDeck} from './cockpit.js';
 
 // U-2S, metres. Forward is -Z. Both the pilot and canopy leave through
@@ -27,7 +27,7 @@ export async function loadPlane(){
   const body=loft(hull,black,[[-9.6,.01,.01,-.14],[-9.47,.31,.21,-.13],[-9.1,.51,.39,-.1],
     [-8.35,.648,.55,-.075],[-7.35,.685,.654,-.042],[-6.3,.695,.74],[-5.66,.714,.84],
     [-4.06,.754,.888],[-3.4,.785,.905],[-1.4,.86,.91],[1,.842,.85],[3.3,.78,.753],
-    [5.1,.695,.656],[7.3,.571,.554,.061],[8.93,.487,.483,.09]],36);
+    [5.1,.695,.656],[7.3,.571,.554,.061],[8.93,.487,.483,.09]],36,true);
   openDeck(body,36,-6.3,-4.06,5);
   // The aft frame belongs to the fuselage. Even after the F118 leaves,
   // the exposed duct has a rolled lip, ribbed liner and recessed firewall.
@@ -39,11 +39,10 @@ export async function loadPlane(){
     box(hull,frame,.283*Math.cos(a),.09+.283*Math.sin(a),8.712,.253,.022,.035).rotation.z=a+.18;
     mesh(hull,new T.IcosahedronGeometry(.012,0),steel,.46*Math.cos(a),.09+.456*Math.sin(a),8.93);
   }
-  loft(hull,boot,[[-9.605,.004,.004,-.14],[-9.47,.315,.215,-.13],[-9.1,.515,.395,-.1],
-    [-8.35,.652,.556,-.075],[-7.57,.685,.639,-.05]]);
+  nosePaint(body,boot,-7.35);
   loft(hull,edge,[[-4.09,.49,.59,.78],[-3.44,.508,.563,.795],[-2.2,.414,.42,.811],
-    [-.94,.317,.3,.81],[1.9,.215,.146,.792],[4.27,.01,.01,.69]]);
-  loft(hull,boot,[[-2.65,.01,.01,-.71],[-2.02,.459,.235,-.725],[.52,.484,.243,-.676],[1.46,.01,.01,-.68]]);
+    [-.94,.317,.3,.81],[1.9,.215,.146,.792],[4.27,.01,.01,.69]],28,true);
+  loft(hull,boot,[[-2.65,.01,.01,-.71],[-2.02,.459,.235,-.725],[.52,.484,.243,-.676],[1.46,.01,.01,-.68]],28,true);
   for(const z of [.55,2.2,4.2])box(hull,frame,0,z>4?.787:.975,z,.046,.286,.275).rotation.x=.45;
   const canopy=bind(part(group,'Canopy'),24,1.3,null,null,{density:9});
   glass.transparent=true;glass.opacity=.53;glass.depthWrite=false;
@@ -103,14 +102,14 @@ export async function loadPlane(){
     mark.quaternion.copy(fin.quaternion).invert().multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),s*Math.PI/2));
     const scoop=part(hull,side+' intake',s*.777,.023,-3.89);
     loft(scoop,edge,[[0,.374,.582],[.09,.414,.622],[.68,.434,.65],
-      [2.4,.281,.477],[3.45,.117,.274],[4,.01,.04]]);
+      [2.4,.281,.477],[3.45,.117,.274],[4,.01,.04]],28,true);
     loft(scoop,frame,[[.28,.307,.519],[-.008,.33,.533],[-.02,.35,.55],[0,.375,.584],[.071,.404,.61]]);
     sphere(scoop,seam,0,0,.156,.329,.538,.097);
     const wing=bind(part(group,side+' wing',0,.029,0),16,2.64,'wing'+side,1,{density:9});
     // Fixed leading portion and separate hinged trailing surfaces.
     foil(wing,black,s,[[.52,0,-2.16,1.31,.246],[3.2,.04,-1.85,1.37,.208],
       [8.52,.095,-1.115,1.485,.14],[12,.149,-.58,1.557,.104],
-      [15.72,.237,.18,1.628,.063],[15.94,.245,.35,1.66,.051],[15.98,.253,.54,1.63,.028]]);
+      [15.72,.237,.18,1.628,.063],[15.94,.245,.35,1.66,.051],[15.98,.253,.54,1.63,.028]],[.58,1.95,.36,.37]);
     const flap=bind(part(wing,side+' flap',s*.87,.012,1.303),12,2.33,'flap'+side,0);
     hingedFoil(flap,edge,s,[[0,0,0,.84,.087],[7.6,.084,.173,.837,.056]]);
     const aileron=bind(part(wing,side+' aileron',s*8.53,.095,1.478),9,2.16,'aileron'+side,0);
@@ -118,9 +117,9 @@ export async function loadPlane(){
     for(const x of [2.3,5.2,7.77,9.7,12.1,14.4])
       box(wing,frame,s*x,.015*x-.087,1.31+.021*x,.059,.069,.28);
     const pod=bind(part(wing,side+' superpod',s*6.86,.037,.02),18,1.58,null,0);
-    loft(pod,black,[[-3.22,.005,.005],[-3.15,.169,.158],[-2.91,.307,.298],
-      [-2.32,.42,.402],[-.79,.432,.421],[.81,.412,.398],[1.92,.291,.271],[2.83,.012,.014]]);
-    loft(pod,boot,[[-3.23,.004,.004],[-3.155,.172,.161],[-2.91,.312,.301],[-2.38,.422,.405]]);
+    const fairing=loft(pod,black,[[-3.22,.005,.005],[-3.15,.169,.158],[-2.91,.307,.298],
+      [-2.32,.42,.402],[-.79,.432,.421],[.81,.412,.398],[1.92,.291,.271],[2.83,.012,.014]],28,true);
+    nosePaint(fairing,boot,-2.32);
     // Recessed belly sensor blister and dark optical window on each pod.
     loft(pod,edge,[[-2.35,.005,.01,-.36],[-2.11,.197,.09,-.367],
       [-1.61,.224,.117,-.37],[-1.28,.176,.09,-.37],[-.91,.013,.012,-.38]],16);
@@ -133,7 +132,7 @@ export async function loadPlane(){
     sphere(tip,boot,0,0,0,.066,.094,.796);
     sphere(tip,new T.MeshBasicMaterial({color:s<0?0xff4433:0x42ff9b}),0,.015,-.746,.061,.059,.091);
     const tail=bind(part(group,side+' tailplane',0,.084,6.58),17,1.9,'stabilizer'+side,1);
-    foil(tail,black,s,[[.25,0,-.33,1.44,.122],[3.69,.06,.65,1.714,.054],[3.79,.066,.78,1.73,.019]]);
+    foil(tail,black,s,[[.25,0,-.33,1.44,.122],[3.69,.06,.65,1.714,.054],[3.79,.066,.78,1.73,.019]],[.25,1.12,.13,.2]);
     const elevator=bind(part(tail,side+' elevator',s*.45,0,1.429),11,1.5,'elevator'+side,0);
     hingedFoil(elevator,edge,s,[[0,0,0,.655,.06],[3.21,.06,.269,.667,.027]]);
     const pogo=part(wing,side+' launch outrigger',s*10.4,.116,.01);

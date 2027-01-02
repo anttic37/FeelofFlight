@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {buildCarrier,updatePlaneVisual as updateCarrier} from './b52.js';
-import {assembly,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
+import {smoothSections,wingRoot,assembly,paint,skin,decal,insignia,updateSkin} from './aircraft-art.js';
 import {openDeck} from './cockpit.js';
 
 
@@ -86,9 +86,9 @@ export async function loadPlane(){
   const rubber=paint(0x080c10,.05,.79),gold=paint(0xf8b328,.22,.46);
   const hot=plane.hot=paint(0x323640,.47,.49);
   const hull=bind(part(group,'Fuselage'),65,1.8,null,null,{retainCore:true,density:19,hitPoints:110});
-  const skinRows=[[-7.48,.065,.065],[-7.19,.166,.166],[-6.74,.286,.28],
-    [-6.11,.45,.445],...crown,[2.25,.737,.737],[4.22,.72,.722],[5.49,.681,.685],
-    [6.45,.627,.638],[6.88,.591,.601],[6.91,.01,.01]];
+  const skinRows=smoothSections([[-7.48,.065,.065],[-7.19,.166,.166],[-6.74,.286,.28],
+    [-6.11,.45,.445],...crown.map(row=>row.slice(0,3)),[2.25,.737,.737],[4.22,.72,.722],[5.49,.681,.685],
+    [6.45,.627,.638],[6.88,.591,.601]]).concat([[6.91,.01,.01]]);
   const body=loft(hull,black,skinRows.map(([z,x,y])=>[z,x,y]),48);
   openDeck(body,48,crown[0][0],crown.at(-1)[0],6);
   // Keep the panel grain at a constant length through the denser cockpit rings.
@@ -263,8 +263,8 @@ export async function loadPlane(){
     mesh(rudder,badge,serial);
     // Panel lettering and vent grilles wrap the curved cheek fairings.
     const fair=part(hull,side+' equipment tunnel',s*.645,0,0);
-    const tunnel=[[-4.08,.028,.034],[-3.44,.191,.21],[-2.7,.244,.268],[1.5,.25,.291],
-      [3.87,.234,.266],[5.72,.194,.218],[6.51,.068,.094],[6.63,.02,.02]];
+    const tunnel=smoothSections([[-4.08,.028,.034],[-3.44,.191,.21],[-2.7,.244,.268],[1.5,.25,.291],
+      [3.87,.234,.266],[5.72,.194,.218],[6.51,.068,.094],[6.63,.02,.02]]);
     loft(fair,coal,tunnel,36);
     function wrap(o,m,rows,z,w,h,cy=0){
       const g=patchGeometry(16,12,(u,v)=>{
@@ -282,7 +282,7 @@ export async function loadPlane(){
     wrap(fair,star,tunnel,3.98,.827,.597);
     wrap(fair,vents,tunnel,3.17,.348,.174);
     wrap(fair,vents,tunnel,5.27,.428,.182);
-    for(const dir of [-1,1])for(let i=1;i<5;i++){
+    for(const dir of [-1,1])for(let i=3;i<15;i++){
       const seam=([z,w,h])=>[s*w*.87,dir*h*.5,z];
       rod(fair,iron,seam(tunnel[i]),seam(tunnel[i+1]),.008);
     }
@@ -297,8 +297,8 @@ export async function loadPlane(){
     }
     const wing=bind(part(group,side+' wing'),20,1.75,'wing'+side,1);
     // The aft spar and the rounded flap nose share a straight hinge.
-    const sections=[[.58,0,-1.02,2.13,.14],[1.06,0,-.83,2.13,.115],
-      [3.31,.026,.32,2.13,.055],[3.4,.026,.4,2.13,.04]];
+    const sections=wingRoot([[.58,0,-1.02,2.13,.14],[1.06,0,-.83,2.13,.115],
+      [3.31,.026,.32,2.13,.055],[3.4,.026,.4,2.13,.04]],.65,1.39,.26,.18);
     const wingSkin=foil(wing,black,s,sections);
     rod(wing,hot,[s*.85,0,-.918],[s*1.06,0,-.83],.019);
     rod(wing,hot,[s*1.06,0,-.83],[s*3.31,.026,.32],.015);

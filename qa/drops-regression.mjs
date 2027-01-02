@@ -8,7 +8,9 @@ registerHooks({resolve(id,ctx,next){
 const T=await import('three');
 const {createDrops}=await import('../src/drops.js');
 const {initCraters,clearCraters,excavate,craterHeight}=await import('../src/craters.js');
-const {createBlastWave}=await import('../src/blast-wave.js');
+const {createDamage}=await import('../src/blast-damage.js');
+const {createCollisionWorld}=await import('../src/collision-world.js');
+const {createBlastWave,waveArrival,waveRadius}=await import('../src/blast-wave.js');
 const {waterFX}=await import('../src/water-disturbance.js');
 for(const hz of [20,30,60,144]){
   for(const [x,y,escape,grounded] of [[0,0],[0,200],[400,200],[-400,200],[0,1100],[0,865,true],[0,100,false,true]]){
@@ -46,6 +48,48 @@ for(const x of [-128,0,128]){
 }
 clearCraters();
 assert.equal(craterHeight(0,0),0);
+{
+  const {excavateBowl}=await import('../src/craters.js');
+  excavateBowl(0,0,1.2);
+  assert.equal(craterHeight(0,0),-38);
+  assert.ok(craterHeight(150,0)>7);
+  assert.equal(craterHeight(250,0),0);
+  clearCraters();
+  const scene=new T.Scene(),root=new T.Group();
+  scene.add(root);
+  const lots=new T.InstancedMesh(new T.BoxGeometry(15,9,10),new T.MeshStandardMaterial(),3);
+  lots.userData.fracture=[15,10];lots.userData.collisionObstacle=true;
+  const m=new T.Matrix4(),xs=[130,590,990];
+  xs.forEach((x,i)=>lots.setMatrixAt(i,m.makeTranslation(x,0,0)));
+  const before=lots.instanceMatrix.array.slice();
+  scene.add(lots);
+  const damage=createDamage(scene,root,()=>({h:0}));
+  const world=createCollisionWorld(scene);
+  const blocked=x=>!!world.sweep(new T.Vector3(x,0,-12),new T.Vector3(x,0,12));
+  world.refresh();
+  damage.start(new T.Vector3(),42);
+  for(const x of xs.slice(0,2)){
+    const t=waveArrival(x);
+    assert.ok(Math.abs(waveRadius(t)-x)<1e-6);
+    damage.update(t-.01);assert.ok(blocked(x));
+    damage.update(t+.01);assert.ok(!blocked(x));
+  }
+  assert.ok(blocked(990));
+  const town=new T.Group();town.name='Villages and farmsteads';
+  const barn=new T.Mesh(lots.geometry,lots.material);
+  barn.position.set(260,0,0);barn.userData.fracture=[15,10];
+  town.add(barn);scene.add(town);
+  damage.update(5);damage.update(6);
+  assert.equal(damage.total,3);assert.equal(barn.visible,false);
+  const rubble=root.getObjectByName('Fractured masonry');
+  assert.ok(rubble.count>0&&rubble.instanceMatrix.array.every(Number.isFinite));
+  const late=createCollisionWorld(scene);late.refresh();
+  damage.reset();
+  assert.ok(blocked(130)&&blocked(590)&&barn.visible);
+  assert.ok(late.sweep(new T.Vector3(130,0,-12),new T.Vector3(130,0,12)));
+  assert.deepEqual(lots.instanceMatrix.array,before);
+  assert.equal(rubble.count,0);
+}
 
 for(const heavy of [false,true]){
   const camera=new T.PerspectiveCamera(),scene=new T.Scene();
@@ -155,7 +199,8 @@ for(const heavy of [false,true]){
     assert.equal(drops.stats().hits,1);
     assert.ok(drops.stats().specialAge>0&&cues.includes('nuclear'));
     assert.equal(drops.special(),false);
-    assert.ok(shocks.at(-1).r>100);
+    assert.equal(shocks.at(-1).r,975);
+    assert.ok(craterHeight(shocks.at(-1).x,shocks.at(-1).z)<-37);
     advance(17,30,false);
     assert.equal(drops.stats().tracking,false);
     drops.reset();water=true;
@@ -164,6 +209,7 @@ for(const heavy of [false,true]){
     advance(3,30,false);
     assert.ok(drops.stats().specialAge>0);
     assert.ok(waterFX.uSurge.value.w>0);
+    assert.equal(craterHeight(drops.wave.center.x,drops.wave.center.z),0);
     assert.ok(drops.stats().kick>0);
     assert.equal(drops.toggle(),false);
     advance(1.5,30,false);

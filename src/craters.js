@@ -3,8 +3,23 @@ import * as T from 'three';
 // One byte per 2 m cell, allocated in 128 m squares. The first strip of
 // the same texture is the address table. One sampler, no per-impact draw.
 const tile=64,stride=tile+2,cols=32,size=stride*cols,span=8192,side=128;
+// A single large bowl is analytic. No atlas allocation, CPU raster pass
+// or texture upload on the frame the special payload lands.
+const bowl=new T.Vector4(0,0,0,0);
+export const bowlRadius=156;
+export function excavateBowl(x,z,seed){
+  bowl.set(x,z,1/bowlRadius,seed);
+  craterVersion++;
+}
+function basin(x,z){
+  const u=(x-bowl.x)*bowl.z,v=(z-bowl.y)*bowl.z;
+  if(u*u+v*v>2.25)return 0;
+  const r=Math.sqrt(u*u+v*v)*(1+.036*Math.sin(6*u+bowl.w)*Math.sin(7*v-bowl.w)+.024*Math.sin(11*u+9*v));
+  const lip=Math.max(0,1-Math.abs(r-.96)/.34);
+  return -38*(1-T.MathUtils.smoothstep(r,.18,.94))+10*lip*lip*(3-2*lip);
+}
 const bounds=new T.Vector4();
-export const craterUniforms={uCraters:{value:null},uCraterBounds:{value:bounds}};
+export const craterUniforms={uBowl:{value:bowl},uCraters:{value:null},uCraterBounds:{value:bounds}};
 export let craterVersion=0;
 let image,used=0;
 const patch=new T.DataTexture(null,1,1,T.RedFormat),offset=new T.Vector2();
@@ -32,6 +47,7 @@ export function initCraters(){
   craterUniforms.uCraters.value=t;
 }
 export function clearCraters(){
+  if(bowl.z){bowl.z=0;craterVersion++;}
   if(!used)return;
   used=0;image.fill(0);bounds.set(0,0,0,0);
   craterUniforms.uCraters.value.needsUpdate=true;craterVersion++;
@@ -75,6 +91,9 @@ export function excavate(x,z,radius,seed,renderer){
   craterVersion++;
 }
 function relief(x,z){
+  return (bowl.z?basin(x,z):0)+smallPit(x,z);
+}
+function smallPit(x,z){
   if(x<bounds.x||z<bounds.y||x>bounds.z||z>bounds.w)return 0;
   const px=(x+span)*.5,pz=(z+span)*.5;
   const i=Math.floor(px/tile),j=Math.floor(pz/tile);
@@ -88,7 +107,8 @@ function relief(x,z){
 }
 // Match the diagonal and spacing used for nearby terrain and tree roots.
 export function craterHeight(x,z){
-  if(!used||x<bounds.x-5||z<bounds.y-5||x>bounds.z+5||z>bounds.w+5)return 0;
+  const inside=bowl.z&&Math.abs(x-bowl.x)<240&&Math.abs(z-bowl.y)<240;
+  if(!inside&&(!used||x<bounds.x-5||z<bounds.y-5||x>bounds.z+5||z>bounds.w+5))return 0;
   const a=Math.floor(x/5)*5,b=Math.floor(z/5)*5,u=(x-a)/5,v=(z-b)/5;
   const l=relief(a+5,b),r=relief(a,b+5);
   return u+v<=1?relief(a,b)*(1-u-v)+u*l+v*r:relief(a+5,b+5)*(u+v-1)+(1-u)*r+(1-v)*l;
@@ -96,7 +116,17 @@ export function craterHeight(x,z){
 
 export const craterGLSL=`
 uniform highp sampler2D uCraters;
-uniform vec4 uCraterBounds;
+uniform vec4 uCraterBounds,uBowl;
+varying vec3 vBasin;
+float bowlRange(vec2 p){
+  vec2 q=(p-uBowl.xy)*uBowl.z;
+  if(uBowl.z==0.||dot(q,q)>2.25)return 2.;
+  return length(q)*(1.+.036*sin(6.*q.x+uBowl.w)*sin(7.*q.y-uBowl.w)+.024*sin(11.*q.x+9.*q.y));
+}
+float bowlHeight(float r){
+  float lip=max(0.,1.-abs(r-.96)/.34);
+  return -38.*(1.-smoothstep(.18,.94,r))+10.*lip*lip*(3.-2.*lip);
+}
 float pitSample(vec2 p){
   if(p.x<uCraterBounds.x||p.y<uCraterBounds.y||p.x>uCraterBounds.z||p.y>uCraterBounds.w)return 0.;
   vec2 site=(p+8192.)/128.;
@@ -112,6 +142,20 @@ float pitHeight(float h){
 }
 `;
 export const craterPaint=`
+float craterR=vBasin.x;
+if(craterR<1.5){
+  vec2 q=(vGWPos.xz-uBowl.xy)*uBowl.z;
+  float noiseA=gnoise(vGWPos.xz*.093),noiseB=gnoise(vGWPos.zx*.41);
+  float ray=gnoise(q/max(.13,length(q))*24.+noiseA*.83);
+  float d=craterR+.066*(noiseA-.5)+.026*(noiseB-.5);
+  float band=smoothstep(.22,.73,d)*(1.-smoothstep(.9,1.22,d));
+  float layer=.5+.5*sin(77.*d+noiseB*2.);
+  vec3 rock=mix(vec3(.053,.038,.029),vec3(.195,.126,.075),band*(.71+.29*layer));
+  rock=mix(rock,vec3(.255,.199,.142),smoothstep(.79,.99,d)*(.23+.62*ray));
+  rock*=.42+.61*noiseA+.55*noiseB+.22*layer*ray;
+  float cover=1.-smoothstep(1.,1.24+.24*ray,d);
+  diffuseColor.rgb=mix(diffuseColor.rgb,rock,cover);
+}
 float pit=pitSample(vGWPos.xz);
 if(pit>1.){
   float grain=gnoise(vGWPos.xz*2.1);
@@ -130,6 +174,9 @@ if(pit>1.){
 }
 `;
 export const craterNormals=`
+if(craterR<1.4){
+  normal=normalize(normal-mat3(viewMatrix)*vec3(vBasin.y,0.,vBasin.z));
+}
 if(pit>15.){
   vec2 uv=vGWPos.xz,d=vec2(1.7,0.);
   vec2 grade=vec2(pitHeight(pitSample(uv+d))-pitHeight(pitSample(uv-d)),

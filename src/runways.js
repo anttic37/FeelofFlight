@@ -125,6 +125,7 @@ export function createRunways(scene) {
     boards.count = bi;
     boards.castShadow = true;
     g.add(boards);
+    lights.userData.brush=poles.userData.brush=boards.userData.brush=true;
 
     group.add(g);
   }
@@ -162,6 +163,7 @@ export function createRunways(scene) {
     tilt.add(sock);
     pivot.add(tilt);
     wsock.add(pole, pivot);
+    wsock.userData.brush=true;
     group.add(wsock);
     socks.push({ pivot, tilt, ph: socks.length * 2.7 });
   }
@@ -169,6 +171,7 @@ export function createRunways(scene) {
   const beacons=airfieldBuildings(group,RUNWAYS);
   const beaconInst=new THREE.InstancedMesh(new THREE.SphereGeometry(.36,8,6),
     new THREE.MeshBasicMaterial(),beacons.length);
+  const towers=group.children.filter(o=>o.isLOD&&o.name.endsWith(' ATC'));
   group.add(beaconInst);
   const _bc=new THREE.Color();
 
@@ -236,12 +239,14 @@ export function createRunways(scene) {
   appLights.count = ai;
   appFrames.count = afi; appFrames.castShadow = true;
   appLegs.count = ali;
+  appLights.userData.brush=appFrames.userData.brush=appLegs.userData.brush=true;
   group.add(appLights, appFrames, appLegs);
 
   // Civil field service apron
   const r0 = RUNWAYS[0];
   const hx = r0.x + -52 * r0._c + 150 * r0._s, hz = r0.z - -52 * r0._s + 150 * r0._c;
   const yard = new THREE.Group();yard.userData.collisionLabel="hangar or airport equipment";
+  yard.userData.fracture=[46,31];
   yard.position.set(hx, heightAt(hx, hz), hz);
   yard.rotation.y = r0.heading;
   group.add(yard);
@@ -278,7 +283,7 @@ export function createRunways(scene) {
       // x2.6 so the peak crosses the 1.25 bloom threshold: the pulse pattern was already
       // here, but it topped out at exactly 1.0 — a flash that could never actually flash
       beaconInst.setColorAt(i, _bc.setRGB(flash * 2.6, flash * (0.55 + 0.45 * flash) * 2.6, flash * 0.91));
-      const sc = 0.55 + flash * 0.75;
+      const sc = towers[i]?.visible===false ? 0 : 0.55 + flash * 0.75;
       const t = beacons[i];
       mtx.makeScale(sc,sc,sc).setPosition(t.x,t.y,t.z);
       beaconInst.setMatrixAt(i, mtx);

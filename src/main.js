@@ -745,6 +745,7 @@ if (new URLSearchParams(location.search).get('vclouds') !== '0') {
       if(isB52){
         syncNear(overlay,v.sceneDepth);
         renderer.compile(overlay,camera);
+        primeDrop=true;
       }
       // The cloud composer takes over permanently. Release the fallback bloom
       // chain's full-resolution buffers instead of retaining/resizing both.
@@ -775,7 +776,7 @@ if (new URLSearchParams(location.search).get('vclouds') !== '0') {
   cloudsUp = true;   // ?vclouds=0 — nothing async to wait on, lift after first frames
 }
 prepStatus('Loading atmosphere');
-let lastDrawTime=0;
+let lastDrawTime=0,primeDrop=false;
 const draw = () => {
   // Cloud shadows recover world position from vViewPosition, so they need the view
   // matrix of the frame ABOUT TO BE DRAWN — hence here, past every camera update,
@@ -812,8 +813,11 @@ const draw = () => {
   world.forest.cull(camera,world.sun);
   setCloudShadowView(camera);
   if (volClouds) {
+    const restore=primeDrop?drops.prime():null;
+    primeDrop=false;
     syncNear(overlay,volClouds.sceneDepth);
     volClouds.render(Math.min(.05,Math.max(0,simTime-lastDrawTime)));
+    restore?.();
     lastDrawTime=simTime;
   }
   else if (composer) composer.render();

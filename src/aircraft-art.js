@@ -55,6 +55,87 @@ export function rings(rows,n,point,flip=false,closedFoil=false) {
   return g;
 }
 
+// Shape-preserving cubic sections. Keep every authored station (deck,
+// glazing and bomb-bay cuts rely on them). Flatten each local extremum.
+export function smoothSections(rows,steps=3){
+  const out=[],cols=Math.max(...rows.map(r=>r.length));
+  const slope=(i,j)=>((rows[i+1][j]??0)-(rows[i][j]??0))/(rows[i+1][0]-rows[i][0]);
+  function tangent(i,j){
+    if(i===0)return slope(0,j);
+    if(i===rows.length-1)return slope(i-1,j);
+    const a=slope(i-1,j),b=slope(i,j);
+    return a*b>0?2*a*b/(a+b):0;
+  }
+  for(let i=0;i<rows.length-1;i++){
+    const a=rows[i],b=rows[i+1],dx=b[0]-a[0];
+    out.push(a);
+    for(let k=1;k<steps;k++){
+      const u=k/steps,v=1-u,t=u*u*(3-2*u),row=[a[0]+u*dx];
+      for(let j=1;j<cols;j++){
+        row.push((1-t)*(a[j]??0)+t*(b[j]??0)+u*v*dx*(v*tangent(i,j)-u*tangent(i+1,j)));
+      }
+      out.push(row);
+    }
+  }
+  out.push(rows.at(-1));return out;
+}
+
+// Grow the fairing directly from the foil. The curve flattens into the
+// existing wing. Don't move the rear spar or its hinge even at the root.
+export function wingRoot(rows,start,end,rise,lead){
+  const xs=rows.map(r=>r[0]);
+  for(const u of [0,.08,.19,.34,.53,.75,1]){
+    const x=start+(end-start)*u;
+    if(!xs.some(v=>Math.abs(x-v)<.01))xs.push(x);
+  }
+  return xs.sort((a,b)=>a-b).map(x=>{
+    const j=rows.findIndex(r=>r[0]>=x);
+    const a=rows[Math.max(j-1,0)],b=rows[j];
+    const row=x===b[0]?b.slice():a.map((v,k)=>T.MathUtils.lerp(v,b[k],(x-a[0])/(b[0]-a[0])));
+    const u=T.MathUtils.clamp((x-start)/(end-start),0,1),blend=(1-u)**3;
+    row[2]-=lead*blend;row[4]+=rise*blend;
+    return row;
+  });
+}
+
+// Split paint *after* normal generation. Keep only the referenced vertices
+// in each batch, so detached panels and collision probes keep tight bounds.
+export function patch(source,faces){
+  const g=new T.BufferGeometry(),ids=[],mapping=new Map(),index=[];
+  for(const k of faces){
+    if(!mapping.has(k)){mapping.set(k,ids.length);ids.push(k);}
+    index.push(mapping.get(k));
+  }
+  for(const [key,attr] of Object.entries(source.attributes)){
+    const n=attr.itemSize,packed=new Float32Array(ids.length*n);
+    for(let i=0;i<ids.length;i++)for(let j=0;j<n;j++)
+      packed[i*n+j]=attr.array[ids[i]*n+j];
+    g.setAttribute(key,new T.BufferAttribute(packed,n));
+  }
+  g.setIndex(index);
+  return g;
+}
+
+export function paintBands(body,axis,choose){
+  const g=body.geometry,p=g.attributes.position,idx=g.index.array;
+  const byMaterial=new Map();
+  for(let i=0;i<idx.length;i+=3){
+    const a=idx[i],b=idx[i+1],c=idx[i+2];
+    const m=choose((p.getComponent(a,axis)+p.getComponent(b,axis)+p.getComponent(c,axis))/3,a,b,c);
+    if(!byMaterial.has(m))byMaterial.set(m,[]);
+    byMaterial.get(m).push(a,b,c);
+  }
+  for(const [m,faces] of byMaterial){
+    if(m===body.material){body.geometry=patch(g,faces);continue;}
+    const band=new T.Mesh(patch(g,faces),m);
+    band.castShadow=band.receiveShadow=true;body.parent.add(band);
+  }
+}
+
+export function nosePaint(body,material,z){
+  paintBands(body,2,v=>v<z?material:body.material);
+}
+
 export function assembly(plane){
   const root=plane.group;
   const batches=[];
@@ -72,7 +153,8 @@ export function assembly(plane){
     o.castShadow=o.receiveShadow=true;return o;
   }
   const box=(o,m,x,y,z,w,h,d)=>mesh(o,new T.BoxGeometry(w,h,d),m,x,y,z);
-  function loft(o,m,rows,n=28){
+  function loft(o,m,rows,n=28,smooth=false){
+    if(smooth)rows=smoothSections(rows);
     const g=rings(rows,n,([z,xr,yr,y=0],a)=>[xr*Math.cos(a),y+yr*Math.sin(a),z]);
     if(m.map?.userData.load){
       // Space joints by actual length, not by the number of profile samples
@@ -91,7 +173,7 @@ export function assembly(plane){
   const tube=(o,m,r,z,length,y=0)=>mesh(o,new T.CylinderGeometry(r,r,length,32),m,0,y,z).rotateX(Math.PI/2);
   // A rounded leading edge and a thin trailing edge. Span sections can
   // change chord, thickness, sweep and dihedral independently.
-  const foil=(o,m,sign,sections)=>mesh(o,rings(sections,18,([x,y,f,b,t],a)=>{
+  const foil=(o,m,sign,sections,rootProfile)=>mesh(o,rings(rootProfile?wingRoot(sections,...rootProfile):sections,18,([x,y,f,b,t],a)=>{
     const u=(1-Math.cos(a))*.5;
     return [sign*x,y+t*Math.sin(a)*(1.26-u),f+(b-f)*u];
   },sign<0,true),m);

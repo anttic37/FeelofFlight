@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {fitBay,cutBay,fortressBay} from './bomber-bay.js';
-import { assembly, paint, skin, insignia, decal, updateSkin } from './aircraft-art.js';
+import { paintBands, assembly, paint, skin, insignia, decal, updateSkin } from './aircraft-art.js';
 import {openDeck} from './cockpit.js';
 
 // "Wind Rose" — original livery, model units in metres, nose along -Z.
@@ -34,19 +34,14 @@ export async function loadPlane(){
     [-4.33,1.41,1.46],[-2,1.45,1.49],[.6,1.43,1.46],[3.1,1.27,1.32,.095],
     [5.4,1.09,1.17,.235],[8,.821,.931,.405],[10.62,.534,.692,.55],[11.9,.384,.49,.59],
     [12.39,.09,.19,.56],[12.485,.001,.001,.56]];
-  // Cut both skins between the hinged doors; the recess stays dark
-  // when viewed from below, even with the cabin fully sunlit.
-  function shell(rows,material,n){
-    const shellMesh=loft(hull,material,rows,n);
-    if(material===olive)openDeck(shellMesh,n,-6.3,-4.33,5);
-    cutBay(shellMesh,n,fortressBay);
-  }
-  shell(body,olive,40);
-  shell(body.slice(0,-2).map(([z,x,y,h=0])=>[z,x*.96,y*.7,h-.316*y]),belly,36);
+  // Paint the belly on the same pressure shell after projecting the markings.
+  const fuselage=loft(hull,olive,body,40,true);
+  openDeck(fuselage,40,-6.3,-4.33,5);
+  cutBay(fuselage,40,fortressBay);
   fitBay(plane,hull,tools,fortressBay,belly,metal,rim,black);
   // A glazed, ribbed nose and stepped flight deck.
   loft(hull,glass,[[-10.15,.017,.021,.015],[-9.98,.49,.51,.015],[-9.59,.738,.75,.015],
-    [-8.98,.89,.87,.018],[-8.36,.96,.96,.025]],36);
+    [-8.98,.89,.87,.018],[-8.36,.96,.96,.025]],36,true);
   for(const [z,r] of [[-9.57,.745],[-8.97,.896],[-8.35,.973]])
     mesh(hull,new T.TorusGeometry(r,.037,5,36),olive,0,.02,z);
   for(let i=0;i<8;i++){
@@ -70,10 +65,10 @@ export async function loadPlane(){
   const hood=loft(deck,windows,[[-6.08,.87,.27,1.135],[-5.35,1.059,.723,1.173],[-4.15,1.124,.69,1.19],
     [-3.61,1.023,.552,1.19]],24);
   openDeck(hood,24,-7,-3,6,true);
-  loft(deck,olive,[[-5.41,.647,.077,1.836],[-5.24,.836,.119,1.816],[-4.04,.862,.143,1.77],[-3.4,.74,.15,1.62]]);
+  loft(deck,olive,[[-5.41,.647,.077,1.836],[-5.24,.836,.119,1.816],[-4.04,.862,.143,1.77],[-3.4,.74,.15,1.62]],28,true);
   // Rounded cheeks blend the forward window sill into the nose.
   loft(hull,olive,[[-6.88,.5,.195,.934],[-6.47,.847,.326,.943],[-6.1,1.023,.438,.97],
-    [-5.91,1.044,.391,.977],[-5.73,1.055,.255,.96]],32);
+    [-5.91,1.044,.391,.977],[-5.73,1.055,.255,.96]],32,true);
   rod(deck,olive,[0,1.42,-6.122],[0,1.922,-5.347],.051);
   for(const s of [-1,1]){
     rod(deck,olive,[s*1.024,.944,-5.95],[s*.972,1.166,-5.844],.055);
@@ -81,25 +76,55 @@ export async function loadPlane(){
     rod(deck,olive,[0,1.414,-6.122],[s*.679,1.293,-6.028],.04);
     rod(deck,olive,[s*.679,1.293,-6.028],[s*1.065,1.154,-5.342],.04);
     for(const z of [-5.35,-4.76,-4.12])rod(deck,olive,[s*1.117,1.13,z],[s*.771,1.792,z],.05);
-    rod(deck,olive,[s*1.094,1.14,-5.34],[s*1.141,1.14,-4.02],.052);
-    for(const z of [-7.87,-7.21,-6.58]){
-      const x=1.061+(z+7.87)*.143;
-      box(hull,dark,s*x,.277,z,.07,.477,.539).rotation.z=s*.24;
-      box(hull,glass,s*(x+.035),.277,z,.06,.381,.441).rotation.z=s*.24;
+    // Clip each glass pane and marking to the actual fuselage triangles.
+    // Preserve the skin normals so a glint travels smoothly across the pane.
+    const g=fuselage.geometry,{position:p,normal:n}=g.attributes;
+    function wrap(m,y,z,w,h,offset){
+      const pos=[],norm=[],uv=[],idx=[];
+      const vertex=i=>[p.getX(i),p.getY(i),p.getZ(i),n.getX(i),n.getY(i),n.getZ(i)];
+      const planes=[v=>v[1]-y+h/2,v=>y+h/2-v[1],v=>v[2]-z+w/2,v=>z+w/2-v[2]];
+      for(let j=0;j<g.index.count;j+=3){
+        const ids=g.index.array.subarray(j,j+3);
+        if(ids.every(k=>s*n.getX(k)<=0)||ids.every(k=>p.getZ(k)<z-w/2)||ids.every(k=>p.getZ(k)>z+w/2))continue;
+        let poly=Array.from(ids,vertex);
+        for(const side of planes){
+          if(!poly.length)break;
+          const clipped=[];
+          let a=poly.at(-1),d=side(a);
+          for(const b of poly){
+            const e=side(b);
+            if(d*e<0)clipped.push(a.map((x,k)=>T.MathUtils.lerp(x,b[k],d/(d-e))));
+            if(e>=0)clipped.push(b);
+            a=b;d=e;
+          }
+          poly=clipped;
+        }
+        const start=pos.length/3;
+        for(const [x,Y,Z,nx,ny,nz] of poly){
+          pos.push(x+s*offset,Y,Z);norm.push(nx,ny,nz);uv.push(.5-s*(Z-z)/w,.5+(Y-y)/h);
+        }
+        for(let i=2;i<poly.length;i++)idx.push(start,start+i-1,start+i);
+      }
+      const panel=new T.BufferGeometry();
+      for(const [key,data,size] of [['position',pos,3],['normal',norm,3],['uv',uv,2]])
+        panel.setAttribute(key,new T.Float32BufferAttribute(data,size));
+      panel.setIndex(idx);mesh(hull,panel,m).castShadow=false;
     }
-    for(const z of [1.71,2.44,3.09]){
-      const x=1.405-.074*(z-1.6);
-      box(hull,metal,s*x,.24,z,.061,.434,.466).rotation.y=-s*.065;
-      box(hull,glass,s*(x+.025),.24,z,.051,.365,.382).rotation.y=-s*.065;
+    function pane(y,z,w,h){
+      wrap(metal,y,z,w,h,.008);
+      wrap(glass,y,z,w-.079,h-.078,.017);
     }
-    box(hull,dark,s*1.095,.385,5.57,.119,.861,1.13).rotation.y=-s*.105;
-    box(hull,glass,s*1.151,.385,5.565,.067,.75,.99).rotation.y=-s*.105;
-    box(hull,olive,s*1.192,.38,5.56,.055,.78,.057);
-    const label=(m,x,y,z,size,angle)=>mesh(hull,new T.PlaneGeometry(size,size),m,x*s,y,z).rotateY(s*(Math.PI/2+angle));
-    label(star,1.226,.115,4.11,2.44,-.088);
-    label(code,1.421,.078,1.01,2.09,-.065);
-    label(noseID,1.218,-.343,-7.18,1.47,.146);
+    for(const z of [-7.87,-7.21,-6.58])pane(.277,z,.539,.477);
+    for(const z of [1.71,2.44,3.09])pane(.24,z,.466,.434);
+    for(const dz of [-.274,.274])pane(.385,5.57+dz,.548,.861);
+    wrap(star,.115,4.11,2.44,2.44,.004);
+    wrap(code,.078,1.01,2.09,2.09,.004);
+    wrap(noseID,-.343,-7.18,1.47,1.47,.004);
   }
+  paintBands(fuselage,1,(_,a,b,c)=>{
+    const step=Math.min(a%41,b%41,c%41);
+    return step>=22&&step<38?belly:olive;
+  });
   for(const [y,z,r] of [[1.587,-2.61,.704],[-1.28,2.37,.688]]){
     sphere(hull,glass,0,y,z,r,r,r);
     const sign=Math.sign(y);
@@ -150,11 +175,11 @@ export async function loadPlane(){
   for(const s of [-1,1]){
     const side=s<0?'Port':'Starboard',title=s<0?'Left ':'Right ';
     const wing=bind(part(root,title+'wing',0,-.27,0),24,3.8,'wing'+side,1,{density:12});
-    const wingSkin=foil(wing,olive,s,[[.75,0,-2.61,1.74,.691],[3.58,.17,-2.542,1.71,.535],
+    const wingSkin=foil(wing,olive,s,[[.48,-.016,-2.616,1.74,.691],[3.58,.17,-2.542,1.71,.535],
       [7.28,.431,-2.183,1.608,.425],[11,.737,-1.629,1.516,.277],
-      [14.65,1.073,-1.025,1.452,.17],[15.34,1.136,-.75,1.443,.134],
-      [15.72,1.159,-.365,1.316,.099],[15.82,1.162,.123,1.087,.014],[15.825,1.162,.445,.527,.003]]);
-    foil(wing,red,s,[[14.423,1.049,-1.08,1.475,.19],[14.745,1.085,-1.02,1.469,.183]]);
+      [14.423,1.052,-1.063,1.456,.177],[14.745,1.082,-.987,1.451,.165],[15.34,1.136,-.75,1.443,.134],
+      [15.72,1.159,-.365,1.316,.099],[15.82,1.162,.123,1.087,.014],[15.825,1.162,.445,.527,.003]],[.96,2.88,.49,.65]);
+    paintBands(wingSkin,0,x=>Math.abs(x)>14.423&&Math.abs(x)<14.745?red:olive);
     for(const x of [2.28,5.76,9.12]){
       const f=x<3?-2.58:x<7?-2.328:-1.916;
       box(wing,black,s*x,.065*x-.077,f,.94,.13,.106).rotation.y=-s*.09;
@@ -179,8 +204,8 @@ export async function loadPlane(){
       engine.userData.separateCollider=true;
       plane.collisionParts.push(engine);
       loft(engine,olive,[[.5,.85,.85],[1.28,.86,.873],[2.5,.79,.78],[3.3,.683,.672],
-        [inner?5.17:4.55,.37,.354],[inner?6.18:5.06,.018,.036]],24);
-      loft(engine,dark,[[-.032,.675,.667],[.057,.89,.893],[.96,.882,.872],[1.28,.855,.843]],28);
+        [inner?5.17:4.55,.37,.354],[inner?6.18:5.06,.018,.036]],24,true);
+      loft(engine,dark,[[-.032,.675,.667],[.057,.89,.893],[.96,.882,.872],[1.28,.855,.843]],28,true);
       loft(engine,red,[[-.072,.708,.708],[-.016,.86,.86],[.11,.899,.899],[.139,.891,.891]],28);
       tube(engine,black,.733,.025,.089);
       // Single-row nine-cylinder radial. Keep the pushrods behind the
@@ -228,8 +253,10 @@ export async function loadPlane(){
       plane.engines.push({engine,wing,prop,s,inner,phase:plane.engines.length*1.27,spool:0});
     }
     const stab=bind(part(root,title+'stabilizer',0,.647,0),19,2.54,'stabilizer'+side,1);
-    foil(stab,olive,s,[[.23,0,7.18,10.57,.289],[4.84,.085,8.171,10.48,.174],[6.36,.129,8.923,10.36,.115],[6.51,.131,9.546,10.144,.013]]);
-    foil(stab,red,s,[[5.47,.099,8.431,10.445,.171],[5.83,.112,8.61,10.42,.155]]);
+    const stabSkin=foil(stab,olive,s,[[.23,0,7.18,10.57,.289],[4.84,.085,8.171,10.48,.174],
+      [5.47,.103,8.483,10.43,.15],[5.83,.114,8.66,10.402,.136],
+      [6.36,.129,8.923,10.36,.115],[6.51,.131,9.546,10.144,.013]],[.37,1.98,.25,.3]);
+    paintBands(stabSkin,0,x=>Math.abs(x)>5.47&&Math.abs(x)<5.83?red:olive);
     const elevator=hinge(stab,'elevator','elevator',.539,0,10.55,5.641,1.11,.124);
     plane.sides.push({s,wing,flap,aileron,elevator});
   }

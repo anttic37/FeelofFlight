@@ -91,15 +91,27 @@ function building(kind,width,depth){
       // Projecting dormers with cheek walls, fascia, glass and mullions.
       for(const x of inn?[-4.8,0,4.8]:[small?1.9:2.5]){
        const z=s*b*.76,Y=h+.43;
-       box(wall,x,Y,z-s*.97,2.24,1.61,1.95);
+       // The side walls end where the main pitch meets the dormer eaves.
+       const top=Y+2.31-.83*1.12/1.35;
+       const along=y=>s*run*(peak-y)/(peak-h+.22);
+       const L=x-1.12*s,R=x+1.12*s;
+       const foot=peak-(peak-h+.22)*Math.abs(z)/run;
+       face(wall,[L,foot,z],[R,foot,z],[R,top,z],[L,top,z]);
+       for(const edge of [L,R]){
+        const a=[edge,foot,z],b=[edge,top,z],c=[edge,top,along(top)];
+        if(edge===R)face(wall,a,c,b);else face(wall,a,b,c);
+       }
        box(wood,x,Y+.17,z+s*.037,1.61,1.17,.094);
        box(window,x,Y+.26,z+s*.093,1.4,.99,.064);
        box(wood,x,Y+.23,z+s*.13,.09,1.05,.05);
-       face(wall,[x-1.12*s,Y+1.6,z],[x+1.12*s,Y+1.6,z],[x,Y+2.3,z]);
+       face(wall,[L,top,z],[R,top,z],[x,Y+2.31,z]);
        for(const q of [-1,1]){
         const A=[x+q*1.35,Y+1.48,z+s*.21],B=[x,Y+2.31,z+s*.21];
-        const C=[x,Y+2.31,s*.31],D=[x+q*1.35,Y+1.48,s*.31];
+        const C=[x,Y+2.31,along(Y+2.31)],D=[x+q*1.35,Y+1.48,along(Y+1.48)];
         if(s*q<0)face(slate,A,B,C,D);else face(slate,D,C,B,A);
+        const under=P=>[P[0],P[1]-.12,P[2]];
+        if(s*q<0)face(trim,under(A),under(B),B,A);
+        else face(trim,under(B),under(A),A,B);
        }
       }
     }
@@ -259,6 +271,7 @@ function plantGardens(scene,buildings,roads){
   if(!plants.length)return;
   const mesh=new THREE.InstancedMesh(plantPatch('hedge'),plantMaterial('hedge'),plants.length);
   mesh.name='Garden hedge';
+  mesh.userData.brush=true;
   const dummy=new THREE.Object3D(),color=new THREE.Color();
   plants.forEach(({x,y,z,r},i)=>{
     dummy.position.set(x,y,z);dummy.scale.set(r*.98,r*(1.06+.19*Math.cos(z)),r*.78);dummy.rotation.y=x;
@@ -322,6 +335,7 @@ export function createSettlements(scene,obstacles,tracks){
       const lots=buildings.filter(p=>p.kind===kind);
       const mesh=new THREE.InstancedMesh(building(kind,lots[0].width,lots[0].depth),mat,lots.length);
       mesh.name=kind;
+      mesh.userData.fracture=[lots[0].width,lots[0].depth];
       if(kind==='ruin')mesh.userData.solidBounds=mesh.geometry.userData.walls;
       if(kind==='church'){
         const bound=(x,y,z,w,h,d)=>new THREE.Box3(new THREE.Vector3(x-w/2,y,z-d/2),new THREE.Vector3(x+w/2,y+h,z+d/2));

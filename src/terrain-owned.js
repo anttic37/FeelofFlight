@@ -65,8 +65,8 @@ export function createOwnedTerrain(scene, renderer) {
       const h = data.positions[i * 3 + 1]; fineHeights[i] = h;
       lo = Math.min(lo, h, data.parentHeights[i]); hi = Math.max(hi, h, data.parentHeights[i]);
     }
-    g.boundingBox = new THREE.Box3(new THREE.Vector3(tile.x0, lo - 1, tile.z0),
-      new THREE.Vector3(tile.x0 + tile.size, hi + 1, tile.z0 + tile.size));
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(tile.x0, lo - 44, tile.z0),
+      new THREE.Vector3(tile.x0 + tile.size, hi + 12, tile.z0 + tile.size));
     g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
     const mesh = new THREE.Mesh(g, material); mesh.name = `terrain leaf ${tile.key}`;
     mesh.receiveShadow = true; mesh.visible = false; mesh.matrixAutoUpdate = false; mesh.updateMatrix();

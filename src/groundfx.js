@@ -572,7 +572,15 @@ export function injectGroundFX(material, { detail = true, splat = detail, coast 
     if(pits){
       Object.assign(shader.uniforms,craterUniforms);
       shader.vertexShader=craterGLSL+shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\ntransformed.y+=pitHeight(pitSample(transformed.xz));');
+        `#include <begin_vertex>
+        vec2 siteXZ=transformed.xz;
+        vBasin=vec3(bowlRange(siteXZ),0.,0.);
+        if(vBasin.x<1.46){
+          vec2 strideXZ=vec2(3.,0.);
+          vBasin.y=(bowlHeight(bowlRange(siteXZ+strideXZ))-bowlHeight(bowlRange(siteXZ-strideXZ)))/6.;
+          vBasin.z=(bowlHeight(bowlRange(siteXZ+strideXZ.yx))-bowlHeight(bowlRange(siteXZ-strideXZ.yx)))/6.;
+        }
+        transformed.y+=pitHeight(pitSample(siteXZ))+bowlHeight(vBasin.x);`);
       shader.fragmentShader=craterGLSL+shader.fragmentShader
         .replace('#include <roughnessmap_fragment>',craterPaint+'\n#include <roughnessmap_fragment>')
         .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>'+craterNormals);

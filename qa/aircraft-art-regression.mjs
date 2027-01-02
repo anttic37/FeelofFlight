@@ -6,11 +6,34 @@ registerHooks({resolve(id,ctx,next){
   return next(id,ctx);
 }});
 const T=await import('three');
-const {assembly,compressorGeometry,tyreGeometry}=await import('../src/aircraft-art.js');
+const {assembly,compressorGeometry,tyreGeometry,smoothSections,wingRoot,nosePaint}=await import('../src/aircraft-art.js');
 const {prepareAirframe,measureContacts}=await import('../src/airframe.js');
 globalThis.requestAnimationFrame=cb=>setImmediate(cb);
 const plane={group:new T.Group(),collisionParts:[]};
-const {part,mesh,foil,wingMark,finish}=assembly(plane);
+const {part,mesh,foil,wingMark,finish,loft}=assembly(plane);
+{
+  const rows=[[-4,.01,.01],[-3,.52,.62,.1],[0,.8,.82],[4,.3,.2]];
+  const profile=smoothSections(rows);
+  rows.forEach((r,i)=>assert.deepEqual(profile[i*3],r));
+  assert.ok(profile.every(row=>row.every(Number.isFinite)&&row[1]<=.8&&row[2]<=.82));
+  const fillet=wingRoot([[.5,0,-1,1,.3],[3,0,-.8,1,.15]],.6,1.8,.4,.35);
+  assert.ok(fillet.length>5&&fillet.every(r=>r[3]===1));
+  assert.deepEqual(fillet.at(-1),[3,0,-.8,1,.15]);
+  const parent=new T.Group(),material=new T.MeshStandardMaterial();
+  const body=loft(parent,material,rows,24,true),faces=body.geometry.index.count;
+  nosePaint(body,material.clone(),-3);
+  const cap=parent.children[1];
+  assert.equal(body.geometry.index.count+cap.geometry.index.count,faces);
+  assert.ok(cap.geometry.index.count>0);
+  function seam(o){
+    const p=o.geometry.attributes.position,n=o.geometry.attributes.normal,out=[];
+    for(let i=0;i<p.count;i++)if(p.getZ(i)===-3)
+      out.push([p.getX(i),p.getY(i),n.getX(i),n.getY(i),n.getZ(i)]);
+    return out.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  }
+  assert.equal(seam(cap).length,25);
+  assert.deepEqual(seam(body),seam(cap));
+}
 const wing=part(plane.group,'Wing');
 plane.collisionParts.push(wing);
 const paint=new T.MeshBasicMaterial(),badge=paint.clone();

@@ -1,3 +1,4 @@
+import {waveArrival} from './blast-wave.js';
 import {craterHeight} from './craters.js';
 import {isPlant,plantMaterial,plantPatch,updateUnderstory} from './understory.js';
 import {foliage,crownDetail} from './foliage.js';
@@ -425,6 +426,10 @@ export function createForest(scene,renderer){
  // Foliage and trunk share one instance matrix. Track by world position so
  // replacing a chunk cannot resurrect a tree during the flight.
  const fallen=new Map(),falling=new Set(),waves=new Map();
+ // Bucket only local trees by arrival time. Streamed chunks can join the
+ // same front later without rescanning the entire forest each frame.
+ const pendingFalls=new Map(),scans=[];
+ let scanned=0,nextFall=0;
  let clock=0,contacts=0;
  // Disturb only the meshes in touched 320 m chunks, including ground
  // patches that stream in later. Save the original Y for flight reset.
@@ -434,10 +439,12 @@ export function createForest(scene,renderer){
    const a=m.instanceMatrix.array;
    for(let i=0,k=12;i<m.count;i++,k+=16){
     const x=a[k],z=a[k+2];
-    if(hit&&(Math.abs(x-hit.x)>30||Math.abs(z-hit.z)>30))continue;
-    if(m.userData.buried?.has(i)||craterHeight(x,z)>-.17)continue;
+    if(hit&&(Math.abs(x-hit.x)>hit.clear||Math.abs(z-hit.z)>hit.clear))continue;
+    if(m.userData.buried?.has(i))continue;
+    const h=craterHeight(x,z);
+    if(Math.abs(h)<.17)continue;
     (m.userData.buried??=new Map()).set(i,a[k+1]);
-    a[k+1]-=36;m.instanceMatrix.needsUpdate=true;
+    a[k+1]=h>0?a[k+1]+h:a[k+1]+h-36;m.instanceMatrix.needsUpdate=true;
    }
   }
  }
@@ -449,9 +456,9 @@ export function createForest(scene,renderer){
  }
  // A wave is stored once per affected chunk, not once per simulation tick.
  // Replay it against future chunks even if the aircraft was kilometres away.
- function shock(q,radius,seed){
+ function shock(q,radius,seed,large=false){
   if(off)return;
-  const w={x:q.x,z:q.z,radius,seed,time:clock};
+  const w={x:q.x,z:q.z,radius,seed,time:clock,large,clear:large?235:30};
   for(let i=Math.floor((q.x-radius)/SIZE);i<=Math.floor((q.x+radius)/SIZE);i++)
   for(let j=Math.floor((q.z-radius)/SIZE);j<=Math.floor((q.z+radius)/SIZE);j++){
    const key=i+':'+j,group=chunks.get(key);
@@ -462,10 +469,16 @@ export function createForest(scene,renderer){
     list.push(w);
    }
    if(group){
-    sweep(group,w);
-    clearPits(group.userData.cover,w);clearPits(group.userData.mid,w);
+    if(large){
+     const d=group.userData;
+     scans.push({group,w,key,d2:(d.cx-q.x)**2+(d.cz-q.z)**2});
+    }else{
+     sweep(group,w);
+     clearPits(group.userData.cover,w);clearPits(group.userData.mid,w);
+    }
    }
   }
+  if(large)scans.sort((a,b)=>a.d2-b.d2);
  }
  function sweep(group,w){
   const {x,z,radius,seed}=w;
@@ -486,6 +499,20 @@ export function createForest(scene,renderer){
     const h=Math.sin(a[k]*2.33+a[k+2]*7.21+seed)*4317.1,rand=h-Math.floor(h);
     const d=Math.sqrt(d2)/radius;
     if(d>.73+.27*rand)continue;
+    if(w.large){
+     const when=w.time+waveArrival(d*radius);
+     // A reloaded cell behind the wave needs its final pose immediately,
+     // even if the player is paused. No need to enqueue an expired animation.
+     if(clock-when>=2){
+      const direction=Math.atan2(dx,dz)+.36*(rand-.5);
+      topple(mesh,i,Math.sin(direction),Math.cos(direction),clock-when,.27+.41*d+.25*rand,true,1-THREE.MathUtils.smoothstep(d,.14,.56));
+      continue;
+     }
+     const bin=Math.max(nextFall,Math.ceil(when*60));
+     if(!pendingFalls.has(bin))pendingFalls.set(bin,[]);
+     pendingFalls.get(bin).push({mesh,i,when,dx,dz,d,rand});
+     continue;
+    }
     const age=clock-w.time-1.1*d*d;
     const direction=Math.atan2(dx,dz)+.42*(rand-.5);
     topple(mesh,i,Math.sin(direction),Math.cos(direction),age,.38+.39*d+.27*rand,true);
@@ -496,7 +523,21 @@ export function createForest(scene,renderer){
  function bindTree(tree,mesh,index){
   tree.mesh=mesh;tree.index=index;
   (mesh.userData.felled??=new Map()).set(index,tree);
+  if(tree.burn){
+   tree.tint=new THREE.Color().fromArray(mesh.instanceColor.array,index*3);
+   tintTree(tree,true);
+  }
   poseTree(tree);
+ }
+ function tintTree(t,charred){
+  const m=t.mesh,j=m.userData.detailMesh?.userData.slot[t.index];
+  color.copy(t.tint);
+  if(charred)color.multiplyScalar(1-.89*t.burn);
+  m.setColorAt(t.index,color);m.instanceColor.needsUpdate=true;
+  if(j>=0){
+   m.userData.detailMesh.setColorAt(j,color);
+   m.userData.detailMesh.instanceColor.needsUpdate=true;
+  }
  }
  function writeTree(t,q){
   t.mesh.setMatrixAt(t.index,matrix.compose(t.root,q,t.scale));
@@ -507,7 +548,7 @@ export function createForest(scene,renderer){
  function poseTree(t){
   const u=THREE.MathUtils.clamp(t.age/t.duration,0,1);
   const bounce=Math.max(0,t.age-t.duration);
-  const angle=t.angle*(.32*u+.68*u*u)-.12*Math.sin(bounce*10)*Math.exp(-bounce*5);
+  const angle=t.angle*(.32*u+.68*u*u)-(bounce>0&&bounce<.87?.12*Math.sin(bounce*10)*Math.exp(-bounce*5):0);
   tilt.setFromAxisAngle(t.axis,angle).multiply(t.rotation);
   if(!t.mesh)return;
   if(t.wave){
@@ -531,7 +572,7 @@ export function createForest(scene,renderer){
   topple(e.mesh,e.index,dir.x,dir.z,0,.49+Math.random()*.36+12/(speed+12),false);
   return true;
  }
- function topple(mesh,index,dx,dz,age,duration,wave){
+ function topple(mesh,index,dx,dz,age,duration,wave,burn=0){
   mesh.getMatrixAt(index,matrix);
   const root=new THREE.Vector3(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3();
   matrix.decompose(root,rotation,scale);
@@ -541,9 +582,9 @@ export function createForest(scene,renderer){
   const sink=wave?craterHeight(root.x,root.z):0;
   const dy=heightAt(x,z)+craterHeight(x,z)-root.y-sink+1.55*scale.y;
   const angle=THREE.MathUtils.clamp(Math.PI/2-Math.atan2(dy,reach),.78,2.25);
-  const tree={root,rotation,scale,axis,angle,age,duration,wave,originalY:root.y,sink};
+  const tree={root,rotation,scale,axis,angle,age,duration,wave,burn,originalY:root.y,sink};
   fallen.set(treeKey(root.x,root.z),tree);
-  if(age<duration+1.1)falling.add(tree);
+  if(age<duration+.87)falling.add(tree);
   bindTree(tree,mesh,index);
  }
  function resetDamage(){
@@ -551,21 +592,49 @@ export function createForest(scene,renderer){
   for(const t of fallen.values()){
    if(!t.mesh)continue;
    t.root.y=t.originalY;writeTree(t,t.rotation);
+   if(t.tint)tintTree(t,false);
    t.mesh.userData.felled.delete(t.index);
   }
   for(const key of waves.keys()){
    const d=chunks.get(key)?.userData;
    restoreCover(d?.cover);restoreCover(d?.mid);
   }
+  pendingFalls.clear();scans.length=nextFall=scanned=0;
   falling.clear();fallen.clear();waves.clear();contacts=clock=0;
  }
  function advanceDamage(dt){
   clock+=dt;
+  // Nearest chunks first, then consume a bounded number of new poses.
+  for(let n=0;n<3&&scanned<scans.length;n++){
+   const {group,w,key,d2}=scans[scanned++];
+   if(chunks.get(key)!==group)continue;
+   sweep(group,w);
+   if(d2<470**2){
+    clearPits(group.userData.cover,w);clearPits(group.userData.mid,w);
+   }
+  }
+  if(scanned&&scanned===scans.length)scans.length=scanned=0;
+  let budget=120;
+  const frame=Math.floor(clock*60);
+  while(pendingFalls.size&&nextFall<=frame&&budget>0){
+   const queue=pendingFalls.get(nextFall);
+   while(queue?.length&&budget-->0){
+    const {mesh,i,when,dx,dz,d,rand}=queue.pop();
+    if(!mesh.parent?.parent||mesh.userData.felled?.has(i))continue;
+    const direction=Math.atan2(dx,dz)+.36*(rand-.5);
+    topple(mesh,i,Math.sin(direction),Math.cos(direction),clock-when-dt,.27+.41*d+.25*rand,true,1-THREE.MathUtils.smoothstep(d,.14,.56));
+   }
+   if(!queue?.length)pendingFalls.delete(nextFall++);
+  }
+  if(!pendingFalls.size)nextFall=frame;
   for(const t of falling){
    t.age+=dt;
    if(t.age<0)continue;
-   poseTree(t);
-   if(t.age>t.duration+1.1)falling.delete(t);
+   // Once down, the small spring-back can use a lower sample rate.
+   const bounce=t.age-t.duration;
+   const rate=bounce<.09?30:14;
+   if(!t.wave||t.age<dt||bounce>=.87||Math.floor(t.age*rate)!==Math.floor((t.age-dt)*rate))poseTree(t);
+   if(bounce>=.87)falling.delete(t);
   }
  }
  if(worker){

@@ -2,6 +2,7 @@ import {Vector3,Quaternion,MathUtils} from 'three';
 
 // Arcade shock front. One simulation clock for the aircraft and visible ring.
 export const waveRadius=t=>40+945*(1-Math.exp(-1.22*t));
+export const waveArrival=distance=>-Math.log(Math.min(1,Math.max(.001,(985-distance)/945)))/1.22;
 export function createBlastWave(){
   const center=new Vector3(),out=new Vector3(),local=new Vector3(),inverse=new Quaternion();
   let age=-1,spent=false,kick=0;

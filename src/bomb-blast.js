@@ -28,8 +28,12 @@ function turbulence(){
 // One stream handles opaque-coloured smoke, dust and foam. A second
 // additive stream carries the soft flash and hot streaks.
 function stream(root,noise,capacity,glow,local){
-  const g=new T.InstancedBufferGeometry(),quad=new T.PlaneGeometry(2,2);
-  g.setIndex(quad.index);g.setAttribute('position',quad.attributes.position);
+  // A circumscribed octagon leaves the circular footprint intact while
+  // skipping the empty corners of every large translucent layer.
+  const g=new T.InstancedBufferGeometry(),k=Math.SQRT2-1;
+  g.setIndex([0,1,2,0,2,3,0,3,4,0,4,5,0,5,6,0,6,7]);
+  g.setAttribute('position',new T.Float32BufferAttribute([
+    -k,-1,0,k,-1,0,1,-k,0,1,k,0,k,1,0,-k,1,0,-1,k,0,-1,-k,0],3));
   function attr(name){
     const a=new T.InstancedBufferAttribute(new Float32Array(4*capacity),4);
     g.setAttribute(name,a.setUsage(T.DynamicDrawUsage));
@@ -50,6 +54,7 @@ function stream(root,noise,capacity,glow,local){
       varying float offset,above;
       void main(){
         st=position.xy;state=life;
+        if(life.x==5.)st*=vec2(1.13,.32);
         vec4 mv=modelViewMatrix*vec4(centre.xyz,1.);
         state.w*=smoothstep(.2,centre.w*.85,-mv.z);
         vec2 p=st*centre.w;
@@ -86,6 +91,7 @@ function stream(root,noise,capacity,glow,local){
           if(kind==2.)col=vec3(.68,.9,1.);
           opacity*=exp(-5.6*r2)*(1.-r2);
         `:`
+          if(kind==3.&&r2<.14)discard;
           vec2 uv=st*.32+vec2(offset,offset*.673-t*.069);
           float n=texture2D(field,uv).r;
           float grain=texture2D(field,uv*2.35+vec2(t*.042,n*.21)).r;
@@ -154,7 +160,16 @@ function stream(root,noise,capacity,glow,local){
     }
     count=0;
   }
-  return {add,flush,set base(y){base=y;}};
+  // Submit a single invisible instance once through the real composer.
+  // Some drivers defer compiling the depth-tested variant until a draw.
+  function prime(){
+    if(mesh.visible)return;
+    centre.setXYZW(0,0,0,0,1);life.setXYZW(0,0,0,0,0);
+    centre.needsUpdate=life.needsUpdate=true;
+    mesh.visible=true;g.instanceCount=1;
+    return ()=>{mesh.visible=false;g.instanceCount=0;};
+  }
+  return {add,flush,prime,set base(y){base=y;}};
 }
 
 const still=new T.Vector3();
@@ -178,7 +193,7 @@ function mushroom(cloud,glow){
       p.alpha=opacity*fade;p.seed=seed+s;p.stretch=stretch;p.sx=sx;p.sz=sz;
       sorted.push(p);
   }
-  function draw(dt,wind,eye,dimFlash){
+  function draw(dt,wind,eye,dimFlash,dust){
     if(age>=29)return false;
     const t=age+=dt,blast=1-Math.exp(-t*3.2);
     fade=1-smooth(t,15,29);
@@ -212,14 +227,14 @@ function mushroom(cloud,glow){
         wet?2:1,0,.91*(1-smooth(t,4,14)),i);
     }
     // Dust torn upwards at the base, ash and heated air up the stem.
-    for(let i=0;i<16;i++){
-      const u=i/16,a=i*2.4+t*.76,rad=width*(.035+.035*Math.sin(a));
+    for(let i=0;i<12;i++){
+      const u=i/12,a=i*2.4+t*.76,rad=width*(.035+.035*Math.sin(a));
       const r=width*(.34+.23*Math.pow(Math.abs(u*2-1),3));
       billow(dx*u+rad*Math.sin(a),rise*u,dz*u+rad*Math.cos(a),r,4,
         heat*(.8+.31*Math.cos(a)),.95,33+i,.34);
     }
     for(let i=0;i<3;i++){
-      const n=i===0?18:i===1?13:9,roll=2.6*lift+i*1.6;
+      const n=i===0?18:i===1?11:6,roll=2.6*lift+i*1.6;
       for(let j=0;j<n;j++){
         const a=j*6.283185/n+seed+i+.012*t,s=Math.sin(47*j+seed+8*i);
         const r=width*(.69-.25*i+.066*s+.056*Math.sin(roll));
@@ -240,6 +255,14 @@ function mushroom(cloud,glow){
     for(const p of sorted)p.dist=(p.x-eye.x)**2+(p.y-eye.y)**2+(p.z-eye.z)**2;
     sorted.sort(byDistance);
     for(const p of sorted)cloud.add(p.x,p.y,p.z,p.r,p.kind,t*.61,p.fire,p.alpha,p.seed,p.sx,p.stretch,p.sz);
+    if(dust&&t<9)for(const lot of dust){
+      const u=(t-lot.when)/3.2;
+      if(u<0||u>=1)continue;
+      cloud.base=lot.y+lot.drop;
+      const r=6+15*Math.sqrt(u);
+      cloud.add(lot.x+wind.x*u,lot.y+lot.drop+u*13,lot.z+wind.z*u,r,1,u,0,
+        .93*(1-u),lot.r*18);
+    }
     if(t<11){
       glow.add(x+dx,y+rise,z+dz,width*2.8,0,t,.26,.83*Math.exp(-t*.92),seed);
       if(!dimFlash)glow.add(x,y+80,z,940,0,t,.98,3.8*Math.exp(-t*5.2),seed);
@@ -251,7 +274,7 @@ function mushroom(cloud,glow){
 
 export function createBlast(root,heavy,local=false){
   const limit=heavy?96:18,noise=turbulence();
-  const cloud=stream(root,noise,limit*(heavy?19:7)+(heavy?144:0),false,local);
+  const cloud=stream(root,noise,limit*(heavy?19:7)+(heavy?208:0),false,local);
   const glow=stream(root,noise,limit*(heavy?14:8)+(heavy?4:0),true,local);
   const pool=Array.from({length:limit},()=>({
     pos:new T.Vector3(),age:Infinity,lobes:new Float32Array(12*4)
@@ -285,7 +308,7 @@ export function createBlast(root,heavy,local=false){
     if(heavy&&water)strikeWater(q,still,e.size);
     return e;
   }
-  function update(dt,wind=still,eye,dimFlash=false){
+  function update(dt,wind=still,eye,dimFlash=false,dust){
     if(!active)return;
     order.length=0;
     for(const e of pool)if(e.age<e.duration){
@@ -352,7 +375,7 @@ export function createBlast(root,heavy,local=false){
           a,u*speed*.18,(vy-50*t)*.18,v*speed*.18);
       }
     }
-    if(special?.draw(dt,wind,eye,dimFlash))active=true;
+    if(special?.draw(dt,wind,eye,dimFlash,dust))active=true;
     cloud.flush();glow.flush();
   }
   function reset(){
@@ -360,5 +383,9 @@ export function createBlast(root,heavy,local=false){
     for(const e of pool)e.age=Infinity;
     active=false;order.length=cursor=0;cloud.flush();glow.flush();
   }
-  return {update,hit,reset};
+  function prime(){
+    const a=cloud.prime(),b=glow.prime();
+    return ()=>{a?.();b?.();};
+  }
+  return {update,hit,reset,prime};
 }

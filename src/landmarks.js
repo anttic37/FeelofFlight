@@ -489,6 +489,7 @@ export function createLandmarks(scene) {
     const hut = new THREE.Group();
     hut.position.set(sN.x, sN.h, sN.z);
     hut.rotation.y = yaw;
+    hut.userData.fracture=[6,5];
     const add = (geo, mat, x, y, z) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z);

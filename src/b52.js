@@ -37,7 +37,7 @@ export function buildCarrier(flyable=false){
   const radome=paint(flyable?0x646e79:0x31383e,.24,.56);
   const hull=loft(airframe,aluminium,[[-15,1.82,2.25],[-8,1.82,2.25],
     [stratBay.front,1.82,2.25],[stratBay.aft,1.82,2.25],[11,1.62,1.99,.23],
-    [16,1.17,1.48,.65],[20,.84,1.02,1],[22.75,.58,.67,1.18],[23.52,.38,.48,1.24],[23.84,0,0,1.24]],40);
+    [16,1.17,1.48,.65],[20,.84,1.02,1],[22.75,.58,.67,1.18],[23.52,.38,.48,1.24],[23.84,0,0,1.24]],40,true);
   if(flyable)cutBay(hull,40,stratBay);
   const lines=[
     // height, nose, first break, second break, third, fourth, fifth
@@ -161,9 +161,9 @@ export function buildCarrier(flyable=false){
     if(flyable){
       // Streamlined cheek fairings and the pair of underslung sensor housings.
       loft(airframe,frame,[[-21.81,0,0],[-21.69,.16,.13],[-21.42,.23,.18],
-        [-20.94,.24,.17],[-19.83,.13,.09],[-19.43,0,0]],18).position.set(s*1.52,.065,0);
+        [-20.94,.24,.17],[-19.83,.13,.09],[-19.43,0,0]],18,true).position.set(s*1.52,.065,0);
       loft(airframe,frame,[[-21.22,0,0,-.96],[-20.96,.28,.31,-1.22],[-20.61,.39,.43,-1.49],
-        [-20.33,.435,.494,-1.66],[-19.17,.43,.4,-1.86],[-17.63,.26,.19,-2],[-16.7,0,0,-2]],20).position.x=s*.65;
+        [-20.33,.435,.494,-1.66],[-19.17,.43,.4,-1.86],[-17.63,.26,.19,-2],[-16.7,0,0,-2]],20,true).position.x=s*.65;
       sphere(airframe,soot,s*.65,-1.816,-20.54,.317,.302,.276);
       rod(airframe,soot,[s*1.44,.03,-21.69],[s*1.36,.03,-22.43],.032);
       rod(airframe,grey,[s*1.44,-.84,-19.93],[s*1.68,-.84,-20.25],.026);
@@ -206,7 +206,7 @@ export function buildCarrier(flyable=false){
   vertical(rudder,grey,[[0,0,-.074,1.11,.12],[9.42,0,1.51,2.56,.078]]);
   plane.rudderAxis=new T.Vector3(0,1,.171).normalize();
   loft(fin,aluminium,[[10,.001,.001,2.1],[12,.42,.49,2.24],[16,.58,.52,1.99],
-    [20,.49,.5,1.84],[21.52,.31,.285,1.76],[22.08,.01,.01,1.74]]);
+    [20,.49,.5,1.84],[21.52,.31,.285,1.76],[22.08,.01,.01,1.74]],28,true);
   const ink='#212630';
   const star=insignia(),label=lettering('U.S. AIR FORCE',ink),tail=lettering(flyable?'0004':'008',ink);
   const code=lettering('USAF',ink);
@@ -258,7 +258,10 @@ export function buildCarrier(flyable=false){
     foil(elevator,grey,s,[elev(.57),elev(9.72)]);
 
     const skinY=x=>1.35-.055*x;
-    const front=x=>-8.85+.735*x;
+    // Bury the first complete section inside the crown. A swept fillet
+    // grows under the root while the upper skin follows the hull tangent.
+    const shoulder=x=>Math.min(1,Math.max(0,(2.99-x)/1.99))**3;
+    const front=x=>-8.85+.735*x-.93*shoulder(x);
     const trailing=x=>4.04+.305*x+Math.max(0,x-18)*.17;
     const spar=x=>trailing(x)-Math.max(.25,1.79-.025*x-.127*Math.max(0,x-18));
     const thickness=x=>.79-.026*x+.009*Math.max(0,x-20);
@@ -267,7 +270,7 @@ export function buildCarrier(flyable=false){
     const radius=x=>.142-.0037*x;
     const height=(x,a)=>thickness(x)*Math.sin(a)*(.76+.5*Math.cos(a))
       +1.12*radius(x)*((1-Math.cos(a))*.5)**3;
-    const stations=[1,1.63,3,4.44,5.84,7,8.5,10,11.5,13,14,15.5,17,18,19.5,20,21,22.55,24,25,26.5,27.5,28.2];
+    const stations=[.55,.72,.84,.94,1.04,1.14,1.25,1.37,1.48,1.63,1.78,1.94,2.13,2.39,2.67,3,4.44,5.84,7,8.5,10,11.5,13,14,15.5,17,18,19.5,20,21,22.55,24,25,26.5,27.5,28.2];
     const section=(parent,m,a,b,n,point)=>{
       const xs=[a,...stations.filter(x=>x>a&&x<b),b];
       mesh(parent,rings(xs,n,point,s<0,true),m);
@@ -276,12 +279,20 @@ export function buildCarrier(flyable=false){
       const j=Math.round(angle*12/Math.PI),i=Math.min(j,24-j),side=j<=12?1:-1;
       if(i<=9){
         const a=i*Math.PI/9,u=(1-Math.cos(a))*.5;
-        return [s*x,skinY(x)+side*height(x,a),T.MathUtils.lerp(front(x),spar(x),u)];
+        let y=skinY(x)+side*height(x,a);
+        if(side>0&&x<1.82){
+          const crown=2.25*Math.sqrt(1-(x/1.82)**2);
+          const edge=Math.min(1,Math.sin(a)*2.5);
+          const fillet=Math.max(0,.38-Math.abs(y-crown));
+          const join=T.MathUtils.smoothstep(x,.57,1.08);
+          y+=edge*(fillet*fillet/1.52+Math.max(0,crown-y))*join;
+        }else if(side<0)y-=.44*shoulder(x)*Math.sin(a);
+        return [s*x,y,T.MathUtils.lerp(front(x),spar(x),u)];
       }
       const a=(i-9)*Math.PI/6,r=1.12*radius(x);
       return [s*x,skinY(x)+side*r*Math.cos(a),spar(x)-r*Math.sin(a)];
     };
-    section(wing,aluminium,1,26.5,24,fixed);
+    section(wing,aluminium,.36,26.5,24,fixed);
     section(wing,orange,26.5,28.2,24,fixed);
     const control=(x,angle)=>{
       const j=Math.round(angle*9/Math.PI),i=Math.min(j,18-j),side=j<=9?1:-1;
@@ -352,10 +363,10 @@ export function buildCarrier(flyable=false){
       plane.sides.push({engine,s:key,hot,fans,outletOffset,x,cy,spool:0,phase:x*s,surge:0,heat:0,nozzleZ:3.26});
       vertical(engine,grey,[[.13,0,-1.16,2.88,.201],[1.22,0,-.06,3.8,.188],[2.43,0,2.07,5.43,.134]]);
       loft(engine,aluminium,[[-1.955,.001,.001],[-1.89,.213,.256],[-1.63,.43,.55],[.23,.52,.67],[1.71,.48,.58],
-        [2.77,.27,.39],[3.02,.08,.11]]);
+        [2.77,.27,.39],[3.02,.08,.11]],28,true);
       for(const d of [-1,1]){
         const at=d*outletOffset;
-        const pod=(m,rows)=>loft(engine,m,rows,32).position.x=at;
+        const pod=(m,rows)=>loft(engine,m,rows,32,m===aluminium).position.x=at;
         // Rolled inlet, deep dark duct, swept compressor vanes and centre bullet.
         pod(aluminium,[[-1.8,.762,.76],[-.44,.817,.826],[1.63,.774,.76],[2.34,.66,.65],[2.66,.594,.592]]);
         pod(lip,[[-1.85,.61,.613],[-2.033,.616,.617],[-2.067,.66,.67],[-1.94,.732,.737],[-1.75,.766,.769]]);

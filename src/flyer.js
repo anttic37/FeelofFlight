@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { closeFoilEnds } from './aircraft-art.js';
+import { closeFoilEnds, rings } from './aircraft-art.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Seeded once at load. Four linen bays share one mipmapped swatch.
@@ -110,11 +110,15 @@ export async function loadPlane(){
   // Closed sections keep the fabric lit from above and below. Rib spacing
   // follows the frame, even when the outer trailing edge twists.
   function fabric(p,side,y,span,chord,ribs,sag=0){
-    const v=[],uv=[],idx=[],N=20;
+    const v=[],uv=[],idx=[],N=28;
     for(let i=0;i<=ribs*4;i++)for(let j=0;j<=N;j++){
       const u=i/(4*ribs),a=2*Math.PI*j/N,t=.5-.5*Math.cos(a);
       const z=chord*(t-.5)*(1-.052*Math.pow(u,16));
-      v.push(side*span*u,y+chord*(.2*t*(1-t)+.011*Math.sin(a))-(.019*Math.sin(i*Math.PI/4)**2*Math.sin(Math.PI*t))-sag*u*u-(sag ? .06*z:0),z);
+      // Roll both hems into the linen itself so they follow the same twist.
+      const seam=.016*(1-t)**22+.009*t**22;
+      const half=.011*chord*Math.sin(a)+seam*Math.tanh(9*Math.sin(a));
+      const camber=chord*.2*t*(1-t)-.019*Math.sin(i*Math.PI/4)**2*Math.sin(Math.PI*t);
+      v.push(side*span*u,y+camber+half-sag*u*u-(sag?.06*z:0),z);
       uv.push(i/16,t);
       if(i&&j){const k=i*(N+1)+j,l=k-N-1;idx.push(l-1,l,k,l-1,k,k-1);}
     }
@@ -124,17 +128,13 @@ export async function loadPlane(){
     geo.setAttribute('position',new T.Float32BufferAttribute(v,3));
     geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
     geo.setIndex(idx);geo.computeVertexNormals();
-    add(p,geo,cloth);
-    for(let i=0;i<ribs;i++){
-      const point=u=>[side*span*u,y-sag*u*u+(sag ? .059:0),-chord*.5*(1-.052*u**16)];
-      beam(p,point(i/ribs),point((i+1)/ribs),.016,hem);
-      // The trailing hem tracks the same camber and washout as the linen.
-      const rear=u=>{
-        const z=chord*.5*(1-.052*u**16);
-        return [side*span*u,y-sag*u*u-(sag?.06*z:0),z];
-      };
-      beam(p,rear(i/ribs),rear((i+1)/ribs),.009,hem);
+    const normal=geo.attributes.normal,rim=new T.Vector3(),v2=new T.Vector3();
+    for(let i=0;i<=ribs*4;i++){
+      const k=i*(N+1);
+      rim.fromBufferAttribute(normal,k).add(v2.fromBufferAttribute(normal,k+N)).normalize();
+      normal.setXYZ(k,...rim);normal.setXYZ(k+N,...rim);
     }
+    add(p,geo,cloth);
   }
   // Carved, twisted blades. The broad outer paddle narrows before the
   // fabric-wrapped tip. Reverse the pitch and the rotation on the other side.
@@ -226,7 +226,9 @@ export async function loadPlane(){
   }
   const tail=part('Twin rudder','rudder',11,0,0,-.055,2.38);plane.rudder=tail;
   for(const x of [-.18,.18]){
-    box(tail,x,0,.33,.033,1.4,.66,cloth);
+    const foil=rings([[-.7,.012],[-.65,.018],[0,.024],[.65,.018],[.7,.012]],20,
+      ([h,t],a)=>[h,t*Math.sin(a),.33-.33*Math.cos(a)],false,true);
+    add(tail,foil,cloth,x,0,0).rotation.z=Math.PI/2;
     for(const h of [-.7,-.35,0,.35,.7])beam(tail,[x,h,0],[x,h,.66],.013);
     for(const z of [0,.66])beam(tail,[x,-.71,z],[x,.71,z],.017,oak);
   }

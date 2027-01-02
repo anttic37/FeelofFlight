@@ -88,6 +88,13 @@ function terminal(p){
  }
  trim(0x767977,0,3.008,39,129,.016,8.8);
  for(let v=-8;v<35;v+=6)trim(paint,0,3.024,v,.22,.05,3);
+ const buildings=[];
+ function building(name,x,z,w,d,build){
+  const lot=model(),trim=(...args)=>lot.box(...args,false);
+  build(lot.box,lot.part,trim);
+  buildings.push({lot,name,x,z,w,d});
+ }
+ building('Transit shed',-37,1,46,18,(box,part,trim)=>{
  // Timber-clad transit shed with a ridged zinc roof and loading apron.
  box(0x8c4335,-37,7,1,46,8,18);
  for(const side of [-1,1]){
@@ -106,12 +113,16 @@ function terminal(p){
   trim(paint,x-3.42,3.04,13.8,.14,.08,7.7);
   part(new T.BoxGeometry(3.48,.15,2.4).rotateX(.26),0x6a8189,x,12.41,6.2,false);
  }
+ });
+ building('Harbour office',50,-3,19,12,(box,part,trim)=>{
  box(0xd5d4c7,50,6,-3,19,6,12);
  trim(0x354858,50,7.59,-3,19.22,1.66,12.24);
  trim(0x576370,50,9.21,-3,20,.42,13);
  for(let i=-5;i<=5;i++)trim(ivory,50+i*1.82,7.59,3.13,.14,1.67,.17);
  for(let i=-3;i<=3;i++)trim(ivory,40.38,7.59,-3+i*1.85,.17,1.67,.14);
  trim(0xb44633,50,5.96,-3,19.25,.36,12.29);
+ });
+ m.buildings=buildings;
  const containers=[0xab4733,0x2d5a74,0xcf8737,0x34716c,0x8c3025,0xd4cab2,0x495667];
  for(const [row,z] of [6,10,14,22,26,30].entries()){
   for(const [j,x] of (row<3?[16,29]:[-54,-40,-26,15,29,43,56]).entries()){
@@ -343,7 +354,14 @@ export function createScenery(scene,obstacles,inApproach){
  const port=candidates.find(p=>floor(p,94,55)<-1&&floor(p,0,-46)>.6&&
    [-60,0,60].every(x=>floor(p,x,-11)<2.9&&floor(p,x,41)<-.4))??candidates[0];
  if(port){
-  place(port,'Westhaven',terminal(port));
+  const quay=terminal(port),base=place(port,'Westhaven',quay);
+  for(const {lot,name,x,z,w,d} of quay.buildings){
+   const shed=new T.Mesh(lot.finish().translate(-x,-3,-z),mat);
+   shed.name=name;shed.position.set(x,3,z);
+   shed.userData.fracture=[w,d];shed.userData.deck=true;
+   shed.userData.solidBounds=lot.bounds.map(b=>b.translate(V(-x,-3,-z)));
+   shed.castShadow=shed.receiveShadow=true;base.add(shed);
+  }
   groundPad(port.x,port.z,74,24,angle(port));
  }
  const light=coast.filter(p=>free(p.x,p.z,80)&&floor(p,0,-32)>2)
@@ -356,7 +374,7 @@ export function createScenery(scene,obstacles,inApproach){
   drum(steel,0,34,0,5,1.3);drum(steel,0,40,0,4.5,3,.4);
   for(let i=0;i<8;i++)box(steel,3*Math.sin(i*.7854),36,3*Math.cos(i*.7854),.28,5,.28,false);
   box(ivory,10,0,-4,10,9,8);box(red,10,5,-4,11,1.4,9);
-  const tower=place(light,'Beacon',m);
+  const tower=place(light,'Beacon',m);tower.userData.fracture=[19,16];
   lamp=new T.Mesh(new T.CylinderGeometry(3,3,4,12),new T.MeshBasicMaterial({color:0xffe6ab}));
   lamp.position.y=36.5;tower.add(lamp);groundPad(light.x,light.z,24);
  }
@@ -387,7 +405,7 @@ export function createScenery(scene,obstacles,inApproach){
   }
   drum(steel,0,4,0,14.4,.48);
   box(steel,23,3,0,.4,5,4,false);
-  place(summit,'Northstar',m);groundPad(summit.x,summit.z,32);
+  place(summit,'Northstar',m).userData.fracture=[35,31];groundPad(summit.x,summit.z,32);
  }
  if(strip){
   const m=model(),{box,beam}=m,route=[];
@@ -408,7 +426,8 @@ export function createScenery(scene,obstacles,inApproach){
   }
   box(stone,34,h,14,21,13,1);
   const yard=localPoint(strip,34,0);groundPad(yard.x,yard.z,30);
-  place(strip,'Old Field',m);
+  const shed=place(strip,'Old Field',m);
+  shed.userData.fracture=[21,28];shed.userData.lotOffset=[34,h,0];
  }
  commitGround();
  return {sites,port,update(time){clock.value=time;if(lamp)lamp.material.color.setRGB(1,.83,.47).multiplyScalar(.7+6*Math.pow(.5+.5*Math.cos(time*2.1),16));}};

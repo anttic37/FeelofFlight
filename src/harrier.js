@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {assembly,paint,decal,insignia,updateSkin,rings} from './aircraft-art.js';
+import {paintBands,nosePaint,assembly,paint,decal,insignia,updateSkin,rings} from './aircraft-art.js';
 import {openDeck,fitSill} from './cockpit.js';
 
 // One airframe-scale atlas. V runs aft along the fuselage, U wraps around
@@ -90,11 +90,11 @@ export async function loadPlane(){
     [-5.91,.488,.509,-.052],[-5.37,.543,.615,.024],[-4.53,.624,.679,.092],[-3.74,.65,.735,.12],
     [-3.23,.682,.767,.137],[-2.63,.772,.828,.115],[-1.31,.951,.857,.052],[.45,.913,.835,.03],
     [1.73,.817,.704,.058],[2.65,.663,.563,.113],[4.3,.469,.476,.201],[5.98,.271,.292,.272],
-    [6.8,.136,.173,.319],[6.91,.044,.049,.335]],40);
+    [6.8,.136,.173,.319],[6.91,.044,.049,.335]],40,true);
   const {position,uv}=body.geometry.attributes;
   for(let i=0;i<position.count;i++)uv.setY(i,(position.getZ(i)+7.18)/14.1);
   openDeck(body,40,-5.37,-3.23,6);
-  loft(hull,graphite,[[-7.174,.003,.003,-.251],[-7,.14,.145,-.221],[-6.57,.329,.325,-.158],[-5.92,.496,.516,-.052]]);
+  nosePaint(body,graphite,-5.91);
   // Forward sensor blister, windscreen coaming and stowed port probe.
   loft(hull,dark,[[-6.13,.098,.096,.408],[-5.91,.158,.15,.438],[-5.56,.171,.108,.504],[-5.23,.09,.045,.576]]);
   sphere(hull,black,0,.419,-6.122,.094,.084,.032);
@@ -103,7 +103,7 @@ export async function loadPlane(){
   rod(hull,steel,[-.81,.59,-4.58],[-.81,.58,-4.78],.072);
   // Dorsal spine, canopy fairing, lift improvement fences and ventral brake.
   loft(hull,dark,[[-3.34,.565,.658,.79],[-2.83,.56,.509,.822],[-2.11,.532,.368,.833],
-    [-.72,.445,.255,.83],[1.68,.321,.205,.706],[3.86,.23,.118,.637],[4.29,.033,.039,.601]]);
+    [-.72,.445,.255,.83],[1.68,.321,.205,.706],[3.86,.23,.118,.637],[4.29,.033,.039,.601]],28,true);
   box(hull,graphite,0,-.8,.28,.52,.057,1.28);
   for(const z of [-1.6,2.4,4.52])box(hull,graphite,0,z<0?1.19:z>3?.768:.944,z,.044,.265,.261).rotation.x=.47;
   const glass=paint(0x344c61,.51,.099);
@@ -135,10 +135,9 @@ export async function loadPlane(){
   tube(tailCone,black,.093,.25,.02);
   const fin=bind(part(group,'Vertical stabilizer',0,.324,4.5),28,1.37,'fin',1);
   fin.rotation.z=Math.PI/2;
-  foil(fin,dark,1,[[0,0,-2.11,1.69,.176],[.419,0,-1.334,1.697,.147],[.66,0,-.439,1.699,.137],[2.46,0,.62,1.77,.079],
-    [2.57,0,.73,1.77,.074]]);
-  foil(fin,graphite,1,[[2.41,0,.571,1.8,.093],[2.64,0,.773,1.81,.076]]);
-  foil(fin,gold,1,[[2.398,0,.554,1.803,.095],[2.46,0,.612,1.803,.094]]);
+  const tailSkin=foil(fin,dark,1,[[0,0,-2.11,1.69,.176],[.419,0,-1.334,1.697,.147],[.66,0,-.439,1.699,.137],
+    [2.398,0,.574,1.768,.088],[2.46,0,.62,1.77,.084],[2.57,0,.73,1.79,.078],[2.64,0,.81,1.8,.066]]);
+  paintBands(tailSkin,0,x=>x<2.398?dark:x<2.46?gold:graphite);
   const rudder=plane.rudder=bind(part(fin,'Rudder',.34,0,1.68),14,1.1,'rudder',0);
   hingedFoil(rudder,coat,1,[[0,0,0,.622,.082],[2.09,0,.07,.45,.056]]);
   const beacon=plane.beacon=new T.MeshBasicMaterial({color:0xff4433});
@@ -159,7 +158,7 @@ export async function loadPlane(){
     foil(fence,dark,1,[[0,0,-1.97,1.23,.075],[.314,0,-1.59,1.05,.057],[.416,0,-1.18,.88,.033]]);
     // Deep oval intakes with auxiliary blow-in doors around the shoulders.
     const scoop=part(hull,side+' intake',s*.816,.13,-3.12);
-    loft(scoop,coat,[[0,.461,.718],[.192,.499,.777],[.623,.507,.773],[1.41,.431,.712],[2.27,.228,.584],[3.28,.071,.241]]);
+    loft(scoop,coat,[[0,.461,.718],[.192,.499,.777],[.623,.507,.773],[1.41,.431,.712],[2.27,.228,.584],[3.28,.071,.241]],28,true);
     loft(scoop,graphite,[[.39,.338,.568],[.16,.378,.639],[.023,.402,.65]]);
     loft(scoop,rim,[[.023,.402,.65],[-.071,.428,.684],[-.048,.452,.707],[.019,.465,.731]]);
     sphere(scoop,black,0,0,.363,.414,.66,.111);
@@ -211,8 +210,8 @@ export async function loadPlane(){
       plane.ducts.push({s,rear,pivot,mouth});
     }
     const wing=bind(part(group,side+' wing',0,.638,0),23,1.62,'wing'+side,1,{density:11});
-    const wingSkin=foil(wing,dark,s,[[.387,.04,-2.77,1.254,.26],[.86,.067,-2.506,1.263,.226],[1.23,.021,-2.064,1.304,.185],[1.62,-.08,-1.116,1.336,.179],[2,-.144,-.782,1.374,.173],
-      [3.34,-.366,.155,1.514,.116],[4.55,-.532,.98,1.681,.073],[4.62,-.54,1.12,1.68,.061],[4.651,-.54,1.18,1.664,.034],[4.656,-.54,1.32,1.61,.009]]);
+    const wingSkin=foil(wing,dark,s,[[.21,.021,-2.87,1.254,.26],[.86,.067,-2.506,1.263,.226],[1.23,.021,-2.064,1.304,.185],[1.62,-.08,-1.116,1.336,.179],[2,-.144,-.782,1.374,.173],
+      [3.34,-.366,.155,1.514,.116],[4.55,-.532,.98,1.681,.073],[4.62,-.54,1.12,1.68,.061],[4.651,-.54,1.18,1.664,.034],[4.656,-.54,1.32,1.61,.009]],[.28,1.58,.204,.24]);
     // Map seams along the span and chord on both faces.
     const skinAttr=wingSkin.geometry.attributes;
     for(let i=0;i<skinAttr.uv.count;i++){
@@ -240,9 +239,9 @@ export async function loadPlane(){
       shoe.position.set(s*.036,-.062,0);
     }
     const pod=part(wing,'Outrigger fairing',s*3.29,-.405,.986);
-    loft(pod,coat,[[-.929,.011,.014],[-.6,.158,.166],[.17,.189,.201],[.83,.148,.154],[1.391,.089,.086],[1.686,.009,.009]]);
+    loft(pod,coat,[[-.929,.011,.014],[-.6,.158,.166],[.17,.189,.201],[.83,.148,.154],[1.391,.089,.086],[1.686,.009,.009]],28,true);
     const tail=bind(part(group,side+' tailplane',0,.298,4.993),18,1.19,'stabilizer'+side,1);
-    foil(tail,coat,s,[[.155,0,-1.054,.646,.134],[2.27,-.595,.45,1.017,.061]]);
+    foil(tail,coat,s,[[.155,0,-1.054,.646,.134],[2.27,-.595,.45,1.017,.061]],[.155,.85,.13,.23]);
     const elevator=bind(part(tail,side+' elevator',s*.155,0,.63),12,.94,'elevator'+side,0);
     foil(elevator,dark,s,[[0,0,0,.562,.058],[2.115,-.595,.369,.693,.032]]);
     if(s<0)wingMark(wingSkin,star,-2.61,.507,1.05);
