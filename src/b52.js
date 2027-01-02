@@ -351,7 +351,7 @@ export function buildCarrier(flyable=false){
       const outletOffset=.805;
       plane.sides.push({engine,s:key,hot,fans,outletOffset,x,cy,spool:0,phase:x*s,surge:0,heat:0,nozzleZ:3.26});
       vertical(engine,grey,[[.13,0,-1.16,2.88,.201],[1.22,0,-.06,3.8,.188],[2.43,0,2.07,5.43,.134]]);
-      loft(engine,aluminium,[[-1.95,.05,.06],[-1.63,.43,.55],[.23,.52,.67],[1.71,.48,.58],
+      loft(engine,aluminium,[[-1.955,.001,.001],[-1.89,.213,.256],[-1.63,.43,.55],[.23,.52,.67],[1.71,.48,.58],
         [2.77,.27,.39],[3.02,.08,.11]]);
       for(const d of [-1,1]){
         const at=d*outletOffset;
@@ -379,7 +379,12 @@ export function buildCarrier(flyable=false){
           const a=j*Math.PI/6;
           box(engine,soot,at+.39*Math.cos(a),.39*Math.sin(a),2.94,.128,.03,.35).rotation.z=a;
         }
-        rod(engine,grey,[at,-.813,-.38],[at,-.73,1.61],.07);
+        // Tapered accessory blister follows the casing instead of a pipe
+        // hanging below it. The narrow heat shield wraps the exhaust.
+        const blister=loft(engine,grey,[[-1.09,.008,.01,-.763],[-.82,.169,.087,-.781],
+          [-.41,.181,.105,-.795],[.83,.148,.096,-.764],[1.68,.016,.028,-.713]],16);
+        blister.position.x=at;
+        pod(lip,[[2.697,.628,.629],[2.74,.62,.621]]);
       }
     }
   }

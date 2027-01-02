@@ -346,9 +346,12 @@ const CELL_SAMPLE = `
     + vec2(.029,-.021)*sin(ffPhase+ffH*1.6);
   float ffLift = ffEddy*.15 + .035*sin(3.*ffPhase+ffBase.y*19.);
   vec2 ffCell = textureLod(ffCells,vec3(ffPoint,ffH+ffLift),0.).rg;
-  float ffMass = smoothstep(.015,.87,ffCell.r);
+  // Carve the shoulders from the continuous cell field, retaining a soft
+  // floor. No new high-frequency samples on distant wisps or shadow rays.
+  float ffCrown = smoothstep(.24,.76,ffH);
+  float ffMass = smoothstep(.018,.83,ffCell.r + ffEddy*(.08+.17*ffCrown));
   vec4 ffStrength = vec4(.93,.99,.32,0.)*shapeAmounts;
-  density *= 1. + ffStrength*(ffMass*1.11-.55);
+  density *= 1. + ffStrength*(ffMass*(1.15+.12*ffCrown)-.59-.046*ffCrown);
   density *= smoothstep(vec4(0.),vec4(.09),weather.heightFraction)
     * (1.-smoothstep(vec4(.83),vec4(1.),weather.heightFraction));
 `;
@@ -365,9 +368,9 @@ function hybridShader(src,view) {
   edit('float extinction;', 'float extinction; float skyAccess;');
   edit('media.weight = density / densitySum;',`
     media.weight = density / max(densitySum,1e-8);
-    media.skyAccess = ffCell.g;`);
+    media.skyAccess = clamp(.81*ffCell.g+.19*ffCrown+.12*ffCrown*(1.-ffMass),0.,1.);`);
   if(view){
-    edit('skyGradient * skyLightScale','skyGradient * skyLightScale * mix(.61,1.05,media.skyAccess)');
+    edit('skyGradient * skyLightScale','skyGradient * skyLightScale * mix(.51,1.11,media.skyAccess)');
     edit('float transmittance = exp(-media.extinction * stepSize);',`
       float nearWeight = mix(.29,1.,smoothstep(0.,135.,rayNearFar.x+rayDistance));
       float transmittance = exp(-media.extinction * stepSize * nearWeight);`);

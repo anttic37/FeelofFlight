@@ -181,7 +181,7 @@ export async function loadPlane(){
       loft(engine,olive,[[.5,.85,.85],[1.28,.86,.873],[2.5,.79,.78],[3.3,.683,.672],
         [inner?5.17:4.55,.37,.354],[inner?6.18:5.06,.018,.036]],24);
       loft(engine,dark,[[-.032,.675,.667],[.057,.89,.893],[.96,.882,.872],[1.28,.855,.843]],28);
-      loft(engine,red,[[-.072,.708,.708],[-.016,.86,.86],[.136,.899,.899]],28);
+      loft(engine,red,[[-.072,.708,.708],[-.016,.86,.86],[.11,.899,.899],[.139,.891,.891]],28);
       tube(engine,black,.733,.025,.089);
       // Single-row nine-cylinder radial. Keep the pushrods behind the
       // propeller sweep and batch them with the other metalwork.
@@ -197,8 +197,11 @@ export async function loadPlane(){
         }
       }
       for(let i=0;i<14;i++){
-        const a=i*Math.PI/7,b=Math.cos(a),c=Math.sin(a);
-        box(engine,dark,.867*b,.867*c,1.09,.1,.325,.353).rotation.z=a;
+        const a=i*Math.PI/7;
+        // Individual curved, flared cowl petals follow the engine barrel.
+        const petal=new T.CylinderGeometry(.935,.879,.35,5,1,true,a-.215,.43);
+        petal.rotateX(Math.PI/2);
+        mesh(engine,petal,dark,0,0,1.095);
       }
       sphere(engine,metal,0,0,-.082,.312,.312,.194);
       loft(engine,black,[[.115,.141,.064,.877],[.263,.205,.135,.879],[.799,.096,.043,.86]],14);

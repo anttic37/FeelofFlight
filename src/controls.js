@@ -63,7 +63,7 @@ export function guideGroups(id,{jump,free,invert},pad=false){
     primary!=='assist'&&[pad?'A':'Shift',assist],[pad?'B':'Y',exit],
     gear&&[pad?'Y':'G','Landing gear'],!pad&&gear&&['F','Flaps'],
     !pad&&primary==='drop'&&['O','Drop camera'],
-    !pad&&id==='b52'&&['U','Nuclear bomb · one per flight'],
+    !pad&&id==='b52'&&['U','Nuclear bomb · one per flight · avoid the blast'],
     !pad&&jet&&[', .','Nozzles forward / down'],!pad&&jet&&['Shift + X / Z','Hover climb / descend'],
     !pad&&rocket&&['U','Auto coast · 1 / 4 / 12×']);
   const motion=group('move','Flight',

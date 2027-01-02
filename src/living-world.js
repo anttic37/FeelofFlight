@@ -10,7 +10,10 @@ const dark=0x252930,glass=0x304755,white=0xf5ebcf;
 function vehicle(tractor){
  const m=model(),{box,part}=m;
  if(tractor){
-  box(0x789040,0,.79,0,1.9,.86,4.2);
+  part(coachwork([[-2.15,.59,1.31,.87,.13],[-.47,.38,1.38,.96,.16],
+   [.08,.44,1.25,1.04,.21],[2.16,.47,1.08,.86,.115]]).rotateY(Math.PI/2),0x789040,0,0,0);
+  box(dark,0,.84,2.17,1.02,.52,.05);
+  for(const side of [-1,1])box(0x789040,side*1.099,1.93,-1.36,.54,.136,1.24);
   box(glass,0,1.89,-.25,1.68,1.33,1.7);
   box(white,0,2.62,-.25,1.82,.14,1.96);
   box(dark,.54,1.84,1.1,.14,1.69,.14);
@@ -40,7 +43,10 @@ function vehicle(tractor){
 function animal(cow){
  const m=model(),{box,part}=m;
  part(new T.IcosahedronGeometry(1,0).scale(.59,.58,1.18),white,0,1,0);
- box(cow?0x573f2e:0x807460,0,1.33,1,.62,.62,.67);
+ const coat=cow?0x573f2e:0x807460;
+ part(new T.IcosahedronGeometry(1,0).scale(.352,.39,.48),coat,0,1.31,1.03);
+ part(new T.IcosahedronGeometry(1,0).scale(.246,.161,.28),0xa87560,0,1.19,1.36);
+ for(const side of [-1,1])part(new T.ConeGeometry(.117,.265,4).rotateZ(-side*1.12),coat,side*.345,1.49,1.04);
  for(const s of [-1,1]){
   for(const k of [-1,1])box(0x554435,s*.31,.42,k*.61,.14,.94,.18);
   if(cow)box(0x574339,s*.46,1,s*.31,.17,.55,.72);
@@ -88,6 +94,8 @@ function ship(pilot){
   box(0xe6651c,0,2.23,.1,3.8,1.83,6.83);
   box(glass,0,3.52,.1,3.74,1.28,5.75);
   trim(white,0,4.25,.1,4.05,.26,6.02);
+  for(const x of [-1.76,-.62,.62,1.76])trim(white,x,3.59,2.98,.095,1.21,.11);
+  trim(dark,0,4.107,3.04,3.97,.1,.16);
   for(const s of [-1,1]){
    for(let z=-2.6;z<3;z+=1.36)trim(white,s*1.88,3.56,z,.09,1.2,.12);
    for(let z=-6;z<=3;z+=3)part(new T.TorusGeometry(.49,.16,5,10).rotateY(1.57),dark,s*2.39,1,z,false);
@@ -134,10 +142,30 @@ function ship(pilot){
  return m;
 }
 function aircraft(){
- const m=model(),{box}=m;
- box(white,0,0,0,1.28,1.48,10);box(glass,0,.6,2,1.32,.93,2.8);
- box(white,0,.94,1,14,.32,1.89);box(white,0,.4,-4,5,.3,1.35);
- box(0xbc3e2a,0,1.36,-4,.32,2.3,1.79);
+ const m=model(),{box,part,beam}=m;
+ const red=0xbc3e2a,steel=0x9ca5ab;
+ // One batched light high-wing aircraft. Z is forward in the traffic layer.
+ const shell=(rows,color)=>part(coachwork(rows).rotateY(-Math.PI/2),color,0,0,0);
+ shell([[-5.08,.16,.44,.103,.057],[-2.15,-.34,.53,.42,.14],
+  [-.52,-.65,.53,.697,.19],[2.55,-.58,.46,.683,.18],[3.77,-.44,.37,.52,.16],[4.12,-.29,.21,.31,.11]],white);
+ shell([[-1.28,.25,.49,.539,.103],[-.65,.21,1,.588,.11],[1.73,.21,.99,.69,.14],[2.87,.18,.4,.622,.073]],glass);
+ shell([[-5.03,.22,1.96,.056,.046],[-4.53,.2,2.01,.087,.038],[-2.83,.08,.54,.116,.032]],red);
+ const V=(...p)=>new T.Vector3(...p);
+ for(const side of [-1,1]){
+  const panel=(rows,color)=>part(coachwork(rows).rotateY(side>0?0:Math.PI),color,0,0,0);
+  panel([[0,.888,1.136,1.07,.11],[4.07,1.01,1.225,.94,.096],
+   [6.82,1.18,1.314,.63,.063],[7,1.225,1.29,.39,.031]],white);
+  part(coachwork([[0,.31,.49,.926,.075],[2.49,.4,.483,.39,.037]]).rotateY(side>0?0:Math.PI),white,0,0,-4.02);
+  beam(steel,V(side*.55,-.39,.38),V(side*4.52,1.05,.17),.083);
+  beam(white,V(side*.68,.17,2.78),V(side*.66,1.,1.62),.101);
+  box(white,side*.667,.57,.53,.089,.92,.11);
+  box(red,side*.695,.012,.82,.031,.136,3.54);
+  beam(steel,V(side*.48,-.4,-.14),V(side*1.14,-1.34,-.31),.117);
+  part(new T.CylinderGeometry(.31,.31,.19,10).rotateZ(Math.PI/2),dark,side*1.15,-1.34,-.31);
+ }
+ box(steel,0,-.87,2.98,.09,1,.09);
+ part(new T.CylinderGeometry(.25,.25,.17,10).rotateZ(Math.PI/2),dark,0,-1.39,2.98);
+ part(new T.SphereGeometry(.285,10,6).scale(1,1,1.58),red,0,0,4.14);
  return m.finish();
 }
 // Pre-sample road lengths once. Traverse in both directions with a half-circle

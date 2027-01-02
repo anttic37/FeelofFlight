@@ -7,14 +7,16 @@ import {groundPad,commitGround,paintLane} from './asset-ground.js';
 
 // Each site has one opaque draw, but separate contact volumes in site coordinates.
 export function model(){
- const vertices=[],colors=[],normals=[],bounds=[],color=new T.Color();
+ const vertices=[],indices=[],colors=[],normals=[],bounds=[],color=new T.Color();
  function part(g,col,x,y,z,solid=true){
   g.translate(x,y,z);
   if(solid){g.computeBoundingBox();bounds.push(g.boundingBox);}
   const {position:p,normal:n}=g.attributes;
   color.setHex(col);
-  for(let i=0;i<(g.index?.count??p.count);i++){
-   const j=g.index?g.index.getX(i):i;
+  // Preserve shared vertices and hard edges when batching site parts.
+  const offset=vertices.length/3;
+  for(let i=0;i<(g.index?.count??p.count);i++)indices.push(offset+(g.index?g.index.getX(i):i));
+  for(let j=0;j<p.count;j++){
    vertices.push(p.getX(j),p.getY(j),p.getZ(j));
    normals.push(n.getX(j),n.getY(j),n.getZ(j));colors.push(color.r,color.g,color.b);
   }
@@ -31,7 +33,7 @@ export function model(){
  function finish(){
   const g=new T.BufferGeometry();
   for(const [name,data] of Object.entries({color:colors,position:vertices,normal:normals}))g.setAttribute(name,new T.Float32BufferAttribute(data,3));
-  return g;
+  return g.setIndex(indices);
  }
  return {part,box,drum,beam,finish,bounds};
 }
@@ -99,12 +101,16 @@ function terminal(p){
   trim(paint,x,6.15,10.12,5.92,6.3,.24);
   trim(0x46525b,x,5.98,10.27,5.4,5.96,.21);
   trim(0x9db6c0,x,7.4,10.41,4.87,.69,.15);
+  for(const d of [-1.19,0,1.19])trim(rail,x+d,7.4,10.49,.081,.701,.12);
+  for(const d of [-2.41,2.41])trim(rail,x+d,3.71,10.51,.34,1.41,.4);
   trim(paint,x-3.42,3.04,13.8,.14,.08,7.7);
   part(new T.BoxGeometry(3.48,.15,2.4).rotateX(.26),0x6a8189,x,12.41,6.2,false);
  }
  box(0xd5d4c7,50,6,-3,19,6,12);
  trim(0x354858,50,7.59,-3,19.22,1.66,12.24);
  trim(0x576370,50,9.21,-3,20,.42,13);
+ for(let i=-5;i<=5;i++)trim(ivory,50+i*1.82,7.59,3.13,.14,1.67,.17);
+ for(let i=-3;i<=3;i++)trim(ivory,40.38,7.59,-3+i*1.85,.17,1.67,.14);
  trim(0xb44633,50,5.96,-3,19.25,.36,12.29);
  const containers=[0xab4733,0x2d5a74,0xcf8737,0x34716c,0x8c3025,0xd4cab2,0x495667];
  for(const [row,z] of [6,10,14,22,26,30].entries()){
@@ -233,6 +239,11 @@ export function createScenery(scene,obstacles,inApproach){
    }
    for(const x of [-77,77]){
     box(red,x,-3,z,4,113,3.8);
+    // Rounded cable saddles and a maintenance gallery on the outer face.
+    m.part(new T.CylinderGeometry(1.81,1.81,3.11,12).rotateX(Math.PI/2),0x923020,x,52.4,z,false);
+    box(steel,x,38.17,z+side*2.52,5.1,.24,1.47,false);
+    box(0xe4cda9,x,39.19,z+side*3.17,5.1,.095,.095,false);
+    for(const d of [-2.46,0,2.46])box(steel,x+d,38.66,z+side*3.17,.102,1.08,.106,false);
     box(0x7d2d23,x,-3,z+side*1.94,1.87,110,.18,false);
     for(const y of [11,25,39,52])box(0xd05d39,x,y,z,4.38,.69,4.16,false);
     if(side===1){
@@ -251,6 +262,7 @@ export function createScenery(scene,obstacles,inApproach){
     const x=i*7.7,y=Math.abs(i)>10?52-(Math.abs(i)-10)*6.8:21+.31*i*i;
     const top=V(x,y,z);
     if(last)beam(red,last,top,.8,true);
+    if(Math.abs(i)!==10)box(0x913022,x,y,z,.74,1.35,.97,false);
     if(i!==-10&&i!==10)beam(steel,V(x,deck+2,z),top,.33,true);
     last=top;
    }

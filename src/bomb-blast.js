@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {addNear} from './near-air.js';
-import {strikeWater} from './water-disturbance.js';
+import {waveRadius} from './blast-wave.js';
+import {strikeWater,setSurge} from './water-disturbance.js';
 import {SURFACE_TINT} from './atmosphere.js';
 
 // Tileable turbulence, sampled at different scales as a fireball rolls
@@ -114,7 +115,7 @@ function stream(root,noise,capacity,glow,local){
             col=mix(vec3(.86,.61,.34),vec3(.8,.96,1.),k)*light;
           }else if(kind==2.){
             opacity*=body*(.7+.66*billow);
-            col=vec3(.78,.93,1.)*light*(.77+.21*st.y+billow);
+            col=vec3(.78,.93,1.)*light*(.77+.21*st.y+billow)+vec3(1.,.51,.21)*k*(1.-st.y)*.65;
           }else if(kind==1.){
             opacity*=body*(.83+billow);
             col=mix(vec3(.19,.13,.083),vec3(.54,.42,.29),clamp(.45+billow+st.y*.26,0.,1.))*light;
@@ -161,7 +162,7 @@ const still=new T.Vector3();
 // The ring rolls up and out while a narrower column feeds it from below.
 // Keep all lobes in the two existing draw batches and sort only this column.
 function mushroom(cloud,glow){
-  const pos=new T.Vector3(),lobes=Array.from({length:104},()=>({})),sorted=[];
+  const pos=new T.Vector3(),lobes=Array.from({length:144},()=>({})),sorted=[];
   let age=Infinity,seed=0,wet=false;
   const smooth=T.MathUtils.smoothstep;
   function hit(q,water){
@@ -171,13 +172,13 @@ function mushroom(cloud,glow){
   }
   let fade;
   const byDistance=(a,b)=>b.dist-a.dist;
-  function billow(px,py,pz,size,kind,fire,opacity,s,stretch=0){
+  function billow(px,py,pz,size,kind,fire,opacity,s,stretch=0,sx=0,sz=0){
       const p=lobes[sorted.length];
       p.x=pos.x+px;p.y=pos.y+py;p.z=pos.z+pz;p.r=size;p.kind=kind;p.fire=fire;
-      p.alpha=opacity*fade;p.seed=seed+s;p.stretch=stretch;
+      p.alpha=opacity*fade;p.seed=seed+s;p.stretch=stretch;p.sx=sx;p.sz=sz;
       sorted.push(p);
   }
-  function draw(dt,wind,eye){
+  function draw(dt,wind,eye,dimFlash){
     if(age>=29)return false;
     const t=age+=dt,blast=1-Math.exp(-t*3.2);
     fade=1-smooth(t,15,29);
@@ -187,10 +188,23 @@ function mushroom(cloud,glow){
     const dx=wind.x*t*.78,dz=wind.z*t*.78;
     cloud.base=glow.base=y;
     sorted.length=0;
-    const front=40+385*Math.sqrt(t);
+    const front=waveRadius(t);
+    if(wet){
+      setSurge(pos,t,front);
+      // A crown of outward jets breaks up and falls back through the mist.
+      if(t<8)for(let i=0;i<36;i++){
+        const a=i*2.39996+seed,c=Math.cos(a),s=Math.sin(a);
+        const h=.5+.5*Math.sin(i*72.37+seed),u=t/(5+3*h);
+        if(u>=1)continue;
+        const arc=4*u*(1-u),r=(64+120*h)*blast+215*u;
+        const height=arc*(84+295*(1-h));
+        billow(r*c+dx,18+height*.61,r*s+dz,24+19*blast+6*t,2,heat,
+          1.65*(1-smooth(u,.53,1)),154+i,height*.014,c*(1+h)*arc,s*(1+h)*arc);
+      }
+    }
     if(t<6){
       cloud.add(x,y+8,z,front,3,t,1,.95*(1-t/6),seed);
-      glow.add(x,y+12,z,front*1.35,0,t,.35,.76*Math.exp(-t*.97),seed);
+      if(!dimFlash)glow.add(x,y+12,z,front*1.35,0,t,.35,.76*Math.exp(-t*.97),seed);
     }
     for(let i=0;i<24;i++){
       const a=i*Math.PI/12+seed,s=Math.sin(i*37+seed),r=(.8+.1*s)*Math.min(front,540+18*t);
@@ -225,19 +239,19 @@ function mushroom(cloud,glow){
     }
     for(const p of sorted)p.dist=(p.x-eye.x)**2+(p.y-eye.y)**2+(p.z-eye.z)**2;
     sorted.sort(byDistance);
-    for(const p of sorted)cloud.add(p.x,p.y,p.z,p.r,p.kind,t*.61,p.fire,p.alpha,p.seed,0,p.stretch,0);
+    for(const p of sorted)cloud.add(p.x,p.y,p.z,p.r,p.kind,t*.61,p.fire,p.alpha,p.seed,p.sx,p.stretch,p.sz);
     if(t<11){
       glow.add(x+dx,y+rise,z+dz,width*2.8,0,t,.26,.83*Math.exp(-t*.92),seed);
-      glow.add(x,y+80,z,940,0,t,.98,3.8*Math.exp(-t*5.2),seed);
+      if(!dimFlash)glow.add(x,y+80,z,940,0,t,.98,3.8*Math.exp(-t*5.2),seed);
     }
     return true;
   }
-  return {hit,draw,reset(){age=Infinity;}};
+  return {hit,draw,reset(){age=Infinity;if(wet)setSurge(pos,-1);}};
 }
 
 export function createBlast(root,heavy,local=false){
   const limit=heavy?96:18,noise=turbulence();
-  const cloud=stream(root,noise,limit*(heavy?19:7)+(heavy?104:0),false,local);
+  const cloud=stream(root,noise,limit*(heavy?19:7)+(heavy?144:0),false,local);
   const glow=stream(root,noise,limit*(heavy?14:8)+(heavy?4:0),true,local);
   const pool=Array.from({length:limit},()=>({
     pos:new T.Vector3(),age:Infinity,lobes:new Float32Array(12*4)
@@ -271,7 +285,7 @@ export function createBlast(root,heavy,local=false){
     if(heavy&&water)strikeWater(q,still,e.size);
     return e;
   }
-  function update(dt,wind=still,eye){
+  function update(dt,wind=still,eye,dimFlash=false){
     if(!active)return;
     order.length=0;
     for(const e of pool)if(e.age<e.duration){
@@ -338,7 +352,7 @@ export function createBlast(root,heavy,local=false){
           a,u*speed*.18,(vy-50*t)*.18,v*speed*.18);
       }
     }
-    if(special?.draw(dt,wind,eye))active=true;
+    if(special?.draw(dt,wind,eye,dimFlash))active=true;
     cloud.flush();glow.flush();
   }
   function reset(){

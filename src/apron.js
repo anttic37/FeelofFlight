@@ -71,7 +71,10 @@ export function serviceVehicle(type){
     [front+rake,sill-.06,roof,w-.065,.08],
     [back-.12,sill-.06,roof,w-.065,.08],
     [back,sill-.06,truck?roof-.06:sill+.09,w-.09,.06]]),glass,0,0,0);
-  box(truck?cream:color,(front+rake+back)/2-.06,roof+.022,0,back-front-rake+.07,.105,2*w-.045);
+  part(coachwork([[front+rake-.102,roof-.031,roof+.049,w-.096,.029],
+    [front+rake+.107,roof-.041,roof+.096,w-.032,.054],
+    [back-.22,roof-.041,roof+.096,w-.032,.054],
+    [back-.023,roof-.028,roof+.042,w-.081,.03]]),truck?cream:color,0,0,0);
   box(graphite,nose-.015,floor-.16,0,.17,.22,2*w);
   box(0x1e262a,nose-.023,floor+.09,0,.067,truck?.34:.24,w);
   for(let i=0;i<3;i++)box(trim,nose-.067,floor+.018+i*.077,0,.03,.021,w*.93);
@@ -89,6 +92,11 @@ export function serviceVehicle(type){
     box(graphite,cab+.34,sill-.105,s*w,.22,.047,.055);
     box(graphite,front+rake,sill+.18,s*(w+.037),.09,.065,.37);
     box(trim,front+rake,sill+.26,s*(w+.21),.106,.23,.13);
+    box(silver,front+rake+.056,sill+.261,s*(w+.21),.018,.185,.111,false);
+    // Inclined outer windscreen posts join the sill to the new roof cap.
+    m.beam(color,new T.Vector3(front+.022,sill+.01,s*(w-.094)),
+      new T.Vector3(front+rake,roof,s*(w-.078)),.069);
+    if(!truck)box(cream,cab,sill-.153,s*w,back-front,.076,.02,false);
     if(truck){
       box(cream,cab,sill-.233,s*(w+.006),1.68,.105,.018);
       box(trim,cab+.674,sill-.269,s*w,.022,.343,.023);

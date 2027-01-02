@@ -307,11 +307,14 @@ export async function loadPlane(){
     rod(wing,iron,[s*.88,0,2.123],[s*3.385,.026,2.123],.016);
     const tip=part(wing,side+' RCS',s*3.376,.024,1.27);
     plane[s<0?'tipL':'tipR']=tip;
-    box(tip,iron,0,0,-.016,.063,.078,1.717);
-    box(tip,gold,0,0,-.571,.084,.085,.117);
+    // A continuous heat-resistant edge and an inset identification band.
+    loft(tip,iron,[[-.893,.002,.003],[-.849,.032,.038],[-.62,.038,.045],
+      [.19,.037,.041],[.78,.029,.031],[.855,.005,.011]],16);
+    loft(tip,gold,[[-.637,.038,.046],[-.524,.04,.046]],16);
     for(const dir of [-1,1]){
       mesh(tip,new T.CylinderGeometry(.082,.082,.026,16),iron,-s*.079,dir*.045,0);
       mesh(tip,new T.CylinderGeometry(.059,.059,.013,16),rubber,-s*.079,dir*.058,0);
+      mesh(tip,new T.TorusGeometry(.065,.006,5,20),rim,-s*.079,dir*.063,0).rotation.x=Math.PI/2;
     }
     // Project the insignia onto the exact triangles of the upper skin.
     // No flat card hovering above the tapered outer wing.

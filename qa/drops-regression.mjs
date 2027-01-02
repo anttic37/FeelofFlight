@@ -8,6 +8,29 @@ registerHooks({resolve(id,ctx,next){
 const T=await import('three');
 const {createDrops}=await import('../src/drops.js');
 const {initCraters,clearCraters,excavate,craterHeight}=await import('../src/craters.js');
+const {createBlastWave}=await import('../src/blast-wave.js');
+const {waterFX}=await import('../src/water-disturbance.js');
+for(const hz of [20,30,60,144]){
+  for(const [x,y,escape,grounded] of [[0,0],[0,200],[400,200],[-400,200],[0,1100],[0,865,true],[0,100,false,true]]){
+    const plane={pos:new T.Vector3(x,y,0),quat:new T.Quaternion(),grounded,
+      angVel:new T.Vector3(),vel:new T.Vector3()};
+    const wave=createBlastWave(),center=new T.Vector3();
+    wave.start(center);center.y=9000;
+    let hits=0;
+    for(let i=0;i<hz*7;i++){
+      if(escape)plane.pos.z-=210/hz;
+      if(wave.advance(1/hz,plane)>0)hits++;
+    }
+    const hit=!grounded&&!escape&&y<980;
+    assert.equal(hits,hit?1:0);
+    assert.ok(plane.vel.toArray().every(Number.isFinite));
+    assert.equal(plane.vel.y>0,hit);
+    assert.equal(Boolean(plane.pendingAirDamage),hit&&Math.hypot(x,y)<300);
+    if(x)assert.equal(Math.sign(plane.angVel.z),-Math.sign(x));
+    wave.reset();assert.equal(wave.kick,0);
+    assert.equal(wave.advance(1,plane),0);
+  }
+}
 initCraters();
 // A hit spanning four address pages must make a continuous depression.
 for(const x of [-128,0,128]){
@@ -136,13 +159,17 @@ for(const heavy of [false,true]){
     advance(17,30,false);
     assert.equal(drops.stats().tracking,false);
     drops.reset();water=true;
+    phys.angVel=new T.Vector3();
     assert.ok(drops.special());
     advance(3,30,false);
     assert.ok(drops.stats().specialAge>0);
+    assert.ok(waterFX.uSurge.value.w>0);
+    assert.ok(drops.stats().kick>0);
     assert.equal(drops.toggle(),false);
     advance(1.5,30,false);
     assert.ok(!drops.following);
     drops.reset();
+    assert.equal(waterFX.uSurge.value.w,-1);
     assert.ok(drops.root.children.every(m=>!m.visible));
   }
   console.log(heavy?'B-52':'B-17','5s releases',rates,'continuous hits',hits);

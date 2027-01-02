@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {assembly,paint,decal,insignia,updateSkin,rings} from './aircraft-art.js';
-import {openDeck} from './cockpit.js';
+import {openDeck,fitSill} from './cockpit.js';
 
 // One airframe-scale atlas. V runs aft along the fuselage, U wraps around
 // it. Avoid shrinking the same grid of panels onto every control surface.
@@ -98,9 +98,9 @@ export async function loadPlane(){
   // Forward sensor blister, windscreen coaming and stowed port probe.
   loft(hull,dark,[[-6.13,.098,.096,.408],[-5.91,.158,.15,.438],[-5.56,.171,.108,.504],[-5.23,.09,.045,.576]]);
   sphere(hull,black,0,.419,-6.122,.094,.084,.032);
-  rod(hull,dark,[-.76,.66,-2.62],[-.747,.586,-3.39],.091);
-  rod(hull,coat,[-.747,.586,-3.39],[-.75,.569,-4.58],.055);
-  rod(hull,steel,[-.75,.569,-4.58],[-.75,.562,-4.78],.072);
+  rod(hull,dark,[-.76,.66,-2.62],[-.807,.62,-3.39],.091);
+  rod(hull,coat,[-.807,.62,-3.39],[-.81,.59,-4.58],.055);
+  rod(hull,steel,[-.81,.59,-4.58],[-.81,.58,-4.78],.072);
   // Dorsal spine, canopy fairing, lift improvement fences and ventral brake.
   loft(hull,dark,[[-3.34,.565,.658,.79],[-2.83,.56,.509,.822],[-2.11,.532,.368,.833],
     [-.72,.445,.255,.83],[1.68,.321,.205,.706],[3.86,.23,.118,.637],[4.29,.033,.039,.601]]);
@@ -109,10 +109,14 @@ export async function loadPlane(){
   const glass=paint(0x344c61,.51,.099);
   glass.transparent=true;glass.opacity=.48;glass.depthWrite=false;glass.side=T.DoubleSide;
   const canopy=bind(part(group,'Canopy'),24,1.12,null,null,{density:7});
-  const glazing=loft(canopy,glass,[[-5.78,.008,.01,.46],[-5.37,.41,.39,.593],[-4.9,.538,.683,.701],
-    [-4.47,.578,.805,.725],[-3.91,.59,.831,.746],[-3.27,.55,.657,.792]]);
+  const rimStations=[[-5.78,.009,.46,.294,.237],[-5.37,.41,.623,.455,.293],
+    [-5.06,.508,.766,.536,.302],[-4.9,.538,.814,.556,.322],
+    [-4.47,.578,.865,.552,.347],[-3.91,.59,.881,.566,.367],[-3.27,.55,.876,.547,.389]];
+  fitSill(hull,coat,graphite,{mesh,rod,bodyV:z=>(z+7.18)/14.1},rimStations,-4.9,-3.27);
+  const heights=[.01,.36,.484,.57,.665,.695,.572];
+  const glazing=loft(canopy,glass,rimStations.map(([z,w,y],i)=>[z,w,heights[i],y]));
   openDeck(glazing,28,-6,-3,7,true);
-  for(const [z,y,w,h] of [[-4.9,.701,.545,.692],[-3.29,.794,.56,.674]]){
+  for(const [z,y,w,h] of [[-4.9,.814,.55,.588],[-3.29,.876,.563,.591]]){
     const frame=loft(canopy,graphite,[[z-.039,w,h,y],[z+.039,w,h,y]]);
     openDeck(frame,28,-6,-3,7,true);
   }
@@ -208,7 +212,7 @@ export async function loadPlane(){
     }
     const wing=bind(part(group,side+' wing',0,.638,0),23,1.62,'wing'+side,1,{density:11});
     const wingSkin=foil(wing,dark,s,[[.387,.04,-2.77,1.254,.26],[.86,.067,-2.506,1.263,.226],[1.23,.021,-2.064,1.304,.185],[1.62,-.08,-1.116,1.336,.179],[2,-.144,-.782,1.374,.173],
-      [3.34,-.366,.155,1.514,.116],[4.55,-.532,.98,1.681,.073],[4.62,-.54,1.12,1.68,.061]]);
+      [3.34,-.366,.155,1.514,.116],[4.55,-.532,.98,1.681,.073],[4.62,-.54,1.12,1.68,.061],[4.651,-.54,1.18,1.664,.034],[4.656,-.54,1.32,1.61,.009]]);
     // Map seams along the span and chord on both faces.
     const skinAttr=wingSkin.geometry.attributes;
     for(let i=0;i<skinAttr.uv.count;i++){
@@ -228,7 +232,12 @@ export async function loadPlane(){
       const web=part(mount,'Pylon web',s*.036,0,0);
       web.rotation.z=-Math.PI/2;
       foil(web,coat,1,[[0,0,-.52,.38,.068],[.367,0,-.748,.61,.05],[.427,0,-.704,.667,.048]]);
-      box(mount,graphite,s*.036,-.435,0,.131,.067,1.52);
+      const rail=loft(mount,graphite,[[-.793,.018,.012],[-.71,.066,.037],
+        [.54,.066,.039],[.765,.037,.023],[.78,0,0]],12);
+      rail.position.set(s*.036,-.435,0);
+      // A saddle sits across the wing/pylon junction, following the sweep.
+      const shoe=loft(mount,coat,[[-.45,.006,.013],[-.24,.103,.071],[.18,.098,.067],[.4,.009,.012]],12);
+      shoe.position.set(s*.036,-.062,0);
     }
     const pod=part(wing,'Outrigger fairing',s*3.29,-.405,.986);
     loft(pod,coat,[[-.929,.011,.014],[-.6,.158,.166],[.17,.189,.201],[.83,.148,.154],[1.391,.089,.086],[1.686,.009,.009]]);

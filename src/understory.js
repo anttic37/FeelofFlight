@@ -98,12 +98,12 @@ export function plantPatch(kind){
  function card(x,z,y,a,w,h,lean,value){
   const c=Math.cos(a),s=Math.sin(a),base=pos.length/3,flip=rand()<.5;
   for(let j=0;j<4;j++){
-   const t=j>>1,side=(j%2)-.5,r=side*w,depth=lean*t;
+   const t=j>>1,side=(j%2)-.5,r=side*w*(1.-t*.11),depth=(lean+side*.12*w)*t;
    const u=x+c*r+s*depth,v=z-s*r+c*depth;
    pos.push(u,y+h*t,v);
    uv.push(flip?1-(j%2):j%2,t);
-   const f=(.63+.37*t)*value;
-   colors.push(f,f,f*.95);
+   const f=(.49+.58*t)*value;
+   colors.push(f*(.92+.11*t),f,f*(1.04-.16*t));
    const nx=.29*s+.21*u,nz=.29*c+.21*v;
    norm.push(nx,.83+.17*t,nz);
   }

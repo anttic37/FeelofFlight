@@ -50,6 +50,15 @@ function atlas(fields){
       fill(i%2?'#07182c26':'#bde6ff09',x,0,w/4,h);
       g.save();g.translate(x+101,0);g.transform(1,0,-.4,1,0,0);
       fill('#b3e4ff18',0,0,35,h);fill('#c4ecff18',41,0,6,h);g.restore();
+      // Instrument desks, occasional monitors, and the sun visor along the header.
+      fill('#07131e94',x,h*.81,w/4,h*.19);
+      fill('#07131e7b',x,0,w/4,18+i%2*14);
+      if(i!==1){
+        const left=x+72+i*18;
+        fill('#0f1926ce',left,h*.68,62,34);
+        fill('#628c9f8a',left+3,h*.68+2,56,3);
+        fill('#091621',left+27,h*.68+34,8,11);
+      }
       fill('#0d1f2b',x,0,8,h);fill('#798c91',x+8,0,3,h);
     }
     fill('#162632',w-5,0,5,h);
@@ -67,6 +76,11 @@ function atlas(fields){
       shade(76,y+138,345,29,'#14223466','#15253700');
     }
     for(let j=0;j<10;j++)fill('#404d52',149,867+j*8,198,5);
+    for(const x of [25,456]){
+      fill('#28333e44',x+7,0,12,h);fill('#c0c5c6',x,0,12,h);
+      fill('#ffffff94',x+1,0,3,h);
+      for(let y=42;y<h;y+=155)fill('#57636b',x-3,y,18,6);
+    }
   });
   tile(door,(w,h)=>{
     for(let k=0;k<8;k++){

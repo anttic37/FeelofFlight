@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {assembly,paint} from './aircraft-art.js';
+import {assembly,paint,rings} from './aircraft-art.js';
 
 // Remove only complete arcs between existing fuselage stations. The matching
 // sidewalls and console lips cover the edges. Glazing has no underside.
@@ -112,6 +112,35 @@ function faces(jet,heli){
   return new T.MeshBasicMaterial({map});
 }
 
+// Section through the canopy sill. The supporting cheek curves down into
+// the fuselage. Leave the top open for the seat, glass and instrument panel.
+export function fitSill(hull,skin,seal,tools,stations,front,back){
+  const count=24;
+  const g=rings(stations,count,([z,w,y,base,foot],a)=>{
+    const step=Math.round(a*12/Math.PI),side=Math.cos(a)<0?-1:1;
+    const i=Math.min(step,12-step);
+    if(step>12)return [base*Math.cos(a),foot+.19*Math.sin(a),z];
+    const xy=[[base,foot],[base*.69+w*.31+.022,foot*.61+y*.39],
+      [w+.031,y-.083],[w+.018,y],[w-.034,y+.004],[w*.45,y+.021],[0,y+.024]][i];
+    return [side*xy[0],xy[1],z];
+  });
+  // Continue the fuselage atlas along the nose instead of squeezing
+  // the complete set of panels onto this narrow strip.
+  const {position,uv}=g.attributes;
+  for(let i=0;i<position.count;i++){
+    const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
+    uv.setXY(i,Math.atan2(y,x)/(2*Math.PI),tools.bodyV(z));
+  }
+  const finish=paint(skin.color,skin.metalness,skin.roughness,skin.map);
+  finish.side=T.DoubleSide;
+  const shell=tools.mesh(hull,g,finish);
+  openDeck(shell,count,front,back,3);
+  for(const s of [-1,1])for(let i=1;i<stations.length;i++){
+    const [a,u,b]=stations[i-1],[z,w,y]=stations[i];
+    tools.rod(hull,seal,[s*u,b,a],[s*w,y,z],.021);
+  }
+}
+
 export function createCockpit(plane,phys){
   const heli=phys.isHeli,jet=phys.isJet,heavy=phys.isHeavy||phys.isB52,flyer=phys.isFlyer;
   if(flyer)return null;
@@ -166,7 +195,7 @@ export function createCockpit(plane,phys){
     const p=wall.geometry.attributes.position;
     for(let i=0;i<p.count;i++)if(p.getY(i)>0)p.setX(i,p.getX(i)*.73);
     wall.geometry.computeVertexNormals();
-  }else box(deck,black,offset,-.115,-.849,2*half,1.02,.19);
+  }else box(deck,black,offset,-.115,-.849,jet?.766:2*half,1.02,.19);
   // Close off the space between the instrument hood and nose, and the
   // shelf aft of the seat. The side trim stays below the window frames.
   // The X-15 carries its own curved nose deck and rear pressure shell.
@@ -183,8 +212,19 @@ export function createCockpit(plane,phys){
     }
     hood.geometry.computeVertexNormals();
     box(deck,black,0,.243,.685,.87,.129,.358);
-  }else if(heavy||jet){
-    box(deck,metal,offset,.292,-1.055,heavy?1.32:2*half-.14,.091,jet?.73:.41);
+  }else if(jet&&!heavy){
+    // Fit inside the sloping front panes. A full-width flat shelf here
+    // pierced the glass on the Harrier and the A-10.
+    const cap=box(deck,black,0,.349,-.963,.78,.062,.374);
+    const p=cap.geometry.attributes.position;
+    for(let i=0;i<p.count;i++)if(p.getZ(i)<0){
+      p.setX(i,p.getX(i)*.54);
+      p.setY(i,p.getY(i)-.143);
+    }
+    cap.geometry.computeVertexNormals();
+    box(deck,black,0,.308,.693,.848,.129,.406);
+  }else if(heavy){
+    box(deck,metal,offset,.292,-1.055,1.32,.091,.41);
     box(deck,metal,offset,.35,.711,2*half,.176,.43);
   }
   for(const s of [-1,1]){

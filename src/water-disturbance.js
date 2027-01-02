@@ -19,7 +19,13 @@ export const airJets=Array.from({length:4},()=>({
 }));
 export const rotorFX={uRotorWash:{value:wash},uRotorRing:{value:ring},
   uJetHits:{value:hits},uJetWash:{value:false}};
-export const waterFX={...rotorFX,uWake:{value:wake},uFlow:{value:flow},uSplash:{value:splash},uDrift:{value:drift}};
+const surge=new Vector4(0,0,0,-1),surgeFront={value:0};
+export function setSurge(p,t,radius=0){
+  surgeFront.value=radius;
+  if(t<0||t>=16)surge.w=-1;
+  else surge.set(p.x,p.z,p.y,t);
+}
+export const waterFX={...rotorFX,uSurgeFront:surgeFront,uSurge:{value:surge},uWake:{value:wake},uFlow:{value:flow},uSplash:{value:splash},uDrift:{value:drift}};
 
 function clearJets(){
   wash.w=0;
@@ -28,6 +34,7 @@ function clearJets(){
 }
 
 export function clearWaterFX(){
+  surge.w=-1;
   wake.w=splash.w=ring.y=0;
   for(const ray of airJets)ray.power=0;
   clearJets();
@@ -176,7 +183,8 @@ vec4 jetField(vec2 p,float height){
 }
 `;
 export const waterFXGLSL=`
-uniform vec4 uWake,uFlow,uSplash,uDrift;
+uniform vec4 uWake,uFlow,uSplash,uDrift,uSurge;
+uniform float uSurgeFront;
 ${washGLSL}
 float foamNoise(vec2 p){
   vec2 i=floor(p),f=fract(p);
@@ -187,7 +195,7 @@ float foamNoise(vec2 p){
 }
 // Tilt the existing reflective surface. The two outward wave trains
 // break into white caps where the radial flow rolls over on itself.
-vec3 rotorRipples(vec3 world,float pixel){
+vec3 washRipples(vec3 world,float pixel){
   if(uRotorWash.w<=0.||pixel>.38)return vec3(0.);
   if(!uJetWash&&abs(world.y-uRotorWash.z)>2.)return vec3(0.);
   vec2 d=world.xz-uRotorWash.xy;
@@ -225,6 +233,33 @@ vec3 rotorRipples(vec3 world,float pixel){
   float crest=smoothstep(.61,1.54,.48*a+.32*b+.96*rip);
   float foam=crest*(.03+.37*curl)*smoothstep(.26,.86,r/radius);
   return vec3(dir*(.092*a+.057*b)+vec2(-dir.y,dir.x)*.24*(rip-.5),foam)*k;
+}
+// Broad aerated pool and returning waves on the actual reflective surface.
+vec3 rotorRipples(vec3 world,float pixel){
+  vec3 water=washRipples(world,pixel);
+  float t=uSurge.w;
+  if(t<0.||abs(world.y-uSurge.z)>2.)return water;
+  vec2 rel=world.xz-uSurge.xy;
+  float radius=length(rel);
+  float front=uSurgeFront;
+  if(radius>front+95.)return water;
+  float curl=foamNoise(rel*.022+t*.23);
+  float spray=foamNoise(rel*.127+curl*2.-t*.29);
+  float grain=mix(spray,.5,smoothstep(3.,16.,pixel));
+  float r=radius+23.*(curl-.5)+6.*(grain-.5);
+  float spread=17.+min(24.,pixel)+2.*t;
+  float gap=r-front;
+  float rim=(1.-smoothstep(0.,spread,abs(gap)))*(1.-smoothstep(4.,6.,t));
+  float roll=r-174.*sqrt(t);
+  float secondary=1.-smoothstep(2.,spread,abs(roll));
+  float inner=1.-smoothstep(2.,spread,abs(r-105.*sqrt(t)));
+  float froth=1.-smoothstep(0.,min(front,244.+13.*t),r);
+  float fade=1.-smoothstep(6.,16.,t);
+  float slope=rim*clamp(gap/spread,-1.,1.)+.58*secondary*sin(roll*.105)+froth*(grain-.5)*.51;
+  water.xy+=rel/max(radius,1.)*slope*fade;
+  float lace=smoothstep(.15,.83,grain*.63+curl*.37);
+  water.z=max(water.z,fade*min(.98,(rim*1.35+.9*secondary+.61*inner+froth)*(.35+.91*lace)));
+  return water;
 }
 float disturbedWater(vec3 world,float grain){
   float foam=0.;

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { assembly, compressorGeometry, tyreGeometry, paint, heatMap, skin, insignia, decal, updateSkin } from './aircraft-art.js';
-import {openDeck} from './cockpit.js';
+import {openDeck,fitSill} from './cockpit.js';
 
 export async function loadPlane(){
   const root=new T.Group();root.name='Warthog';
@@ -56,26 +56,29 @@ export async function loadPlane(){
   plane.rotor=rotor;
   const cockpit=bind(part(root,'Canopy'),46,1.8,null,null,{density:17,hitPoints:76});
   glass.transparent=true;glass.opacity=.36;
-  const hood=loft(cockpit,glass,[[-6.52,.001,.001,.55],[-6.05,.48,.41,.69],[-5.54,.59,.66,.77],
-    [-4.94,.61,.74,.79],[-4.34,.59,.71,.83],[-3.73,.54,.57,.84],[-3.31,.45,.32,.9],[-3,.01,.01,.95]]);
+  const rimStations=[[-6.52,.012,.55,.44,.28],[-6.17,.404,.711,.556,.41],
+    [-6.05,.48,.812,.585,.44],[-5.54,.59,.953,.644,.44],
+    [-4.94,.61,.983,.665,.46],[-4.34,.59,.986,.671,.49],
+    [-3.73,.54,.986,.624,.54],[-3.31,.45,.992,.535,.61],[-3,.038,.97,.45,.68]];
+  fitSill(hull,slate,trim,{mesh,rod,bodyV:z=>(z+8.23)/16.15},rimStations,-5.54,-3.73);
+  const heights=[.01,.248,.29,.477,.548,.552,.424,.228,.012];
+  const hood=loft(cockpit,glass,rimStations.map(([z,w,y],i)=>[z,w,heights[i],y]));
   openDeck(hood,28,-7,-2,7,true);
-  for(const [z,y,w,h] of [[-5.56,.767,.615,.68],[-3.78,.837,.565,.606]]){
+  for(const [z,y,w,h] of [[-5.54,.953,.604,.493],[-3.73,.986,.556,.44]]){
     const bow=loft(cockpit,trim,[[z-.035,w,h,y],[z+.035,w,h,y]]);
     openDeck(bow,28,-7,-3,7,true);
-    for(let i=1;i<13;i++){
+    for(let i=0;i<14;i++){
       const p=a=>[w*Math.cos(a),y+h*Math.sin(a),z];
-      rod(cockpit,trim,p(i*Math.PI/14),p((i+1)*Math.PI/14),.025);
+      rod(cockpit,trim,p(i*Math.PI/14-.008),p((i+1)*Math.PI/14+.008),.025);
     }
   }
   box(hull,trim,0,1.16,-2.26,.072,.46,.24).rotation.x=.32;
   box(hull,alloy,0,.89,5.32,.05,.32,.26).rotation.x=.32;
   // Frames follow the canopy ridge and form the sill above the nose.
   for(const s of [-1,1]){
-    rod(cockpit,slate,[s*.46,.89,-6.02],[s*.574,1.04,-5.56],.038);
-    rod(cockpit,trim,[s*.55,1.034,-5.55],[s*.533,1.035,-3.76],.036);
-    rod(cockpit,trim,[s*.533,1.035,-3.76],[s*.32,.98,-3.31],.028);
-    rod(cockpit,trim,[s*.31,1.015,-6.025],[s*.39,1.29,-5.56],.027);
-    rod(cockpit,trim,[s*.31,1.015,-6.025],[s*.34,.947,-6.053],.029);
+    // Tie the corners to the same glass stations as the windscreen bow.
+    rod(cockpit,trim,[s*.314,.862,-6.17],[s*.336,1.025,-6.05],.024);
+    rod(cockpit,trim,[s*.336,1.025,-6.05],[s*.417,1.301,-5.54],.024);
     rod(hull,yellow,[s*.687,.51,-5.76],[s*.776,.57,-4.05],.022);
     for(let i=0;i<8;i++)box(hull,graphite,s*.815,.14,-3.79+i*.087,.036,.236,.042).rotation.x=.29;
     box(hull,faded,s*.845,.13,-2.14,.037,.64,1.18);
@@ -114,7 +117,8 @@ export async function loadPlane(){
     for(const [x,y,z,depth] of [[3.28,.052,-1.469,3.16],[5.12,.172,-1.205,2.91],[7.02,.37,-.958,2.62]]){
       box(wing,graphite,s*x,y,z,.044,.061,.045);
       rod(wing,slate,[s*x,y-.087,z+.04],[s*x,y-.093,z+depth-.06],.025);
-      box(wing,graphite,s*x,y-.129,1.825,.136,.107,.52);
+      const jack=loft(wing,graphite,[[1.31,.008,.01],[1.54,.068,.071],[1.82,.072,.062],[2.09,.025,.023]],12);
+      jack.position.set(s*x,y-.107,0);
     }
     for(const d of [1.32,2.06,2.88,3.62]){
       box(wing,slate,s*d,.198,.72,.066,.081,1.44).rotation.x=.062;
@@ -142,7 +146,10 @@ export async function loadPlane(){
     box(wing,trim,s*5.45,.248,1.69,1.14,.026,.057).rotation.z=s*.103;
     for(const x of [1.45,3.6,4.36,5.36,7.71])box(wing,slate,s*x,Math.max(0,(x-3)*.086)-.062,1.72,.079,.095,.34);
     const engine=bind(part(root,title+'turbine',s*1.93,1.18,0),32,1.82,'propeller',1,{density:27});
-    box(engine,slate,-s*.98,-.53,3.12,1.46,.57,2.64).rotation.z=.34*s;
+    // A tapered pylon with a root fillet blended into the rear fuselage.
+    const mount=foil(engine,slate,-s,[[.47,-.32,1.62,4.22,.19],
+      [.81,-.43,1.73,4.37,.32],[1.22,-.58,1.97,4.56,.34],[1.68,-.78,2.1,4.68,.46]]);
+    mount.name='Nacelle saddle';
     loft(engine,grey,[[1.04,.94,.94],[1.24,1.018,1.018],[1.98,1.06,1.06],[3.7,1,1],
       [4.36,.92,.92],[4.62,.834,.834]],36);
     loft(engine,alloy,[[1.4,.856,.856],[1.04,.854,.854],[.986,.907,.907],[1.046,.964,.964],[1.2,1.016,1.016]],36);

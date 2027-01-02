@@ -114,7 +114,7 @@ export async function loadPlane(){
     for(let i=0;i<=ribs*4;i++)for(let j=0;j<=N;j++){
       const u=i/(4*ribs),a=2*Math.PI*j/N,t=.5-.5*Math.cos(a);
       const z=chord*(t-.5)*(1-.052*Math.pow(u,16));
-      v.push(side*span*u,y+chord*(.2*t*(1-t)+.011*Math.sin(a))-(.015*Math.sin(i*Math.PI/4)**2)-sag*u*u-(sag ? .06*z:0),z);
+      v.push(side*span*u,y+chord*(.2*t*(1-t)+.011*Math.sin(a))-(.019*Math.sin(i*Math.PI/4)**2*Math.sin(Math.PI*t))-sag*u*u-(sag ? .06*z:0),z);
       uv.push(i/16,t);
       if(i&&j){const k=i*(N+1)+j,l=k-N-1;idx.push(l-1,l,k,l-1,k,k-1);}
     }
@@ -128,6 +128,12 @@ export async function loadPlane(){
     for(let i=0;i<ribs;i++){
       const point=u=>[side*span*u,y-sag*u*u+(sag ? .059:0),-chord*.5*(1-.052*u**16)];
       beam(p,point(i/ribs),point((i+1)/ribs),.016,hem);
+      // The trailing hem tracks the same camber and washout as the linen.
+      const rear=u=>{
+        const z=chord*.5*(1-.052*u**16);
+        return [side*span*u,y-sag*u*u-(sag?.06*z:0),z];
+      };
+      beam(p,rear(i/ribs),rear((i+1)/ribs),.009,hem);
     }
   }
   // Carved, twisted blades. The broad outer paddle narrows before the
@@ -190,6 +196,12 @@ export async function loadPlane(){
         for(const [a,b] of [[-.82,.92],[.92,-.82]])
           beam(wing,[s*(d-step),a+h0,z],[s*d,b+h,z],.006,metal);
       }
+    }
+    // Tie the end bays together at the outermost pair of compression posts.
+    const outer=span-.1;
+    for(const [a,b] of [[-.77,.68],[.68,-.77]]){
+      const h=-.25*(outer/span)**2;
+      beam(wing,[s*outer,h-.82-.06*a,a],[s*outer,h+.926-.06*b,b],.006,metal);
     }
     const tip=new T.Object3D();tip.position.set(s*span,.585,.92);wing.add(tip);
     plane[s<0?'tipL':'tipR']=tip;

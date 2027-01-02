@@ -261,10 +261,15 @@ float roadCover=0.,paving=0.;
     // Keep snow in pockets between shelves instead of blurring across the cliff.
     float fissure=(1.-smoothstep(.06,.27,abs(joint-.44)))*nearDetail;
     snow*=1.-crag*(.16+.48*fissure)*(.9-.65*ledge);
-    granite*=1.-fissure*.22;
+    float aspect=clamp(.45+dot(vGWNrm.xz,vec2(.73,-.51)),0.,1.);
+    float shelfEdge=nearDetail*crag*ledge*(1.-ledge)*4.;
+    granite*=mix(vec3(.79,.89,1.),vec3(1.13,1.04,.91),aspect);
+    granite*=1.-fissure*.31+shelfEdge*(.25-.36*joint);
+    snow=clamp(snow+(1.-snow)*snow*(.65-aspect-.51*fissure+.39*ledge),0.,1.);
     granite*=(1.+loose*.31+((ledge-.5)*.37+(joint-.5)*.43)*nearDetail)*(1.-seam*.34*nearDetail);
     vec3 ice=mix(vec3(.49,.633,.773),vec3(.865,.901,.94),smoothstep(.25,1.,drift));
     ice*=1.+loose*.13-.105*relief-.065*seam-.08*crag;
+    ice*=mix(vec3(.69,.82,.96),vec3(1.04,1.01,1.),smoothstep(.07,.68,aspect+.25*ledge-.18*seam));
     float amount=alpine*max(smoothstep(.035,.34,pack),crag);
     gCrag=crag*alpine;
     gSnowCover=snow*amount;
@@ -640,11 +645,21 @@ const WILD_GLSL = `
    float heath=scrub*(1.-smoothstep(.066,.21,incline));
    vec3 moss=mix(vec3(.047,.078,.031),vec3(.183,.191,.063),g3*.55+cover*.45);
    vec3 base=mix(diffuseColor.rgb,moss,heath*.79);
+   // Moist cool gullies and straw on exposed slopes. Reuse filtered cover
+   // and the broad slope normal so the grassPatches survive a change of LOD.
+   float shelter=dot(vGWNrm.xz,vec2(-.76,.64));
+   float grassPatch=cover*.52+g3*.48+shelter*.44+jitter*.35;
+   float tufts=smoothstep(.57,.74,grassPatch)*coverFade;
+   float hollow=1.-smoothstep(.29,.48,grassPatch);
+   base*=mix(vec3(1.),vec3(.62,.87,.82),hollow*.87);
+   base=mix(base,vec3(.29,.248,.111)*(.81+.37*g2),tufts*(.46-.31*heath));
+   base*=1.+(g2-.5)*.24*f2;
    float fault=smoothstep(.025,.16,incline+.055*(g3-.5));
    float shelf=smoothstep(.43,.64,beds*.39+districtMap.a*.45+cover*.16+jitter*.47);
    float ledge=shelf*max(fault,.6*smoothstep(.01,.058,incline)*smoothstep(.6,.9,g3));
    vec3 stone=mix(vec3(.105,.099,.085),vec3(.365,.322,.252),.48*g3+.52*g2);
-   stone*=.77+.46*beds-.22*fissure;
+   stone*=.76+.48*beds-.26*fissure;
+   stone*=mix(vec3(.8,.87,1.),vec3(1.11,1.03,.96),smoothstep(-.33,.32,shelter));
    base=mix(base,stone,.81*ledge);
    if(coast>.01){
      float marram=smoothstep(.38,.6,districtMap.a+jitter)*smoothstep(2.4,6.1,h);

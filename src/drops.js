@@ -1,3 +1,4 @@
+import {createBlastWave} from './blast-wave.js';
 import * as T from 'three';
 import { assembly,paint } from './aircraft-art.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -89,12 +90,13 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera,forest,rendere
   const target=new T.Vector3(),origin=new T.Vector3(),view=new T.Vector3(),look=new T.Vector3();
   const base=new T.Vector3(),baseQ=new T.Quaternion(),impact=new T.Vector3(),axis=new T.Quaternion();
   let mix=0,air=0;
-  let pending=false,used=false,specialAge=0,wideShot=false,autoTrack=false;
+  const wave=createBlastWave();
+  let pending=false,used=false,wideShot=false,autoTrack=false;
   const specialScale=new T.Vector3(1.48,1.48,1.25);
   const front=new T.Vector3(),linger=heavy?2.45:1.35;
   function reset(){
     for(const p of pool)p.obj.visible=false;
-    pending=used=wideShot=autoTrack=false;specialAge=0;
+    pending=used=wideShot=autoTrack=false;wave.reset();
     blast.reset();clearCraters();reload.fill(0);
     if(specialRack)upload(specialRack,0);
     batch.count=close.count=0;batch.visible=close.visible=false;
@@ -107,11 +109,10 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera,forest,rendere
     const a=mesh.instanceMatrix;
     a.clearUpdateRanges();a.addUpdateRange(0,count*16);a.needsUpdate=true;
   }
-  function update(dt,phys,held,abandoned){
+  function update(dt,phys,held,abandoned,dimFlash=false){
     const live=!abandoned&&!phys.crashed&&!phys.grounded;
     if(!live)pending=request=false;
     const active=live&&(held||request||pending);
-    if(specialAge>0)specialAge+=dt;
     hold=Math.max(0,hold-dt);
     const cycling=active||hold>0;
     door=T.MathUtils.damp(door,cycling?1:0,cycling?15:5,dt);
@@ -175,7 +176,7 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera,forest,rendere
         q.y=Math.max(0,surface.h)+.47;
         const type=surface.type,water=type==='water';
         const event=blast.hit(q,water,p.special);
-        if(p.special)specialAge=.001;
+        if(p.special)wave.start(q);
         if(!water){
           excavate(q.x,q.z,(p.special?84:heavy?13:8.5)*event.size,event.seed,renderer);
           forest?.shock(q,(p.special?235:heavy?42:25)*event.size,event.seed);
@@ -200,7 +201,7 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera,forest,rendere
     }
     if(specialRack)upload(specialRack,specialCount);
     upload(batch,count);upload(close,near);
-    blast.update(dt,phys.wind,tracking&&mix>.8?view:camera.position);
+    blast.update(dt,phys.wind,tracking&&mix>.8?view:camera.position,dimFlash);
     if(after>0)impact.lerp(front,1-Math.exp(-dt*3.1));
     after=Math.max(0,after-dt);
     if(wideShot&&!selected&&after<=0){
@@ -210,6 +211,7 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera,forest,rendere
     if(!selected&&after<=0&&air){
       for(const p of pool)if(p.obj.visible&&(!selected||p.age>selected.age))selected=p;
     }
+    return wave.advance(dt,phys);
   }
   // Ease out ahead of impact so the frame includes the rolling blast front.
   function follow(dt){
@@ -228,7 +230,7 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera,forest,rendere
       if(wideShot){
         // Ease back before impact, then crane up to hold the rising cap.
         const reach=selected?1-T.MathUtils.smoothstep(h,0,Math.min(540,selected.clearance*.82)):1;
-        const t=selected?0:specialAge;
+        const t=selected?0:wave.age;
         const pullback=reach*(415+990*(1-Math.exp(-t*.35))+t*18);
         origin.y=0;
         if(origin.lengthSq()<1)origin.x=1;
@@ -241,17 +243,17 @@ export function createDrops(scene,plane,fx,sound,surfaceAt,camera,forest,rendere
       look.copy(target);look.y+=-5+pull*19;
       if(wideShot){
         const lift=selected?1-T.MathUtils.smoothstep(h,0,Math.min(180,selected.clearance*.6)):1;
-        look.y=target.y+(selected?lift*84:84+353*(1-Math.exp(-specialAge*.34)));
+        look.y=target.y+(selected?lift*84:84+353*(1-Math.exp(-wave.age*.34)));
       }
     }
     camera.position.copy(view);camera.up.set(0,1,0);camera.lookAt(look);
     camera.quaternion.slerp(baseQ,1-mix);camera.position.lerp(base,1-mix);
   }
-  return {reset,update,follow,root,get following(){return mix>0;},get focus(){return look;},
+  return {reset,update,follow,root,wave,get following(){return mix>0;},get focus(){return look;},
     special(){
       if(!heavy||pending||used)return false;
       pending=true;return true;
     },
     tap(){request=true;},toggle(){autoTrack=false;return tracking=!tracking;},
-    stats:()=>({released:slot,hits,air,capacity,door,tracking,specialAge,used})};
+    stats:()=>({released:slot,hits,air,capacity,door,tracking,specialAge:Math.max(0,wave.age),kick:wave.kick,used})};
 }

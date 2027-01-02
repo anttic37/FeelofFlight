@@ -154,7 +154,10 @@ vec3 shelf=mix(vec3(.012,.139,.16),vec3(.041,.35,.258),shoals);
 vec3 body = mix(shelf,vec3(.009,.108,.155),1.-exp(-depth*.086));
 vec3 offshore=mix(vec3(.005,.023,.056),vec3(.004,.075,.105),smoothstep(.06,.97,current));
 body = mix(body,offshore,1.-exp(-max(depth-12.,0.)*.023));
-body *= mix(.9,1.08,windPatch);
+// Broken bands of turquoise over the sandbars, muted in deep water.
+float sandbar=(1.-smoothstep(3.,21.,depth))*smoothstep(.33,.79,.48*lane+.52*windPatch);
+body=mix(body,vec3(.037,.323,.291),sandbar*.54);
+body *= mix(.86,1.11,windPatch);
 body *= uSurfaceTint;
 // Transmission follows distance through the water, with a clearer coastal shelf.
 // Snell's law bounds the underwater path even when viewed near the horizon.
@@ -185,7 +188,7 @@ float glimmer=smoothstep(.39,.89,cloud)*smoothstep(.08,.31,V.y);
 radiance+=uHorizon*glimmer*uCsStrength*fresnel*.78;
 float sunlight = 1.-uCsStrength*smoothstep(.055,.175,L.y)*smoothstep(uCsBar-uCsSoft,uCsBar+uCsSoft,cloudCover);
 // Modest ambient response makes cloud shadows visible away from sun glints.
-radiance *= mix(.78,1.,sunlight);
+radiance *= mix(.72,1.,sunlight);
 // Light passing through the sun-facing lip of steep ripples.
 float lip=smoothstep(.017,.115,dot(slope,L.xz))*max(0.,-dot(V.xz,L.xz));
 radiance+=vec3(.012,.084,.071)*uSurfaceTint*lip*sunlight*smoothstep(.01,.22,L.y)*(1.-transmission);
@@ -208,7 +211,10 @@ foam = clamp((breakers+swash*mix(.18,.62,exposure))*(1.-smoothstep(1.6,9.,footpr
 }
 if(disturbed)foam=max(foam,disturbedWater(vWorldPos,lace));
 }
-foam=max(foam,rotor.z);
+// Sparse wind-torn whitecaps on the steep side of the largest swells.
+float breaker=smoothstep(.112,.19,dot(slope,vec2(.81,.585)))*
+  smoothstep(.49,.81,lane)*smoothstep(2.,11.,depth)*(1.-smoothstep(.6,5.,footprint));
+foam=max(max(foam,.44*breaker),rotor.z);
 radiance = mix(radiance,vec3(.62,.69,.68)*uSurfaceTint*mix(.8,1.,sunlight),foam);
 opacity = mix(opacity,1.,foam);
 // A transparent contact; depth and terrain remain the only coast boundary.

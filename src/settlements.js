@@ -71,6 +71,19 @@ function building(kind,width,depth){
     }else{
       face(slate,[l,h-.22,e],[r,h-.22,e],[r,peak,0],[l,peak,0]);
     }
+    // Close the overhang from the gable wall to the outer roof skin.
+    const outer=a+.48,run=b+.53;
+    const edge=(x,y,z)=>[x*s,y,z*s];
+    const fascia=(y0,z0,y1,z1)=>{
+      const corners=[edge(outer,y0,z0),edge(outer,y1,z1),edge(outer,y1-.19,z1),edge(outer,y0-.19,z0)];
+      face(trim,...(z1>z0?corners:corners.reverse()));
+    };
+    for(const sign of [-1,1]){
+      if(barn){
+        fascia(h-.22,sign*run,peak-1.42,sign*run*.65);
+        fascia(peak-1.42,sign*run*.65,peak,0);
+      }else fascia(h-.22,sign*run,peak,0);
+    }
     box(0x44443e,0,h-.43,e,width+1.08,.14,.18);
     box(trim,0,h-.44,s*(b+.27),width+.8,.13,.55);
     if(!church)box(0x555852,s*(a-.23),.18,s*(b+.12),.125,h-.42,.14);
@@ -187,6 +200,31 @@ function building(kind,width,depth){
   }
 }
 
+// Static lots share island-wide batches. The sun sees a small moving
+// section of the island, so reject empty shadow passes by occupied tile.
+// Keep the original instance order for collisions and the main camera.
+function restrictShadows(mesh){
+  const cells=new Map(),matrix=new THREE.Matrix4(),box=new THREE.Box3();
+  if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
+  for(let i=0;i<mesh.count;i++){
+    mesh.getMatrixAt(i,matrix);
+    const key=Math.floor(matrix.elements[12]/192)+','+Math.floor(matrix.elements[14]/192);
+    if(!cells.has(key))cells.set(key,new THREE.Box3());
+    cells.get(key).union(box.copy(mesh.geometry.boundingBox).applyMatrix4(matrix));
+  }
+  const bounds=Array.from(cells.values(),b=>b.expandByScalar(2));
+  const frustum=new THREE.Frustum();
+  let count;
+  mesh.onBeforeShadow=function(renderer,object,view,light){
+    count=this.count;
+    matrix.multiplyMatrices(light.projectionMatrix,light.matrixWorldInverse).multiply(this.matrixWorld);
+    frustum.setFromProjectionMatrix(matrix);
+    for(let i=0;i<bounds.length;i++)if(frustum.intersectsBox(bounds[i]))return;
+    this.count=0;
+  };
+  mesh.onAfterShadow=function(){this.count=count;};
+}
+
 // Windbreaks and garden hedges sit on the back of individual house lots.
 function plantGardens(scene,buildings,roads){
   const plants=[];
@@ -228,6 +266,7 @@ function plantGardens(scene,buildings,roads){
     mesh.setColorAt(i,color.setHex(i%3===0?0x91a34c:0x607a3f));
   });
   mesh.castShadow=mesh.receiveShadow=true;
+  restrictShadows(mesh);
   scene.add(mesh);
 }
 
@@ -268,6 +307,10 @@ export function createSettlements(scene,obstacles,tracks){
           if(abs(siding.y-2.)<.1)diffuseColor.rgb*=1.-aa*(.23*(1.-smoothstep(.01,.16,line))+.11*(1.-smoothstep(.02,.12,seam)));
           if(siding.y>2.5)diffuseColor.rgb*=.91-.17*closeUp*(1.-smoothstep(.01,.18,grain));
           diffuseColor.rgb*=.65+.35*smoothstep(.0,1.41,localWall.y);
+          if(abs(siding.y-1.)<.1){
+            float reflection=smoothstep(.22,.74,fract(localWall.y*.51+.1));
+            diffuseColor.rgb*=mix(vec3(.48,.52,.57),vec3(1.63,1.51,1.46),reflection);
+          }
           float litPane=(abs(siding.y-1.)<.1?siding.z:0.);`)
         .replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
           #ifdef USE_FOG
@@ -293,6 +336,7 @@ export function createSettlements(scene,obstacles,tracks){
         groundPad(p.x,p.z,p.width*.64,p.depth*.69,p.yaw,kind==='ruin'?.17:.98);
       }
       mesh.computeBoundingSphere();mesh.castShadow=mesh.receiveShadow=true;
+      restrictShadows(mesh);
       group.add(mesh);
     }
     for(const path of roads)paintLane(path,3.6,.68);

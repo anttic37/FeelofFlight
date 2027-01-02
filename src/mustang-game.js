@@ -368,12 +368,13 @@ function dressSkin(m,load) {
           // travel over the metal as the attitude and wing flex change.
           float stress=${wing?'.019*uSheetLoad.x+.011*uSheetLoad.y':body?'.005*uSheetLoad.z+.004*uSheetLoad.y':'.008*uSheetLoad.y'};
           vec2 ripple=sin(panel*6.28318)*(.013+.012*alloy+stress);
-          sheetSlope=ripple+vec2(sheetHash(id)-.5,sheetHash(id+32.)-.5)*.021;
+          vec2 softEdge=smoothstep(vec2(0.),vec2(.16),d);
+          sheetSlope=ripple*softEdge.yx+vec2(sheetHash(id)-.5,sheetHash(id+32.)-.5)*.013*softEdge.x*softEdge.y;
           float cut=joint*min(.30,.0032/px)+pin*.37;
           vec2 brush=${body?'uv':'uv.yx'};
           grain=(sheetNoise(brush*vec2(7.,155.))-.5)*(1.-smoothstep(.002,.012,px));
           scuff=(sheetNoise(uv*8.)-.5)*.67+(sheetNoise(brush*vec2(3.,43.))-.5)*detail;
-          change=(alloy*.165+scuff*.093+grain*.12)*silver;
+          change=(alloy*.108+scuff*.084+grain*.12)*silver;
           diffuseColor.rgb*=1.+change-detail*cut*(.45+.55*silver);
           ${body?`
           // A tapered exhaust stain downstream of the six outlets.
@@ -388,6 +389,11 @@ function dressSkin(m,load) {
           `:wing?`
           wear=(1.-smoothstep(.86,1.52,x))*smoothstep(-1.75,-1.,y);
           diffuseColor.rgb*=1.-.24*wear;
+          // Wing walk and worn metal border follow the deforming wing.
+          float walk=abs(x-.862);
+          float pad=(1.-smoothstep(.137,.147+px,walk))*smoothstep(-1.14,-1.05,y)*(1.-smoothstep(.27,.34,y));
+          vec3 tread=mix(vec3(.037,.043,.049),vec3(.16,.159,.133),smoothstep(.098,.144,walk)+scuff*.2);
+          diffuseColor.rgb=mix(diffuseColor.rgb,tread,.87*pad*silver*(1.-smoothstep(.0,.11,z)));
           // Flush inspection covers and yellow identification tips.
           float port=length(vec2(x-1.48,y+1.52));
           float rim=1.-smoothstep(.003,.01+px,abs(port-.095));
@@ -452,7 +458,15 @@ export async function loadPlane(
     const m=node.material;
     // Keep the pilot visible without a second full-scene transmission pass.
     if(m?.name.startsWith('Glass')){
-      m.transmission=0;m.transparent=true;m.opacity=.31;m.side=THREE.FrontSide;
+      m.transmission=0;m.transparent=true;m.opacity=.26;m.side=THREE.FrontSide;
+      m.depthWrite=false;
+      m.onBeforeCompile=shader=>{
+        shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+          float edge=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+          diffuseColor.a+=.53*edge;
+          outgoingLight+=vec3(.08,.14,.21)*edge;
+          #include <opaque_fragment>`);
+      };
       m.color.setHex(0x30485e);m.metalness=.54;m.roughness=.12;
     }
     if (!node.isMesh || !m || !/^P51D_0[12346]_/.test(m.name)) return;

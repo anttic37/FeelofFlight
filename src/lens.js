@@ -8,6 +8,8 @@ export const optics=/* glsl */`
 uniform highp sampler2D filmDepth;
 uniform sampler2D exposureMap;
 uniform sampler2D cloudVeil;
+uniform vec4 flashView;
+uniform vec2 flashRay;
 uniform mat4 previousClip;
 uniform vec4 filmParams; // near, far, shutter, sun power
 uniform vec4 subject; // projected centre, radius, eye distance
@@ -90,6 +92,27 @@ void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
   rgb*=texture2D(exposureMap,vec2(.5)).r*mix(1.,curve,day)*(1.-.088*edge);
   float excess=max(0.,dot(rgb,luma)-.74);
   rgb*=1.-day*(.36*excess/(excess+1.45));
+  // Light the reconstructed landscape, including objects behind the camera's
+  // subject. Sky and distant cloud light are a broad directional afterglow.
+  if(flashView.w>.0001){
+    vec3 ray=vec3((p*2.-1.)*flashRay,-1.);
+    vec3 here=ray*metres;
+    vec3 delta=flashView.xyz-here;
+    // OutputPass also compiles as GLSL ES 1.00 without derivatives.
+    vec2 depths=vec2(texture2D(filmDepth,p+vec2(pixel.x,0.)).r,texture2D(filmDepth,p+vec2(0.,pixel.y)).r);
+    vec2 diff=filmParams.x/(1.-depths+depths*filmParams.x/filmParams.y)-metres;
+    vec2 spacing=2.*pixel*flashRay*metres;
+    vec3 normal=cross(ray*diff.x+vec3(spacing.x,0.,0.),ray*diff.y+vec3(0.,spacing.y,0.));
+    normal*=inversesqrt(max(1.e-20,dot(normal,normal)));
+    float facingLight=max(0.,dot(normal,delta)/max(1.,length(delta)));
+    float localLight=(.27+1.6*facingLight)/(1.+dot(delta,delta)*.00000056);
+    float facingEye=max(0.,dot(normalize(ray),flashView.xyz)/max(1.,length(flashView.xyz)));
+    float halo=facingEye*facingEye;
+    float air=(.062+.22*halo+.86*pow(halo,12.))/(1.+dot(flashView.xyz,flashView.xyz)*.000000067);
+    float bounce=localLight*(1.-smoothstep(.999999,1.,z));
+    vec3 light=mix(vec3(1.,.43,.17),vec3(1.,.91,.73),smoothstep(.12,1.,flashView.w));
+    rgb+=light*flashView.w*(air*(.34+.66*smoothstep(0.,500.,metres))+bounce*(.43+.75*sqrt(max(rgb,vec3(0.)))));
+  }
   outputColor=vec4(rgb,inputColor.a);
 }`;
 
@@ -119,7 +142,7 @@ export function makeLens(){
       }`
   });
   const quad=new FullScreenQuad(meter);
-  const u={filmDepth:{value:null},exposureMap:{value:null},cloudVeil:{value:null},
+  const u={flashView:{value:new T.Vector4(0,0,0,0)},flashRay:{value:new T.Vector2()},filmDepth:{value:null},exposureMap:{value:null},cloudVeil:{value:null},
     exhaustA:{value:new T.Vector4()},exhaustB:{value:new T.Vector4()},exhaustData:{value:new T.Vector4(0,0,0,0)},
     previousClip:{value:new T.Matrix4()},filmParams:{value:new T.Vector4()},
     subject:{value:new T.Vector4()},scatter:{value:new T.Vector4()},pixel:{value:new T.Vector2()}};
@@ -127,6 +150,16 @@ export function makeLens(){
   const v=new T.Vector3(),forward=new T.Vector3();
   function frame(camera,sun,depth,overlay){
     const data=camera.userData;
+    const age=data.wave?.age;
+    u.flashView.value.w=0;
+    if(age>=0&&age<3){
+      const proj=camera.projectionMatrix.elements;
+      u.flashRay.value.set(1/proj[0],1/proj[5]);
+      v.copy(data.wave.center);v.y+=90;
+      v.applyMatrix4(camera.matrixWorldInverse);
+      const pulse=T.MathUtils.smoothstep(age,0,.065)*Math.exp(-2.7*Math.max(0,age-.12));
+      u.flashView.value.set(v.x,v.y,v.z,pulse*(data.dimFlash?.1:1.55));
+    }
     u.exhaustData.value.y=0;
     if(data.heat){
       u.exhaustA.value.copy(data.heat.left);

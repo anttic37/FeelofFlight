@@ -335,7 +335,8 @@ input.reduceMotion=reduceMotion.matches;
 reduceMotion.addEventListener('change',()=>{input.reduceMotion=reduceMotion.matches;});
 function updateFlightFX(dt){
   if(isHeli||isHarrier)world.forest.advanceWash(dt,collisionWorld);
-  drops?.update(dt,phys,input.primary,jump.active);
+  const shock=drops?.update(dt,phys,input.primary,jump.active,reduceMotion.matches||!input.flightMotion);
+  if(shock>.05&&!jump.active)hud.msg('BLAST WAVE',1400);
   if(jump.active){
     jump.update(dt);
     pulses?.update(dt,phys,false);
@@ -781,6 +782,8 @@ const draw = () => {
   // rather than back with the rest of the per-frame bookkeeping.
   camera.updateMatrixWorld();
   const capture=camera.userData;
+  capture.wave=drops?.wave;
+  capture.dimFlash=paused||chase.free||reduceMotion.matches||!input.flightMotion;
   const view=jump.active?jump.view:chase.view;
   const dropView=!jump.active&&drops?.following;
   capture.focus=jump.active?jump.focus:dropView?drops.focus:phys.pos;

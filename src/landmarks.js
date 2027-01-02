@@ -281,7 +281,10 @@ export function createLandmarks(scene) {
   place(tower,painted,turbines,0);
   place(new THREE.CylinderGeometry(2.9, 3.4, 1.2, 8), dark, turbines, 0.6);
   place(mergeGeometries([
-    paint(new THREE.CylinderGeometry(1.18,1.16,6.6,12).scale(1.17,1,1).rotateX(Math.PI/2),0xe3e5e2),
+    // Taper both ends of the nacelle, retaining the instanced tower draw.
+    paint(new THREE.LatheGeometry([[0,-3.3],[.71,-3.3],[1.09,-2.83],[1.21,-1.84],
+      [1.23,1.51],[1.15,2.77],[.96,3.3],[0,3.3]].map(([r,z])=>new THREE.Vector2(r,z)),16)
+      .scale(1.17,1,1).rotateX(Math.PI/2),0xe3e5e2),
     paint(new THREE.BoxGeometry(2.62,.27,6.43).translate(0,-.17,0),0x466379),
     paint(new THREE.BoxGeometry(2.09,.5,3.1).translate(0,1.03,1.33),0xb1bfc3),
     paint(new THREE.BoxGeometry(1.84,.93,.12).translate(0,-.08,3.31),0x3e4a51),
@@ -312,7 +315,14 @@ export function createLandmarks(scene) {
       if(y>20)color.setXYZ(i,.81,.068,.018);
       if(y<2)color.setXYZ(i,.32,.39,.45);
     }
-    g.computeVertexNormals();bladeParts.push(g.rotateZ(turn));
+    g.computeVertexNormals();
+    const normals=g.attributes.normal,v=new THREE.Vector3(),w=new THREE.Vector3();
+    for(let i=0;i<sections.length;i++){
+      const k=i*11;
+      v.fromBufferAttribute(normals,k).add(w.fromBufferAttribute(normals,k+10)).normalize();
+      normals.setXYZ(k,v.x,v.y,v.z);normals.setXYZ(k+10,v.x,v.y,v.z);
+    }
+    bladeParts.push(g.rotateZ(turn));
   }
   bladeParts.push(paint(new THREE.SphereGeometry(1.23,16,10).scale(1,1,1.48),0xdee3e3));
   bladeParts.push(paint(new THREE.CylinderGeometry(1.25,1.25,.21,16).rotateX(Math.PI/2).translate(0,0,.22),0x597789));

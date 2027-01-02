@@ -21,8 +21,8 @@ function canopy(species){
   line(96,y,x,y-25,3);
   for(let j=0;j<28;j++){
    const k=rand(),u=96+(x-96)*k,v=y-25*k;
-   const shade=.55+rand()*.45;
-   c.fillStyle='rgb('+[pine?82:119,pine?117:145,65].map(x=>Math.round(x*shade)).join(',')+')';
+   const shade=(.58+rand()*.36)*(.77+.24*k+.18*(1-y/192));
+   c.fillStyle='rgb('+[pine?81:117,pine?118:147,pine?78:66].map(x=>Math.round(x*shade)).join(',')+')';
    c.beginPath();c.ellipse(u+(rand()-.5)*23,v+(rand()-.5)*22,pine?3:6,pine?14:9,(rand()-.5)*2,0,Math.PI*2);c.fill();
   }
  }
@@ -34,7 +34,11 @@ function canopy(species){
   const g=scots?new T.PlaneGeometry(3.62,3.23):new T.PlaneGeometry(pine?3.8-k*1.6:3.4,pine?3.6:3.5);
   // A shallow fold keeps the silhouette readable even side-on.
   const pos=g.attributes.position;
-  pos.setZ(0,.68);pos.setZ(3,.58);g.computeVertexNormals();
+  pos.setZ(0,.68);pos.setZ(3,.58);
+  // Taper the outer sprays and break up the formerly rectangular edges.
+  pos.setX(0,pos.getX(0)*.74);pos.setX(1,pos.getX(1)*.86);
+  pos.setY(0,pos.getY(0)+.29*Math.sin(a*7));
+  g.computeVertexNormals();
   if(scots){
    // Match the broad, high Scots pine crown. Wrap its sides and cap the
    // dome with oblique sprays that also read from a steep flight angle.

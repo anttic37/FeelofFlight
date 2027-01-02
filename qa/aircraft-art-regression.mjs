@@ -50,4 +50,18 @@ wheel.rotateZ(Math.PI/2);
 wheel.computeBoundingBox();
 assert.ok(Math.abs(wheel.boundingBox.min.y+.417)<1e-6);
 assert.ok(Math.abs(wheel.boundingBox.max.x-.155)<1e-6);
-console.log('Airframe batching, contacts, wing markings and engine geometry OK');
+// A pilot should see through the glazing, never through the sidewalls.
+const {fitSill}=await import('../src/cockpit.js');
+const deck=new T.Group();
+fitSill(deck,new T.MeshStandardMaterial(),paint,{...assembly(plane),bodyV:z=>z/3},
+  [[0,.5,.9,.54,.32],[1,.55,.95,.56,.35],[2,.56,.96,.58,.36],[3,.45,.91,.53,.42]],1,2);
+deck.updateMatrixWorld(true);
+const eye=new T.Vector3(0,.78,1.5);
+for(const s of [-1,1]){
+  const ray=new T.Raycaster(eye,new T.Vector3(s,0,0));
+  const hit=ray.intersectObject(deck)[0];
+  assert.ok(hit&&hit.distance>.5&&hit.distance<.62);
+  assert.ok(Math.abs(hit.uv.y-.5)<.001);
+}
+assert.equal(new T.Raycaster(eye,new T.Vector3(0,1,0)).intersectObject(deck).length,0);
+console.log('Airframe batching, canopy fit, contacts, wing markings and engine geometry OK');

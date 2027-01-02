@@ -49,7 +49,7 @@ function treeMaterial(fine,clock){
      // Cross the projections to avoid long streaks on sloped faces.
      float needles=texture2D(uCrownPattern,vCrown.xz+vCrown.y*vec2(.61,-.77)).r
                   +texture2D(uCrownPattern,vCrown.zx+vCrown.y*vec2(.97,-.66)).r;
-     diffuseColor.rgb*=1.+vCrown.w*(.97*needles-1.18);`);
+     diffuseColor.rgb*=1.+vCrown.w*(.85*needles-1.06);`);
   }
  };
  mat.customProgramCacheKey=()=>fine?'forest-fine-4':'forest-coarse-3';
@@ -76,10 +76,11 @@ function geometry(species,far=false){
    }
    const radial=Math.hypot(x0-x,z0-z);
    const inner=pine && y===0 ? Math.min(1,radial/(4-2.7*h)):1;
-   const crown=(.56+.9*h*h+.11*variation)*(.55+.45*inner);
-   data[i*3]=c.r*crown*(.92+.28*h);
+   // Upper growth catches more light. Cool the lower interior of the crown.
+   const crown=(.49+1.08*h*h+.105*variation)*(.49+.51*inner);
+   data[i*3]=c.r*crown*(.84+.42*h);
    data[i*3+1]=c.g*crown;
-   data[i*3+2]=c.b*crown*(.96-.10*h);
+   data[i*3+2]=c.b*crown*(1.09-.24*h);
   }
   g.setAttribute('color',new THREE.BufferAttribute(data,3));g.deleteAttribute('uv');pieces.push(g);
  }
@@ -106,8 +107,10 @@ function geometry(species,far=false){
   }
  }else if(far){
   if(pine){
-   add(new THREE.ConeGeometry(4,8,7),0x40583d,0,6.6,0);
-   add(new THREE.ConeGeometry(2.65,7,7),0x435f40,0,9,0);
+   // Three staggered branch tiers on the same 28-triangle budget.
+   add(new THREE.ConeGeometry(4.06,5.75,5).rotateY(.6),0x374f36,.06,5.69,0);
+   add(new THREE.ConeGeometry(3.38,5.36,5).rotateY(1.19),0x40583d,-.14,8,.13);
+   add(new THREE.ConeGeometry(2.32,5.23,4).rotateY(.35),0x486541,.08,9.92,-.13);
   }else{
    add(new THREE.IcosahedronGeometry(1,0),0x506c43,0,8.5,0,4.8,4.3,4);
    add(new THREE.IcosahedronGeometry(1,0),0x597346,.7,10,.4,3.3,3,3.1);

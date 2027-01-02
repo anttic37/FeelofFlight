@@ -201,6 +201,11 @@ export async function loadPlane(){
   const header=[];
   for(let i=0;i<=36;i++)header.push(points.slice((24*37+i)*3,(24*37+i)*3+3));
   rail(screen,rubber,header,.014);
+  // Lower windscreen seal shares the moulded rim. No straight chord
+  // through the pilot's footwell on the two side views.
+  const sill=[];
+  for(let i=0;i<=36;i++)sill.push(points.slice(i*3,i*3+3));
+  rail(screen,rubber,sill,.012);
   // Recessed landing light with a polished bezel and convex lens.
   const lens=paint(0xe4f6ff,.31,.12);
   lens.emissive.setHex(0xffda91);
@@ -398,10 +403,11 @@ export async function loadPlane(){
       const shell=paint(0x29333f,.33,.41),band=paint(0xff6a12),stripe=paint(0xfff0cc);
       const width=k===1?.076:.034;
       const section=x=>[x,0,-width,width,width*.142];
-      foil(blade,shell,s,[section(.29*k),section(r*.875)]);
+      foil(blade,shell,s,[[.274*k,0,-width*.4,width*.4,width*.2],section(.39*k),section(r*.875)]);
       foil(blade,stripe,s,[section(r*.875),section(r*.903)]);
       foil(blade,shell,s,[section(r*.903),section(r*.94)]);
-      foil(blade,band,s,[section(r*.94),section(r)]);
+      foil(blade,band,s,[section(r*.94),section(r-.38*width),
+        [r-.1*width,0,-width*.81,width*.91,width*.112],[r,0,-width*.53,width*.66,width*.055]]);
       blades.push({blade,s,main:k===1,mats:[shell,band,stripe]});
     }
     const sweep=exposure(r,k!==1);

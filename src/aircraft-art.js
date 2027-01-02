@@ -27,10 +27,13 @@ export function closeFoilEnds(pos,uv,indices,n,flip){
 
 export function rings(rows,n,point,flip=false,closedFoil=false) {
   const pos=[],uv=[],indices=[];
+  const station=row=>row[0]??row;
+  const span=closedFoil?station(rows.at(-1))-station(rows[0]):0;
   for(let i=0;i<rows.length;i++)for(let j=0;j<=n;j++){
     const u=j/n;
     pos.push(...point(rows[i],u*Math.PI*2));
-    uv.push(u,i/(rows.length-1));
+    // Spanwise joints cross the two skins at the very same station.
+    uv.push(u,span?(station(rows[i])-station(rows[0]))/span:i/(rows.length-1));
     if(i&&j){
       const a=i*(n+1)+j,b=a-n-1;
       indices.push(b-1,b,a, b-1,a,a-1);
@@ -69,7 +72,22 @@ export function assembly(plane){
     o.castShadow=o.receiveShadow=true;return o;
   }
   const box=(o,m,x,y,z,w,h,d)=>mesh(o,new T.BoxGeometry(w,h,d),m,x,y,z);
-  const loft=(o,m,rows,n=28)=>mesh(o,rings(rows,n,([z,xr,yr,y=0],a)=>[xr*Math.cos(a),y+yr*Math.sin(a),z]),m);
+  function loft(o,m,rows,n=28){
+    const g=rings(rows,n,([z,xr,yr,y=0],a)=>[xr*Math.cos(a),y+yr*Math.sin(a),z]);
+    if(m.map?.userData.load){
+      // Space joints by actual length, not by the number of profile samples
+      // used to round the nose. Include the arc around rolled intake lips.
+      const distance=[0];
+      for(let i=1;i<rows.length;i++){
+        const [z,w,h,y=0]=rows[i],[a,b,c,d=0]=rows[i-1];
+        distance.push(distance[i-1]+Math.hypot(z-a,y-d,(w-b)*.707,(h-c)*.707));
+      }
+      const total=distance.at(-1)||1;
+      for(let i=0;i<rows.length;i++)for(let j=0;j<=n;j++)
+        g.attributes.uv.setY(i*(n+1)+j,distance[i]/total);
+    }
+    return mesh(o,g,m);
+  }
   const tube=(o,m,r,z,length,y=0)=>mesh(o,new T.CylinderGeometry(r,r,length,32),m,0,y,z).rotateX(Math.PI/2);
   // A rounded leading edge and a thin trailing edge. Span sections can
   // change chord, thickness, sweep and dihedral independently.
@@ -203,8 +221,10 @@ export function paint(color,metalness=.28,roughness=.53,map=null){
         vec2 bay=vMapUv*4.;
         bay.x+=.5*mod(floor(bay.y),2.);
         vec2 ripple=sin(bay*6.283185);
+        // Keep both derivatives continuous across staggered rows.
+        ripple*=.5-.5*cos(bay.yx*6.283185);
         float fade=1.-smoothstep(.15,.55,length(fwidth(vMapUv))*4.);
-        float bend=.016+.004*uSheetLoad.w+.024*uSheetLoad.x+.017*uSheetLoad.y+.004*uSheetLoad.z;
+        float bend=.012+.004*uSheetLoad.w+.024*uSheetLoad.x+.017*uSheetLoad.y+.004*uSheetLoad.z;
         // Derive both axes from UVs so banking through vertical never flips the glint.
         vec3 px=cross(dFdy(-vViewPosition),normal),py=cross(normal,dFdx(-vViewPosition));
         vec2 du=dFdx(vMapUv),dv=dFdy(vMapUv);
@@ -237,19 +257,19 @@ export function skin(){
   let seed=384;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   for(let y=0;y<512;y+=128)for(let x=-((y/128)%2)*64;x<512;x+=128){
-    const v=224+Math.floor(rand()*26);
+    const v=231+Math.floor(rand()*13);
     g.fillStyle='rgb('+v+','+v+','+(v+2)+')';g.fillRect(x,y,128,128);
-    g.strokeStyle='#1f2c3970';g.lineWidth=1.5;g.strokeRect(x,y,128,128);
-    g.strokeStyle='#ffffffa3';g.lineWidth=1;g.strokeRect(x+1.5,y+1.5,125,125);
+    g.strokeStyle='#1f2c3959';g.lineWidth=1.5;g.strokeRect(x,y,128,128);
+    g.strokeStyle='#ffffff85';g.lineWidth=1;g.strokeRect(x+1.5,y+1.5,125,125);
     const bow=g.createLinearGradient(x,y,x+12,y+118);
-    bow.addColorStop(0,'#1f262b21');bow.addColorStop(.14,'#fff6d61a');
-    bow.addColorStop(.63,'#35404808');bow.addColorStop(1,'#19293817');
+    bow.addColorStop(0,'#1f262b14');bow.addColorStop(.14,'#fff6d61a');
+    bow.addColorStop(.63,'#35404808');bow.addColorStop(1,'#1929380e');
     g.fillStyle=bow;g.fillRect(x+2,y+2,124,124);
     g.fillStyle='#1928337d';
     for(let i=5;i<128;i+=8){
       g.fillRect(x+4,y+i,1.8,1.8);g.fillRect(x+i,y+4,1.8,1.8);
     }
-    if(rand()<.18){
+    if(rand()<.09&&x>=0&&x<448){
       g.strokeStyle='#2533449e';g.strokeRect(x+26,y+42,42,35);
       for(let j=0;j<4;j++)g.fillRect(x+34,y+50+j*5,25,2.4);
     }
@@ -262,7 +282,7 @@ export function skin(){
   g.putImageData(pixels,0,0);
   const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;
   map.userData.load=new T.Vector4(0,0,0,0);
-  map.wrapS=map.wrapT=T.RepeatWrapping;map.repeat.set(2,3);map.anisotropy=4;
+  map.wrapS=map.wrapT=T.RepeatWrapping;map.repeat.set(2,2);map.anisotropy=4;
   return map;
 }
 

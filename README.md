@@ -33,7 +33,7 @@ opening a browser. `fly.bat -PreferredPort 18080` changes the preferred port.
 | `Space` | Primary action. Hold to fire the six Mustang wing guns or the A-10 cannon, tap or hold to drop bombs on the B-17 or B-52, or tap to switch Harrier hover / flight. Other aircraft use brake or hover assist. |
 | `Shift` | Secondary action. Hold to brake, use hover assist on the XE285 or airborne Harrier, or flare under canopy. Use `X` / `Z` to climb / descend in Harrier hover assist. |
 | `Y` then `Space` | Leave the aircraft, then press Space again to deploy. Under canopy use `A` / `D` to turn, `W` to dive and `S` or `Shift` to brake. |
-| `U` | B-52 nuclear drop, once per flight. The camera follows automatically. Press `O` to return early. On the X-15 this cycles coast speed. |
+| `U` | B-52 nuclear drop, once per flight. The camera follows automatically. Press `O` to return early. Stay clear of the expanding wave. A close hit can tear off parts of your aircraft. The flash is dimmed when reduced motion is enabled. On the X-15 this cycles coast speed. |
 | `O` | B-17 / B-52 drop camera. Follows the impact sequence while you hold Space. |
 | `,` / `.` | Harrier nozzles forward / down |
 | `H` | Open or close controls for the current mode. Flight pauses while the guide is open. Esc also closes it. |
